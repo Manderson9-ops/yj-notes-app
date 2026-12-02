@@ -64,7 +64,15 @@ def test_skips_session_epoch_and_last_lock(tmp_path, capsys):
 
 def test_includes_ask_tables_but_not_worker_auth_fail(tmp_path, capsys):
     _, sql, printed = run(tmp_path, capsys)
-    for t in ("ask_question", "ask_answer", "ask_feedback", "ask_vote", "ask_answer_history", "ask_turn", "app_feedback"):
+    for t in (
+        "ask_question",
+        "ask_answer",
+        "ask_feedback",
+        "ask_vote",
+        "ask_answer_history",
+        "ask_turn",
+        "app_feedback",
+    ):
         assert f"INSERT OR REPLACE INTO {t} " in sql
     assert sql.index("INTO ask_question") < sql.index("INTO ask_answer")
     # 외래키: 표·이력은 질문 뒤
