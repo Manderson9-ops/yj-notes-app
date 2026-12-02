@@ -168,15 +168,15 @@
 
 ### 세션 API (가족)
 
-기존 세션 가드 아래다. Bearer 로 부르면 `401`(Authorization 헤더는 무시되고 세션이 없으므로).
+기존 세션 가드 아래다. Bearer 만 준 GET 은 `401`(Authorization 헤더는 무시되고 세션이 없으므로), 변경 요청은 Origin 이 없으면 가드가 먼저 `403`.
 
 | 메서드 | 경로 | 요청/응답 |
 |---|---|---|
-| POST | `/feedback` | `{kind:"broken"\|"awkward"\|"wish", body(앞뒤 공백을 뺀 1~280자), by(RECORDERS 값), deviceId(1~64자), route(1~200자, `/` 로 시작), appVersion(1~32자), build(`^[0-9a-f]{7}$` 또는 `dev`), viewportW(정수 1~10000)}` → `201 {id, status:"new"}`. zod 엄격(여분 키 `422`). `route` 는 서버가 첫 `?`·`#` 부터 잘라 저장한다(화면은 `location.pathname` 만 보낸다). `by` 가 목록 밖이면 `422 validation_error`. 한도: 같은 `deviceId` 최근 24시간 20건, 전체 최근 24시간 60건 → `429 too_many`. 검사 순서: `422` → `429` |
+| POST | `/feedback` | `{kind:"broken"\|"awkward"\|"wish", body(앞뒤 공백을 뺀 1~280자), by(RECORDERS 값), deviceId(1~64자), route(`?`·`#` 부터 자른 뒤 `^/[A-Za-z0-9/_.~%-]{0,199}$`), appVersion(`^[0-9A-Za-z.+-]{1,32}$`), build(`^[0-9a-f]{7}$` 또는 `dev`), viewportW(정수 1~10000)}` → `201 {id, status:"new"}`. zod 엄격(여분 키 `422`). `route` 는 서버가 첫 `?`·`#` 부터 잘라 저장한다(화면은 `location.pathname` 만 보낸다). `body` 에 제어 문자(줄바꿈 포함)·양방향 제어 문자(U+202A~U+202E, U+2066~U+2069)가 있거나 `by` 가 목록 밖이면 `422 validation_error`. 한도: 같은 `deviceId` 최근 24시간 20건, 전체 최근 24시간 60건 → `429 too_many`(기기 한도는 클라이언트가 밝히는 값이라 우회할 수 있다, `04` §3-2). 검사 순서: `422` → `429` |
 | GET | `/feedback?by=<기록자>` | 그 기록자가 보낸 의견 최신순 50건 `{items:[{id, kind, body, status, wontReason, reopenCount, confirm, createdAt, updatedAt}]}`. `by` 가 없거나 목록 밖이면 `422`. 공용 PIN 이라 가족 누구나 볼 수 있다(물어보기 가족 표와 같은 수준) |
 | GET | `/feedback/notice?device=<deviceId>&by=<기록자, 선택>` | 반영 안내 대상 1건 `{item:{id, kind, body, updatedAt} \| null}`: `status='done' AND done_seen_at IS NULL AND (device_id = device OR by = by)` 중 `updated_at` 이 가장 이른 것. `device` 형식 오류·`by` 목록 밖은 `422` |
 | POST | `/feedback/:id/seen` | `{}` → `204`. 안내 상자를 보였을 때 `done_seen_at` 이 비어 있으면 지금으로 채운다(이미 있으면 그대로 `204`). `done` 이 아니면 `409 not_done`, 없으면 `404` |
-| POST | `/feedback/:id/confirm` | `{confirm:"ok"\|"still"}` → `200 {status, reopenCount}`. `done` 일 때만(`WHERE status='done'` 을 건 UPDATE, 0행이면 `409 not_done`, 없으면 `404`). `ok`: `confirm='ok'`, `done_seen_at` 이 비었으면 지금. `still`: `status='new'`, `reopen_count+1`, `done_seen_at=NULL`, `confirm=NULL`, `updated_at`·`family_at` = 지금 |
+| POST | `/feedback/:id/confirm` | `{confirm:"ok"\|"still"}` → `200 {status, reopenCount}`. `done` 일 때만(`WHERE status='done'` 을 건 UPDATE, 0행이면 `409 not_done`, 없으면 `404`). `ok`: `confirm='ok'`, `done_seen_at` 이 비었으면 지금, `updated_at`=지금. `still`: `status='new'`, `reopen_count+1`, `done_seen_at=NULL`, `confirm=NULL`, `updated_at`·`family_at` = 지금 |
 
 - `/overview` 의 `feedback: {new, broken}` 는 `status='new'` 인 행 수와 그중 `kind='broken'` 인 행 수다(P3).
 - 로그·오류 응답에 `body`·`by` 를 쓰지 않는다. 오류는 일반 코드뿐이다(`422` 의 `fields` 는 키와 한국어 이유만, 입력값 없음).
@@ -187,7 +187,7 @@
 
 | 메서드 | 경로 | 요청/응답 |
 |---|---|---|
-| GET | `/worker/feedback?after_at=<family_at>&after_id=<id>` | `(family_at, id) > (after_at, after_id)` 인 의견을 `family_at, id` 순으로 최대 100건 `200 {items:[{id, kind, body, route, appVersion, build, viewportW, status, wontReason, card, reopenCount, confirm, createdAt, updatedAt, familyAt}], next:{afterAt, afterId} \| null, more}`. 두 파라미터는 함께 주거나 함께 뺀다(처음부터). 하나만 있거나 `after_at` 이 24자 ISO UTC(`YYYY-MM-DDTHH:MM:SS.sssZ`)가 아니거나 `after_id` 가 0 이상 정수가 아니면 `400`. `next` = 마지막 행의 두 값(행이 없으면 요청 커서 그대로, 처음이면 `null`). 응답은 **200KB 상한**: 넘으면 **뒤쪽(나중) 행부터** 빼서 커서가 건너뛰는 행이 없게 한다. `more` = 100건이 찼거나 상한으로 뺐는지. `by`·`device_id` 는 내보내지 않는다(정리에 필요 없음). `Cache-Control: no-store`, 본문을 로그·오류에 쓰지 않는다. 워커 생존 표시는 갱신하지 않는다 |
+| GET | `/worker/feedback?after_at=<family_at>&after_id=<id>` | `(family_at, id) > (after_at, after_id)` 인 의견을 `family_at, id` 순으로 최대 100건 `200 {items:[{id, kind, body, route, appVersion, build, viewportW, status, wontReason, card, reopenCount, confirm, createdAt, updatedAt, familyAt}], next:{afterAt, afterId} \| null, more}`. 두 파라미터는 함께 주거나 함께 뺀다(처음부터). 하나만 있거나 `after_at` 이 24자 ISO UTC(`YYYY-MM-DDTHH:MM:SS.sssZ`)가 아니거나 `after_id` 가 `^[0-9]{1,9}$` 가 아니면 `400`. `next` = 마지막 행의 두 값(행이 없으면 요청 커서 그대로, 처음이면 `null`). 응답은 **200KB 상한**: 넘으면 **뒤쪽(나중) 행부터** 빼서 커서가 건너뛰는 행이 없게 한다. `more` = 100건이 찼거나 상한으로 뺐는지. 한 행은 글 280자라 수 KB 를 넘지 않으므로 행이 있으면 적어도 한 행은 늘 담긴다. 쓰기 직전에 잡은 시각과 실제 저장 순서가 어긋나 커서가 행을 건너뛰지 않게, `family_at` 이 지금보다 5초 이상 지난 행만 준다(방금 보낸 의견은 다음 조회에 온다). `by`·`device_id` 는 내보내지 않는다(정리에 필요 없음). `Cache-Control: no-store`, 본문을 로그·오류에 쓰지 않는다. 워커 생존 표시는 갱신하지 않는다 |
 | POST | `/worker/feedback/:id/status` | `{status:"queued"\|"doing"\|"done"\|"wont", wont_reason?:"dup"\|"exists"\|"scope"\|"later", card?:^T-[A-Z0-9-]+$(≤32자)}` → `200 {id, status}`. zod 엄격: 열거값 밖·여분 키·`wont` 인데 사유 없음·`wont` 가 아닌데 사유 있음·카드 형식 오류 → `422 validation_error`. `:id` 가 정수가 아니거나 없는 의견이면 `404`. 한 UPDATE 에서 `status`·`wont_reason`(`wont` 가 아니면 `NULL`)·`card`(주지 않으면 그대로)·`updated_at`=지금. `done` 이 아니던 의견을 `done` 으로 바꿀 때만 `done_seen_at`·`confirm` 을 비운다. `family_at` 은 바꾸지 않는다. 자유 글을 받는 칸이 없어 토큰으로 가족 화면에 글을 쓸 수 없다 |
 
 - 커서 의미: 「아직 안 돼요」는 `family_at` 을 바꾸므로 다시 열린 의견은 다음 조회에 잡힌다. 워커가 상태만 바꾼 의견은 `family_at` 이 그대로라 다시 오지 않는다. `family_at` 이 같은 두 행은 `id` 로 갈라 커서 경계에서 빠지지 않는다.

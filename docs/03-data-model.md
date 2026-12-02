@@ -274,7 +274,7 @@ CREATE TABLE app_feedback (
   device_id TEXT NOT NULL CHECK (length(device_id) BETWEEN 1 AND 64),   -- 보낸 기기(가족 기록의 deviceId 와 같은 값)
   kind TEXT NOT NULL CHECK (kind IN ('broken','awkward','wish')),      -- 안 돼요 · 불편해요 · 있으면 좋겠어요
   body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 280),
-  route TEXT NOT NULL CHECK (length(route) BETWEEN 1 AND 200 AND instr(route, '?') = 0 AND instr(route, '#') = 0),  -- 경로만
+  route TEXT NOT NULL CHECK (length(route) BETWEEN 1 AND 200 AND instr(route, '?') = 0 AND instr(route, '#') = 0),  -- 경로만(서버가 ^/[A-Za-z0-9/_.~%-]{0,199}$ 로 검사)
   app_version TEXT NOT NULL CHECK (length(app_version) BETWEEN 1 AND 32),   -- package.json version
   build TEXT NOT NULL CHECK (length(build) BETWEEN 1 AND 16),               -- 배포 커밋 앞 7자리, 로컬·CI 빌드는 'dev'
   viewport_w INTEGER NOT NULL CHECK (viewport_w BETWEEN 1 AND 10000),
