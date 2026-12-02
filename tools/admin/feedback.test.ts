@@ -1,4 +1,6 @@
 // tools/admin/feedback.ts 단위 시험: fetch·파일·gh 를 전부 주입한다. 합성 문장만. 실제 설정 파일·서버는 건드리지 않는다.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   KEEP_DAYS,
@@ -12,11 +14,13 @@ import {
 } from "./feedback.ts";
 
 const NOW = Date.parse("2030-02-10T12:00:00.000Z");
-const DIR = "C:/fake-out/feedback";
 const TOKEN = "synthetic-token-0123456789abcdef";
 const ORIGIN = "https://app.example.test";
 
 const norm = (p: string): string => p.replaceAll("\\", "/");
+// 플랫폼 절대 경로(저장소 밖). MemFs 키는 norm 으로 구분자를 맞춘다.
+const DIR = norm(join(tmpdir(), "fake-out", "feedback"));
+const ENV_FILE = join(tmpdir(), "fake-out", "x.env");
 
 class MemFs implements FeedbackFs {
   files = new Map<string, { text: string; mtimeMs: number }>();
@@ -336,8 +340,8 @@ describe("pull", () => {
       seen.push(f);
       return { origin: ORIGIN, token: TOKEN };
     });
-    await run(["pull", "--env-file", "C:/tmp/x.env"], h.d);
-    expect(seen).toEqual(["C:/tmp/x.env"]);
+    await run(["pull", "--env-file", ENV_FILE], h.d);
+    expect(seen).toEqual([ENV_FILE]);
   });
 });
 
