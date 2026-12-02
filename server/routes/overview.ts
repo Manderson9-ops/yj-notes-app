@@ -136,6 +136,12 @@ overviewRoutes.get("/api/overview", async (c) => {
     .bind(since7)
     .first<{ n: number }>();
 
+  const fb = await db
+    .prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(kind = 'broken'), 0) AS broken FROM app_feedback WHERE status = 'new'",
+    )
+    .first<{ n: number; broken: number }>();
+
   const observedN = observed?.n ?? 0;
   // redUnhandled: 카드를 만들지 못한 위급 턴 수(홈 워커 상태 줄). 화면 스키마(Overview)에 필드가 생기기 전에도 보낸다.
   const ask = {
@@ -145,7 +151,7 @@ overviewRoutes.get("/api/overview", async (c) => {
     feedback7d: { up: fbVotes?.up ?? 0, down: fbVotes?.down ?? 0, notes: fbNotes?.n ?? 0 },
     redUnhandled: askTurns?.red_unhandled ?? 0,
   };
-  const body: Overview = {
+  const body: Overview & { feedback: { new: number; broken: number } } = {
     noteDays: days?.n ?? 0,
     reports: days?.reports ?? 0,
     comments: days?.comments ?? 0,
@@ -157,6 +163,7 @@ overviewRoutes.get("/api/overview", async (c) => {
       ? { at: ingest.at, status: ingest.status, commit: ingest.source_commit }
       : null,
     ask,
+    feedback: { new: fb?.n ?? 0, broken: fb?.broken ?? 0 },
     milestones: { observed: observedN, unobserved: Math.max(0, (total?.n ?? 0) - observedN) },
     recentNotes: recentNotes.results.map((r) => ({
       date: r.date,
