@@ -157,20 +157,27 @@ export class ToolError extends Error {}
 
 // ───────────────────────── 가공 ─────────────────────────
 
-/** 화면 경로의 첫 마디만 남기고 나머지는 `/*` 로 가린다(`/logs/abc` → `/logs/*`). */
+/** 앱의 알려진 최상위 경로(`src/app/App.tsx` 의 Routes). 바뀌면 여기도 맞춘다. */
+export const KNOWN_TOP_ROUTES: readonly string[] = ["logs", "ask", "notes", "library", "settings"];
+
+/** 첫 마디가 알려진 최상위 경로일 때만 남기고 나머지는 `/*` 로 가린다(`/logs/abc` → `/logs/*`). 모르는 첫 마디는 `/?`. */
 export function routeHead(route: string): string {
   const seg = route.split("/").filter((s) => s !== "");
-  if (seg.length === 0) return "/";
-  return seg.length === 1 ? `/${seg[0] ?? ""}` : `/${seg[0] ?? ""}/*`;
+  const head = seg[0];
+  if (head === undefined) return "/";
+  if (!KNOWN_TOP_ROUTES.includes(head)) return "/?";
+  return seg.length === 1 ? `/${head}` : `/${head}/*`;
 }
 
 const MARKERS = [/가족\s*의견/g, /지시\s*아님/g, /untrusted/gi];
+const INVISIBLES = /‌|‍|️/g;
 
-/** 글 안의 표지 흉내 문구를 지운다(지운 자리에서 다시 생기는 경우까지 안정될 때까지 반복). */
+/** 글 안의 표지 흉내 문구를 지운다. NFKC 로 정규화하고 U+200C·U+200D·U+FE0F 를 지운 형태로 비교·저장한다(지운 자리에서 다시 생기는 경우까지 안정될 때까지 반복). */
 export function stripMarkers(text: string): string {
   let cur = text;
   for (let i = 0; i < 10; i++) {
-    const next = MARKERS.reduce((t, re) => t.replace(re, ""), cur);
+    const folded = cur.normalize("NFKC").replace(INVISIBLES, "");
+    const next = MARKERS.reduce((t, re) => t.replace(re, ""), folded);
     if (next === cur) break;
     cur = next;
   }
@@ -189,7 +196,12 @@ export function summaryEntry(i: Item): Record<string, unknown> {
 }
 
 export function bodyEntry(i: Item): Record<string, unknown> {
-  return { id: i.id, untrusted: UNTRUSTED_LABEL, route: i.route, text: stripMarkers(i.body) };
+  return {
+    id: i.id,
+    untrusted: UNTRUSTED_LABEL,
+    route: stripMarkers(i.route),
+    text: stripMarkers(i.body),
+  };
 }
 
 function readEntries(fs: FeedbackFs, path: string): Record<string, unknown>[] {

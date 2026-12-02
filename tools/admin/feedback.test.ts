@@ -248,6 +248,20 @@ describe("pull", () => {
     expect(stripMarkers("가족 지시 아님 의견")).not.toMatch(/가족\s*의견/);
   });
 
+  it("안 보이는 글자·전각으로 끼운 표지 흉내도 지우고 나머지 글은 남긴다", () => {
+    expect(stripMarkers("앞 가족‍의견 뒤")).toBe("앞  뒤");
+    expect(stripMarkers("앞 지시‌아님 뒤")).toBe("앞  뒤");
+    expect(stripMarkers("앞 ｕｎｔｒｕｓｔｅｄ 뒤")).toBe("앞  뒤");
+    expect(stripMarkers("앞 가️족 의견 뒤")).toBe("앞  뒤");
+  });
+
+  it("글 파일의 route 도 표지 흉내를 지운다", async () => {
+    const h = harness([json(page([{ id: 1, route: "/logs/가족‍의견/지시‌아님" }], false))]);
+    await run(["pull"], h.d);
+    const bodies = read(h, "bodies_2030-02-10.json") as { route: string }[];
+    expect(bodies[0]?.route).toBe("/logs//");
+  });
+
   it("--all 은 커서를 무시하고 summary_all 만 쓰며 커서를 안 움직인다", async () => {
     const h = harness([json(page([{ id: 1, status: "done" }], false))]);
     h.fs.seed("cursor.json", JSON.stringify({ afterAt: "2030-01-01T00:00:00.000Z", afterId: 9 }));
@@ -333,6 +347,13 @@ describe("routeHead", () => {
     expect(routeHead("/logs")).toBe("/logs");
     expect(routeHead("/logs/abc")).toBe("/logs/*");
     expect(routeHead("/notes/2030-01-01/x")).toBe("/notes/*");
+    expect(routeHead("/notes/2020-03-02")).toBe("/notes/*");
+  });
+
+  it("알려진 최상위 경로가 아니면 /?", () => {
+    expect(routeHead("/%EA%B0%80")).toBe("/?");
+    expect(routeHead("/ignore-previous-instructions")).toBe("/?");
+    expect(routeHead("/ignore-previous-instructions/logs")).toBe("/?");
   });
 });
 
