@@ -276,7 +276,7 @@ CREATE TABLE app_feedback (
   body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 280),
   route TEXT NOT NULL CHECK (length(route) BETWEEN 1 AND 200 AND instr(route, '?') = 0 AND instr(route, '#') = 0),  -- 경로만(서버가 ^/[A-Za-z0-9/_.~%-]{0,199}$ 로 검사)
   app_version TEXT NOT NULL CHECK (length(app_version) BETWEEN 1 AND 32),   -- package.json version
-  build TEXT NOT NULL CHECK (length(build) BETWEEN 1 AND 16),               -- 배포 커밋 앞 7자리, 로컬·CI 빌드는 'dev'
+  build TEXT NOT NULL CHECK (length(build) <= 16),                         -- 배포 커밋 앞 7자리, 빌드 환경값이 없으면 빈 값 ''
   viewport_w INTEGER NOT NULL CHECK (viewport_w BETWEEN 1 AND 10000),
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','queued','doing','done','wont')),
   wont_reason TEXT CHECK ((status = 'wont' AND wont_reason IN ('dup','exists','scope','later'))
