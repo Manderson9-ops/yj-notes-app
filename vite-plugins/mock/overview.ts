@@ -1,5 +1,6 @@
 import type { MockModule } from "./index.ts";
 import type { Overview } from "../../src/lib/notesSchemas.ts";
+import { feedbackCounts, scopeOf } from "./feedback.ts";
 import { MOCK_DAYS, commentCount, firstLineOf } from "./notesData.ts";
 
 /**
@@ -39,7 +40,8 @@ function syncFixture(): Overview["sync"] {
 /** FAKE /api/overview (합성). 숫자는 합성 알림장 자료에서 센다. 마지막 동기화는 접속 3일 전으로 둔다. */
 export const overviewMock: MockModule = {
   prefix: "/api/overview",
-  handle(_req, _res, { send }) {
+  handle(req, _res, { send }) {
+    const { store, setCookie } = scopeOf(req);
     const recent = [...MOCK_DAYS].reverse().slice(0, 3);
     const body: Overview = {
       noteDays: MOCK_DAYS.length,
@@ -64,6 +66,7 @@ export const overviewMock: MockModule = {
         redUnhandled: 0,
         feedback7d: { up: 3, down: 1, notes: 2 },
       },
+      feedback: feedbackCounts(store),
       milestones: { observed: 4, unobserved: 6 },
       recentNotes: recent.map((d) => ({
         date: d.date,
@@ -73,6 +76,6 @@ export const overviewMock: MockModule = {
       })),
       recentLogs: [],
     };
-    send(200, body);
+    send(200, body, setCookie ? { "Set-Cookie": setCookie } : undefined);
   },
 };

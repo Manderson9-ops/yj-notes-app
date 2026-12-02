@@ -1,12 +1,15 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../lib/queryClient";
 import HomePage from "./HomePage";
 
 // R1-6: 적재 중·실패 배너 (자료 판정이 아니라 상태 안내).
-const overview = (ingestState: "idle" | "running" | "failed") => ({
+const overview = (
+  ingestState: "idle" | "running" | "failed",
+  feedback?: { new: number; broken: number },
+) => ({
   noteDays: 0,
   reports: 0,
   comments: 0,
@@ -15,17 +18,21 @@ const overview = (ingestState: "idle" | "running" | "failed") => ({
   security: { lastGlobalLockAt: null, failures7d: 0 },
   lastIngest: null,
   ask: { pending: 0, worker: { online: true, seenAt: null }, medianTotalMs7d: null },
+  ...(feedback ? { feedback } : {}),
   milestones: { observed: 0, unobserved: 0 },
   recentNotes: [],
   recentLogs: [],
 });
 
-function renderHome(state: "idle" | "running" | "failed") {
+function renderHome(
+  state: "idle" | "running" | "failed",
+  feedback?: { new: number; broken: number },
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(() =>
       Promise.resolve(
-        new Response(JSON.stringify(overview(state)), {
+        new Response(JSON.stringify(overview(state, feedback)), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
@@ -67,5 +74,17 @@ describe("HomePage ingest banner (R1-6)", () => {
     renderHome("idle");
     await screen.findByText("아직 알림장이 없어요.");
     expect(screen.queryByText(/갱신/)).toBeNull();
+  });
+
+  it("앱 의견 중 안 돼요가 1 이상이면 한 줄과 설정 절 링크가 보여요", async () => {
+    renderHome("idle", { new: 2, broken: 2 });
+    const line = await screen.findByTestId("home-feedback");
+    expect(line).toHaveTextContent("앱 의견 중 안 돼요 2건");
+    expect(within(line).getByRole("link")).toHaveAttribute("href", "/settings#set-feedback");
+  });
+  it("안 돼요가 0 이거나 필드가 없으면 한 줄이 없어요", async () => {
+    renderHome("idle", { new: 1, broken: 0 });
+    await screen.findByText("아직 알림장이 없어요.");
+    expect(screen.queryByTestId("home-feedback")).toBeNull();
   });
 });

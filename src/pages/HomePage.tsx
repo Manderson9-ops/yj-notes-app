@@ -5,7 +5,9 @@ import { NoteRow } from "../components/NoteRow";
 import { QueryError } from "../components/QueryError";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { daysSince, formatDateKo, formatYmdKo, seoulDateOf } from "../lib/dateFormat";
+import { FEEDBACK_SECTION_ID } from "../features/feedback/FeedbackSettings";
 import { COPY } from "../lib/ask/copy";
+import { COPY as FB_COPY } from "../lib/feedback/copy";
 import { useOverview } from "../lib/notesApi";
 import {
   syncHead,
@@ -184,6 +186,14 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
             )}
           </dl>
         </div>
+        {data.feedback.broken > 0 && (
+          <p className="home-feedback" data-testid="home-feedback">
+            {FB_COPY.homeLine} {num(data.feedback.broken)}건{" "}
+            <Link to={`/settings#${FEEDBACK_SECTION_ID}`} className="link">
+              {FB_COPY.homeLineGo}
+            </Link>
+          </p>
+        )}
       </section>
 
       {data.recentLogs.length > 0 && (

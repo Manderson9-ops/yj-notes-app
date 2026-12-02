@@ -803,3 +803,54 @@ a.card::after {
 .nowrap {
   white-space: nowrap;
 }
+
+/* ---- 앱 의견(T-FB1): 시트·설정 절·반영 안내 ---- */
+.fb-list {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fb-row {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--c-divider);
+}
+
+.fb-row:last-child {
+  border-bottom: 0;
+}
+
+.fb-row > p {
+  margin: 0;
+}
+
+.fb-row .chip-row {
+  margin-top: var(--space-2);
+}
+
+.fb-body {
+  margin: var(--space-2) 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.fb-live:empty {
+  display: none;
+}
+
+.fb-live {
+  margin-top: var(--space-3);
+}
+
+.fb-dialog {
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.fb-dialog h2:focus {
+  outline: none;
+}
+
+.home-feedback {
+  margin: var(--space-3) 0 0;
+}

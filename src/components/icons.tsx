@@ -67,6 +67,16 @@ export function SettingsIcon() {
   );
 }
 
+export function FeedbackIcon() {
+  return (
+    <Icon>
+      {/* 말풍선 + 줄 */}
+      <path d="M4 5h16v11H10l-5 4v-4H4z" />
+      <path d="M8 9.5h8M8 12.5h5" />
+    </Icon>
+  );
+}
+
 export function BackspaceIcon() {
   return (
     <Icon>

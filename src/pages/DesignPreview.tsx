@@ -6,6 +6,8 @@ import { TurnBubble } from "../components/ask/ChatBubble";
 import { ChatInput } from "../components/ask/ChatInput";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
 import { Chip } from "../components/Chip";
+import { FeedbackPreview } from "../features/feedback/FeedbackPreview";
+import { LABELS as FB_LABELS } from "../lib/feedback/labels";
 import { Notice } from "../components/Notice";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { SchemePicker } from "../components/SchemePicker";
@@ -193,6 +195,11 @@ export function DesignPreview() {
           sending={false}
           red={false}
         />
+      </section>
+
+      <section aria-labelledby="pv-feedback">
+        <h2 id="pv-feedback">{FB_LABELS.sectionTitle}</h2>
+        <FeedbackPreview />
       </section>
 
       <section aria-labelledby="pv-notice">
