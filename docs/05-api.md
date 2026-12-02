@@ -164,7 +164,7 @@
 
 ## 앱 의견 (T-FB1, `06` §2-3, 표 `03` §2-fb)
 
-가족이 화면마다 헤더 「앱 의견」 버튼으로 남기는 의견과 그 처리 상태. 정본: 서버 `server/routes/feedback.ts`(세션)·`server/routes/worker.ts`(워커), 입력 스키마 `shared/feedback-schema.ts`, 기록자 목록 `shared/recorders.ts`(`src/lib/logs/ids.ts` 의 `RECORDERS` 를 옮기고 그 파일은 다시 내보낸다).
+가족이 화면마다 헤더 「앱 의견」 버튼으로 남기는 의견과 그 처리 상태. 정본: 서버 `server/routes/feedback.ts`(세션)·`server/routes/worker-feedback.ts`(워커, `server/routes/worker.ts` 가 등록해 이중 Bearer 대조 뒤에 붙는다), 입력 스키마 `shared/feedback-schema.ts`(열거값·한도·정규식은 도구도 쓰도록 `shared/feedback-enums.ts`), 기록자 목록 `shared/recorders.ts`(`src/lib/logs/ids.ts` 의 `RECORDERS` 를 옮기고 그 파일은 다시 내보낸다).
 
 ### 세션 API (가족)
 
