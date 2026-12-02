@@ -193,6 +193,7 @@ describe("empty database", () => {
         redUnhandled: 0,
         feedback7d: { up: 0, down: 0, notes: 0 },
       },
+      feedback: { new: 0, broken: 0 },
       noteDays: 0,
       reports: 0,
       comments: 0,

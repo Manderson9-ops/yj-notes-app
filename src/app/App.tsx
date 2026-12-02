@@ -14,6 +14,9 @@ const SettingsPage = lazy(() =>
 const DesignPreview = lazy(() =>
   import("../pages/DesignPreview").then((m) => ({ default: m.DesignPreview })),
 );
+const FeedbackNoticeGate = lazy(() =>
+  import("../features/feedback/FeedbackNotice").then((m) => ({ default: m.FeedbackNoticeGate })),
+);
 const HomePage = lazy(() => import("../pages/HomePage"));
 const NotesPage = lazy(() => import("../pages/NotesPage"));
 const NoteDetailPage = lazy(() => import("../pages/NoteDetailPage"));
@@ -94,6 +97,11 @@ function AuthGate() {
   return (
     <>
       <QueueSyncGate />
+      {!offlineKnown && (
+        <Suspense fallback={null}>
+          <FeedbackNoticeGate />
+        </Suspense>
+      )}
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route element={<AppShell />}>

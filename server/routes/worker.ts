@@ -13,6 +13,7 @@ import {
   registerWorkerTurnRoutes,
   turnClaimResponse,
 } from "./worker-turn";
+import { registerWorkerFeedbackRoutes } from "./worker-feedback";
 import { SYNC_RETENTION_MS } from "../lib/sync-state";
 import { hasForbiddenWord } from "../../shared/ask-forbidden";
 import {
@@ -48,6 +49,7 @@ workerRoutes.use("/api/worker/*", async (c, next) => {
 });
 
 registerWorkerTurnRoutes(workerRoutes);
+registerWorkerFeedbackRoutes(workerRoutes);
 
 async function readJson(req: Request): Promise<unknown> {
   try {

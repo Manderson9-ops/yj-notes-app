@@ -14,6 +14,7 @@ import { logRoutes } from "./routes/logs";
 import { sessionRoutes } from "./routes/session";
 import { askRoutes } from "./routes/ask";
 import { askTurnRoutes } from "./routes/ask-turn";
+import { feedbackRoutes } from "./routes/feedback";
 import { workerRoutes } from "./routes/worker";
 
 export interface AppVariables {
@@ -45,6 +46,7 @@ export function createApp(deps: Deps = defaultDeps): Hono<AppEnv> {
   app.route("/", logRoutes);
   app.route("/", askRoutes);
   app.route("/", askTurnRoutes);
+  app.route("/", feedbackRoutes);
   app.route("/", workerRoutes);
 
   return app;

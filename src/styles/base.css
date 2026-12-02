@@ -83,6 +83,12 @@ body {
   font-size: var(--fs-lg);
 }
 
+.shell-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -95,6 +101,29 @@ body {
   color: var(--c-fg);
   font-weight: 600;
   text-decoration: none;
+}
+
+/* 앱 의견 버튼(T-FB1): 큰 글씨로 좁은 화면에서 넘치면 보이는 글자만 「의견」으로 줄인다(접근 이름은 aria-label 로 늘 「앱 의견」) */
+.icon-btn {
+  font: inherit;
+  font-weight: 600;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fb-label-short {
+  display: none;
+}
+
+@media (max-width: 400px) {
+  :root[data-large-text="1"] .fb-label-full {
+    display: none;
+  }
+
+  :root[data-large-text="1"] .fb-label-short {
+    display: inline;
+  }
 }
 
 .shell-main {

@@ -126,6 +126,10 @@ export const overviewSchema = z.object({
       .object({ up: z.number().int(), down: z.number().int(), notes: z.number().int() })
       .optional(),
   }),
+  /** T-FB1: 앱 의견 중 status="new" 수 / 그중 kind="broken" 수(숫자만). 옛 서버 응답에는 없다. */
+  feedback: z
+    .object({ new: z.number().int(), broken: z.number().int() })
+    .default({ new: 0, broken: 0 }),
   milestones: z.object({ observed: z.number().int(), unobserved: z.number().int() }),
   recentNotes: z.array(
     z.object({

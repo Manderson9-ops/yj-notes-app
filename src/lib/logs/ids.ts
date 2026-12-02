@@ -19,7 +19,7 @@ export function uuidv7(now: number = Date.now(), rand?: Uint8Array): string {
 const DEVICE_KEY = "yj.deviceId";
 const RECORDER_KEY = "yj.recorder";
 
-export const RECORDERS = ["엄마", "아빠", "할머니", "할아버지", "이모"] as const;
+export { RECORDERS } from "../../../shared/recorders";
 
 export function deviceId(): string {
   try {

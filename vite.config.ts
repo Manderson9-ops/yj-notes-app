@@ -7,10 +7,17 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
   version: string;
 };
 
+// 배포 워크플로가 DEPLOY_SHA(커밋 40자 hex)를 주면 앞 7자리, 아니면 빈 문자열(docs/06 §2-3).
+const sha = process.env.DEPLOY_SHA ?? "";
+const build = /^[0-9a-f]{40}$/.test(sha) ? sha.slice(0, 7) : "";
+
 export default defineConfig({
   // mockApi is serve-only (apply: "serve") and gated by VITE_MOCK_API=1: never in a build.
   plugins: [react(), ...(process.env.VITE_MOCK_API === "1" ? [mockApi()] : [])],
-  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_BUILD__: JSON.stringify(build),
+  },
   build: { sourcemap: false },
   server: { host: "127.0.0.1", port: Number(process.env.E2E_PORT ?? 5173), strictPort: true },
 });

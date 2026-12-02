@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { FeedbackLine } from "../components/ask/FeedbackLine";
+import { FeedbackSettings } from "../features/feedback/FeedbackSettings";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SchemePicker } from "../components/SchemePicker";
 import { TextSettings } from "../components/TextSettings";
@@ -110,6 +111,7 @@ export function SettingsPage() {
           <FeedbackLine up={fb.up} down={fb.down} notes={fb.notes} />
         </section>
       )}
+      <FeedbackSettings />
       <section className="settings-section" aria-labelledby="set-more">
         <h2 id="set-more">더 보기</h2>
         <Link className="link" to="/settings/design">
