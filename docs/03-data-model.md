@@ -5,7 +5,7 @@
 | 등급 | 뜻 | 예 | 둘 수 있는 곳 |
 |---|---|---|---|
 | **S0 공개** | 누구에게 보여도 무방 | 코드, 설계, 합성 fixture, 논문 서지(제목·DOI) | GitHub 공개 저장소 |
-| **S1 가족** | 아이·가족·다른 아이·교사 식별 가능 | 알림장 본문·댓글, 관측 인용, 보고서, 가족 기록, 기록자 이름 | Drive, D1, R2 |
+| **S1 가족** | 아이·가족·다른 아이·교사 식별 가능 | 알림장 본문·댓글, 관측 인용, 보고서, 가족 기록, 기록자 이름, 앱 의견 글(T-FB1) | Drive, D1, R2 |
 | **S2 민감** | 건강·식별번호 | 검진 결과, 결과통보서 사진(주민번호 일부·의사명) | Drive, D1, R2(별도 접두어 `s2/`) |
 
 - S1·S2 는 **어떤 형태로도** 공개 저장소·정적 배포물·로그·오류 메시지·CI 출력에 나가지 않는다.
@@ -262,6 +262,47 @@ UPDATE ask_question SET card_updates = reask_count, red_lock = red_flag;       -
 - `reask_count` 는 「다시 답변 요청 수」(reask 턴을 만들 때 +1), `card_updates` 는 「실제로 갱신된 카드 수」(`/card` 성공 때 +1, 위급 턴은 제외)이며 한도 판정은 `card_updates` 만 쓴다.
 - 질문·턴 본문과 짧은 답은 가족 자료(S1)다. 로그·오류에 쓰지 않는다. 질문 삭제(소프트)는 같은 묶음에서 그 질문의 턴도 `deleted_at` 을 채운다.
 - 백업 추출(`tools/admin/backup-extract.py`)의 앱 표 목록에 `ask_turn` 이 들어 있다(질문 뒤, `09` §5-1).
+
+### 2-fb. 앱 의견 표 (마이그레이션 `0012_app_feedback.sql`, T-FB1, 화면은 `06` §2-3, API 는 `05` 「앱 의견」)
+
+가족이 앱 화면에 남기는 의견(안 돼요·불편해요·있으면 좋겠어요)과 그 처리 상태. 번호 `0012` 는 이 문서를 쓸 때(main `c4f759e`)의 다음 번호다. 다른 카드가 먼저 `0012` 를 쓰고 병합되면 구현 PR 이 그 다음 번호로 바꾸고 이 줄도 고친다.
+
+```sql
+CREATE TABLE app_feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  by TEXT NOT NULL,                          -- 기록자(shared 의 RECORDERS 값만, 서버가 검사)
+  device_id TEXT NOT NULL CHECK (length(device_id) BETWEEN 1 AND 64),   -- 보낸 기기(가족 기록의 deviceId 와 같은 값)
+  kind TEXT NOT NULL CHECK (kind IN ('broken','awkward','wish')),      -- 안 돼요 · 불편해요 · 있으면 좋겠어요
+  body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 280),
+  route TEXT NOT NULL CHECK (length(route) BETWEEN 1 AND 200 AND instr(route, '?') = 0 AND instr(route, '#') = 0),  -- 경로만
+  app_version TEXT NOT NULL CHECK (length(app_version) BETWEEN 1 AND 32),   -- package.json version
+  build TEXT NOT NULL CHECK (length(build) BETWEEN 1 AND 16),               -- 배포 커밋 앞 7자리, 로컬·CI 빌드는 'dev'
+  viewport_w INTEGER NOT NULL CHECK (viewport_w BETWEEN 1 AND 10000),
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','queued','doing','done','wont')),
+  wont_reason TEXT CHECK ((status = 'wont' AND wont_reason IN ('dup','exists','scope','later'))
+                       OR (status <> 'wont' AND wont_reason IS NULL)),
+  card TEXT CHECK (card IS NULL OR (length(card) BETWEEN 3 AND 32 AND card GLOB 'T-*')),   -- 카드 ID, 서버가 ^T-[A-Z0-9-]+$ 로 검사
+  reopen_count INTEGER NOT NULL DEFAULT 0,   -- 「아직 안 돼요」 횟수
+  confirm TEXT CHECK (confirm IS NULL OR confirm IN ('ok','still')),
+  done_seen_at TEXT,                         -- 반영 안내를 보인 시각
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,                  -- 상태·확인이 바뀔 때마다
+  family_at TEXT NOT NULL                    -- 가족 쪽 변경 시각(보내기·「아직 안 돼요」 때만). 워커 커서 기준
+);
+CREATE INDEX idx_app_feedback_family ON app_feedback(family_at, id);
+CREATE INDEX idx_app_feedback_by ON app_feedback(by, created_at);
+CREATE INDEX idx_app_feedback_device ON app_feedback(device_id, created_at);
+CREATE INDEX idx_app_feedback_created ON app_feedback(created_at);
+```
+
+- **상태**: `new`(정리 전) → `queued`(정리 끝, 차례 기다림) → `doing` → `done` 또는 `wont`. 가족 화면 낱말은 `new`·`queued` = 받았어요, `doing` = 고치는 중, `done` = 고쳤어요, `wont` = 이번엔 안 해요 + 사유 문구(`06` §2-3). `new` 로 되돌리는 길은 가족의 「아직 안 돼요」뿐이다(워커는 `new` 를 쓰지 못한다).
+- **사유 코드**: `dup` 이미 다른 의견과 같아요 · `exists` 이미 있는 기능이에요 · `scope` 지금은 계획 밖이에요 · `later` 나중에 다시 볼게요. 자유 글 칸은 없다. 워커가 `wont` 가 아닌 상태로 바꾸면 같은 UPDATE 에서 `wont_reason` 을 비운다(위 CHECK).
+- **「아직 안 돼요」**(`confirm=still`): 한 UPDATE 에서 `status='new'`, `reopen_count+1`, `done_seen_at=NULL`, `confirm=NULL`, `updated_at`·`family_at` = 지금. 그래서 `confirm='still'` 은 표에 남지 않는다(열거값에만 있다). 「잘 돼요」는 `confirm='ok'`.
+- **다시 `done`**: 워커가 `done` 이 아닌 의견을 `done` 으로 바꾸면 같은 UPDATE 에서 `done_seen_at`·`confirm` 을 비운다. 그래서 다시 고친 의견은 안내가 다시 뜬다. 이미 `done` 인 의견에 `done` 을 또 보내면 아무것도 비우지 않는다.
+- **시각**: 모두 서버 시각 `new Date().toISOString()`(24자 고정 형식)이다. 커서 `(family_at, id)` 의 글자 비교가 시각 순서와 같으려면 형식이 하나여야 한다.
+- **보관**: 지우는 경로(API·소프트 삭제)를 두지 않는다. 지워야 하면 관리자가 D1 에서 직접 지운다.
+- **등급**: `body` 는 S1 이다. 시트가 「아이 이야기는 적지 않아요」라고 안내하지만 가족이 아이 이야기를 쓸 수 있으므로 가족 기록과 같게 다룬다. 로그·오류 응답·저장소·PR 에 쓰지 않는다. `by`(기록자 이름)도 S1 이라 워커 API 로 내보내지 않는다(`05`).
+- 백업 추출(`tools/admin/backup-extract.py`)의 앱 표 목록에 `app_feedback` 이 들어 있다(`ask_turn` 뒤, `09` §5-1).
 
 ## 3. 가족 기록 종류 (`log_type.schema_json`)
 

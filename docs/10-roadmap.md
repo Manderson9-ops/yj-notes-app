@@ -8,6 +8,10 @@
 | 구현 | **Sonnet 5.5** (코딩 에이전트) | 작업 카드 단위 구현·테스트·PR |
 | 결정·승인 | 관리자(아빠) | 결정 목록 D-xx, 비밀값 등록, 운영 자료 적재, 배포 승인 |
 
+**배포 승인 예외**(관리자 결정 2026-12-02, T-FB1 문서 PR 에서 추가):
+
+> 잔수리(묶음·단건)는 설계 담당(Opus) 검토와 CI 통과 뒤 병합하고 관리자에게 사후 보고한다. 큰 카드, 마이그레이션, `server/auth/**`·`functions/_middleware.ts` 변경은 관리자 승인 뒤 병합한다. 번들 허용 목록에 문구만 더하는 것은 설계 담당 검토로 충분하다. 이 예외는 T-FB1 문서 PR 이 병합된 뒤부터 적용한다. 그 전에는 모든 병합에 관리자 승인을 받는다.
+
 ## 2. 마일스톤
 
 | M | 목표 | 산출 | 완료 조건 |
@@ -83,6 +87,12 @@ M3 종료 뒤 실제 자료를 넣는 단계에서 아래 카드를 병렬로 �
 | T-Q4a | 물어보기 속도 1(워커만): 실패 종류 기록(`exitKind`)·로그인 만료 일시정지와 시작·해제 시험 호출(`ASK_AUTH_PAUSE`), 검토 모델 분리(`ASK_REVIEW_MODEL`), 평가 도구(`--review-model`·`--review-only`·`--score`·저장 형식 2·비교 모드·오류 단계 꼬리표·모델 ID 기록), 로그 보관 일수(`ASK_LOG_KEEP_DAYS`), claude 미리 띄우기 벤치 | 구현·리뷰 대기 |
 | T-Q5 | 물어보기 대화(질문 → 대답 → 확인(재질문) → 대답): D1 `0011`(`ask_turn`·`card_updates`·`red_lock`·`origin_question_id`), 턴 API(`POST /api/ask/:id/turn`)·턴 워커 API(progress·reply·card·fail)·claim 에 턴 합치기(`ASK_TURN_CLAIM`), 후속 짧은 답(`FollowupSchema`)·카드 갱신·위급 잠금·다시 답변 흡수(`kind='reask'`), 워커 후속 파이프라인(`checkFollowup`·`ASK_FOLLOWUP_REVIEW_MODEL`)·멀티턴 평가(`--thread`), 화면(말풍선·입력창·잠금), T-Q4b 없이 먼저 만듦(ADR-0009) | 구현·리뷰 대기 |
 | 운영 | `ASK_WORKER_TOKEN_HASH` 등록(`09` §2) → `0008` 적용(`09` §3-1d 순서) → 배포 → 워커 설치 | 관리자 |
+
+### T-FB 앱 의견 (2026-12)
+
+| 카드 | 목표 | 상태 |
+|---|---|---|
+| T-FB1 | 화면마다 헤더 「앱 의견」 버튼과 의견 상태: D1 `0012`(`app_feedback`, `03` §2-fb), 세션 API(`/feedback` 보내기·목록·안내·seen·confirm, `/overview` 의 `feedback`), 워커 API(`GET /worker/feedback` 커서·`POST /worker/feedback/:id/status` 열거값만), 화면(헤더 버튼·시트·설정 절·홈 한 줄·반영 안내, `06` §2-3), 집 PC 도구 `tools/admin/feedback.ts`(`09` §5-3), 백업 표 목록. 브랜치 `t-fb1-feedback-docs`(문서) → `t-fb1-feedback`(구현). 큰 카드라 관리자 승인 뒤 병합. 보안 검토: `tools/guard/bundle-allowlist.txt`·`04` §3-2 는 별도 Opus 검토 에이전트. (`T-F1` 은 이미 PR #5 가 썼다) | 문서 |
 
 다음(M5 남은 것): ① 조부모 사용 테스트(관리자, `08` §6 사용성) ② 현행 정적 사이트 전환(D-03, INC-01 종료) ③ 키즈노트 증분은 v1 절차(`07` §3)로 계속.
 M4~M5 카드는 M3 종료 시 작성한다(실제 자료 적재 결과를 보고 확정). 위 표가 M4 진행분이다.

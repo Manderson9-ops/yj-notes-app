@@ -88,6 +88,7 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 - 5번에서 `matches_manifest` 가 false 면 자료를 공개된 채로 두지 말고 R-02 순서로 조치한다.
 - 이 순서는 새 마이그레이션이 생길 때마다 같다: ①마이그레이션 ②자료 ③설정 ④코드 ⑤확인.
 - 확인 시 `0007` 도 빠지지 않았는지 본다: `ingest upload` 는 `0007_report_doc_summary.sql` 이상이 적용되지 않았으면 멈춘다(§3-1b).
+- **T-FB1 배포 순서**(앱 의견 표 `0012_app_feedback.sql`, 자료·설정값 단계 없음): ① 문서 PR 병합(코드 없음, 배포돼도 화면 변화 없음) → ② 구현 PR 리뷰가 끝나면 **그 PR 의 최종 커밋을 체크아웃한 worktree** 에서 `npm run db:migrate:prod`(`migrations/` 는 실행한 폴더의 것을 쓴다 — main 체크아웃에서 실행하면 새 파일이 없어 아무것도 적용되지 않는다) → ③ 구현 PR 병합(= 배포, `deploy.yml` 에 마이그레이션 단계가 없다). 순서가 바뀌면 새 API 가 표가 없어 오류를 낸다. 적용한 뒤 표를 바꿔야 하면 같은 파일을 고치지 않고 새 번호 파일을 낸다(D1 은 파일 이름으로 적용 여부를 기억한다).
 ### 3-2. Functions 실행 범위와 무료 한도
 - 보안 헤더 미들웨어(`functions/_middleware.ts`)를 **모든 요청**(정적 파일 포함)에 적용하려고 `_routes.json` 을 두지 않는다. 따라서 Functions 가 모든 요청에서 실행된다.
 - Pages Functions 는 Workers 무료 한도(일 100,000 요청)를 **공유**한다. 정적 파일 요청도 포함되므로 O-04 에서 사용량을 본다.
@@ -163,10 +164,19 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 | stuck | 업데이트가 너무 오래 걸려 멈췄어요 | 파이프라인 프로세스·로그 확인 후 다시 실행 |
 | 그 밖(`restore_failed`·`internal`·`unknown` 등) | 관리자 확인이 필요해요 | 파이프라인 로그 확인 |
 
+### 5-3. 앱 의견 정리 도구 (T-FB1)
+가족이 헤더 「앱 의견」으로 남긴 의견(`06` §2-3)을 집 PC 에서 받아 정리하고 상태를 돌려준다. 정리·우선순위 판단은 관리자 쪽 운영 세션이 한다(이 저장소 밖). 도구는 `tools/admin/feedback.ts` 이고 `node tools/admin/*.ts` 방식을 따른다.
+
+- **설정**: 물어보기 워커와 같은 `%USERPROFILE%\.yj-ask\worker.env`(`APP_ORIGIN`, `ASK_WORKER_TOKEN`)를 읽는다. `--env-file <경로>` 로 바꿀 수 있다(저장소 안 경로는 거부). 시험은 임시 설정 파일 + `npm run dev:api`(로컬) 또는 목업으로만 한다.
+- `npm run feedback -- pull`: 커서(`%LOCALAPPDATA%\yj-notes\feedback\cursor.json`, 서버가 준 `afterAt`·`afterId`) 뒤의 의견을 100건씩 `more` 가 거짓이 될 때까지 받는다. 끝까지 받은 뒤에만 커서를 저장한다(중간에 실패하면 커서는 그대로라 다음에 같은 자리부터 다시 받는다). 같은 폴더에 두 파일을 쓴다: 요약 `summary_<날짜>.json`(id·화면 `route`·종류·글 길이·상태·`reopenCount`, **글 없음**)과 글 `bodies_<날짜>.json`(id·글). 같은 날 두 번 받으면 id 로 합친다. 저장소 안에는 아무것도 쓰지 않는다.
+- `npm run feedback -- status <id> <queued|doing|done|wont> [--reason <dup|exists|scope|later>] [--card <카드 ID>]`: `POST /api/worker/feedback/:id/status`. `wont` 는 `--reason` 이 있어야 한다(도구가 먼저 막고 서버도 `422`).
+- `npm run feedback -- deployed <커밋>`: `gh run list --workflow Deploy` 로 그 커밋의 배포 실행이 성공했는지 보고 `deployed`·`failed`·`pending`·`not_found` 중 하나만 출력한다. 운영 세션이 의견을 `done` 으로 바꾸기 **전에** 쓴다(아직 배포되지 않은 수정을 「고쳤어요」로 알리지 않게).
+- 출력·오류에 의견 글·토큰을 쓰지 않는다(건수·id·상태만). 의견 글은 S1 이다(`04` §3-2).
+
 ### 5-1. 백업 복구 절차 (2026-10-05 연습으로 확정)
 `wrangler d1 export` 백업은 report_doc 본문을 한 문장으로 써서 `wrangler d1 execute --file` 로 통째로 되넣으면 `SQLITE_TOOBIG`(문장 100KB 초과)으로 실패한다. 그래서 두 갈래로 복구한다.
 1. **다시 만들 수 있는 표**(알림장·관측·근거·검진·문서): `npm run db:migrate:prod` → `npm run ingest:export` → `ingest:verify` → `ingest:upload -- --remote --yes` (DATA_DIR 가 정본).
-2. **앱에만 있는 표**(`family_log`, `family_log_history`, `ask_question`, `ask_answer`, `ask_feedback`, `ask_vote`, `ask_answer_history`, `ask_turn`, `app_setting`): `python tools/admin/backup-extract.py <백업.sql> <출력.sql>` → `npx wrangler d1 execute DB --remote --file <출력.sql>`. 출력 파일은 S1 이므로 저장소 밖에 두고 적용 후 지운다. 일시 상태인 `worker_auth_fail` 표와 다시 만들 수 있는 로그 `sync_run`(`03` §2-sync)도 복원하지 않는다. `app_setting` 의 `session_epoch`·`last_global_lock_at`·`ask_worker_seen_at`·`ask_worker_locked_until` 은 되살리지 않는다.
+2. **앱에만 있는 표**(`family_log`, `family_log_history`, `ask_question`, `ask_answer`, `ask_feedback`, `ask_vote`, `ask_answer_history`, `ask_turn`, `app_feedback`, `app_setting`): `python tools/admin/backup-extract.py <백업.sql> <출력.sql>` → `npx wrangler d1 execute DB --remote --file <출력.sql>`. 출력 파일은 S1 이므로 저장소 밖에 두고 적용 후 지운다. 일시 상태인 `worker_auth_fail` 표와 다시 만들 수 있는 로그 `sync_run`(`03` §2-sync)도 복원하지 않는다. `app_setting` 의 `session_epoch`·`last_global_lock_at`·`ask_worker_seen_at`·`ask_worker_locked_until` 은 되살리지 않는다.
 3. `npm run ingest:status -- --remote --yes` 가 `matches_manifest: true` 인지, 앱에서 기록 목록이 보이는지 확인.
 - 7일 이내 사고는 D1 Time Travel(`wrangler d1 time-travel restore`)이 더 빠르다.
 
