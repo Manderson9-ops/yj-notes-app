@@ -92,7 +92,8 @@ M3 종료 뒤 실제 자료를 넣는 단계에서 아래 카드를 병렬로 �
 
 | 카드 | 목표 | 상태 |
 |---|---|---|
-| T-FB1 | 화면마다 헤더 「앱 의견」 버튼과 의견 상태: D1 `0012`(`app_feedback`, `03` §2-fb), 세션 API(`/feedback` 보내기·목록·안내·seen·confirm, `/overview` 의 `feedback`), 워커 API(`GET /worker/feedback` 커서·`POST /worker/feedback/:id/status` 열거값만), 화면(헤더 버튼·시트·설정 절·홈 한 줄·반영 안내, `06` §2-3), 집 PC 도구 `tools/admin/feedback.ts`(`09` §5-3), 백업 표 목록. 브랜치 `t-fb1-feedback-docs`(문서) → `t-fb1-feedback`(구현). 큰 카드라 관리자 승인 뒤 병합. 보안 검토: `tools/guard/bundle-allowlist.txt`·`04` §3-2 는 별도 Opus 검토 에이전트. (`T-F1` 은 이미 PR #5 가 썼다) | 문서 병합(PR #28) · 구현·리뷰 대기 |
+| T-FB1 | 화면마다 헤더 「앱 의견」 버튼과 의견 상태: D1 `0012`(`app_feedback`, `03` §2-fb), 세션 API(`/feedback` 보내기·목록·안내·seen·confirm, `/overview` 의 `feedback`), 워커 API(`GET /worker/feedback` 커서·`POST /worker/feedback/:id/status` 열거값만), 화면(헤더 버튼·시트·설정 절·홈 한 줄·반영 안내, `06` §2-3), 집 PC 도구 `tools/admin/feedback.ts`(`09` §5-3), 백업 표 목록. 브랜치 `t-fb1-feedback-docs`(문서) → `t-fb1-feedback`(구현). 큰 카드라 관리자 승인 뒤 병합. 보안 검토: `tools/guard/bundle-allowlist.txt`·`04` §3-2 는 별도 Opus 검토 에이전트. (`T-F1` 은 이미 PR #5 가 썼다) | 완료(문서 PR #28·구현 PR #29, 2026-12-02 운영 `0012` 적용·배포) |
+| T-FB2 | 화면의 버튼·기능을 「콕 집어」 남기는 앱 의견: `data-fb` 고정 아이디와 등록표 `shared/feedback-anchors.ts`(ADR-0013), 짚기 모드(배너·핀 표시·잡기 층·키보드 핀·시트 짚은 곳 줄·화면 전체, `06` §2-4), D1 `0013`(`app_feedback_context`, `03` §2-fb-2), `POST /feedback` 의 `context`·`GET /feedback` 의 `anchorId`·워커 조회의 `context`(`05`), 집 PC 도구 요약의 `build`·`anchor`·`ui`(`09` §5-3), 백업 표 목록. 브랜치 `t-fb2-pin-docs`(문서) → `t-fb2-pin`(구현). 큰 카드라 관리자 승인 뒤 병합. 보안 검토: `04` §3-2 는 별도 Opus 검토 에이전트. 위험: T-FB1 뒤 전체 JS 여유가 1.71 KB 라, 넘으면 한도를 올리기 전에 먼저 줄이고 그래도 넘으면 관리자가 정한다 | 문서 PR |
 
 다음(M5 남은 것): ① 조부모 사용 테스트(관리자, `08` §6 사용성) ② 현행 정적 사이트 전환(D-03, INC-01 종료) ③ 키즈노트 증분은 v1 절차(`07` §3)로 계속.
 M4~M5 카드는 M3 종료 시 작성한다(실제 자료 적재 결과를 보고 확정). 위 표가 M4 진행분이다.

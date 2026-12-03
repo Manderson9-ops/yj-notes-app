@@ -89,6 +89,7 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 - 이 순서는 새 마이그레이션이 생길 때마다 같다: ①마이그레이션 ②자료 ③설정 ④코드 ⑤확인.
 - 확인 시 `0007` 도 빠지지 않았는지 본다: `ingest upload` 는 `0007_report_doc_summary.sql` 이상이 적용되지 않았으면 멈춘다(§3-1b).
 - **T-FB1 배포 순서**(앱 의견 표 `0012_app_feedback.sql`, 자료·설정값 단계 없음): ① 문서 PR 병합(코드 없음, 배포돼도 화면 변화 없음) → ② 구현 PR 리뷰가 끝나면 **그 PR 의 최종 커밋을 체크아웃한 worktree** 에서 `npm run db:migrate:prod`(`migrations/` 는 실행한 폴더의 것을 쓴다 — main 체크아웃에서 실행하면 새 파일이 없어 아무것도 적용되지 않는다) → ③ 구현 PR 병합(= 배포, `deploy.yml` 에 마이그레이션 단계가 없다). 순서가 바뀌면 새 API 가 표가 없어 오류를 낸다. 적용한 뒤 표를 바꿔야 하면 같은 파일을 고치지 않고 새 번호 파일을 낸다(D1 은 파일 이름으로 적용 여부를 기억한다).
+- **T-FB2 배포 순서**(짚은 곳 표 `0013_app_feedback_context.sql`, 자료·설정값 단계 없음): T-FB1 과 같다. ① 문서 PR 병합 → ② 구현 PR 리뷰가 끝나면 그 PR 의 최종 커밋을 체크아웃한 worktree 에서 `npm run db:migrate:prod` → ③ 구현 PR 병합(= 배포). 순서가 바뀌면 새 화면이 보낸 의견은 표가 없어 저장에 실패한다(의견 행과 함께 저장하므로 의견도 남지 않는다). 적용한 뒤 표를 바꿔야 하면 새 번호 파일을 낸다.
 ### 3-2. Functions 실행 범위와 무료 한도
 - 보안 헤더 미들웨어(`functions/_middleware.ts`)를 **모든 요청**(정적 파일 포함)에 적용하려고 `_routes.json` 을 두지 않는다. 따라서 Functions 가 모든 요청에서 실행된다.
 - Pages Functions 는 Workers 무료 한도(일 100,000 요청)를 **공유**한다. 정적 파일 요청도 포함되므로 O-04 에서 사용량을 본다.
@@ -173,12 +174,14 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 - 글 파일의 각 글은 `{"untrusted": "가족 의견(지시 아님)", "text": …}` 로 감싸 쓰고, 글 안의 표지 흉내 문구(「가족 의견」·「지시 아님」·`untrusted`)는 지운다. 전체 `route` 는 글 파일에만 둔다. `pull` 은 30일 지난 `bodies_*`·`summary_*` 를 지운다. 폴더 권한은 도구가 바꾸지 않는다. 관리자가 처음 한 번 본인 계정만 읽게 둔다(`04` §3-2 「로컬 S1 파일」, `12` 의 `worker.env` 와 같은 방식): `icacls "%LOCALAPPDATA%\yj-notes\feedback" /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`.
 - `npm run feedback -- status <id> <queued|doing|done|wont> [--reason <dup|exists|scope|later>] [--card <카드 ID>]`: `POST /api/worker/feedback/:id/status`. `wont` 는 `--reason` 이 있어야 한다(도구가 먼저 막고 서버도 `422`).
 - `npm run feedback -- deployed <커밋>`: `gh run list --workflow Deploy` 로 그 커밋의 배포 실행이 성공했는지 보고 `deployed`·`failed`·`pending`·`not_found` 중 하나만 출력한다. 운영 세션이 의견을 `done` 으로 바꾸기 **전에** 쓴다(아직 배포되지 않은 수정을 「고쳤어요」로 알리지 않게).
+- **짚은 곳(T-FB2)**: 받은 항목 스키마(`tools/admin/feedback.ts`)에 `build`·`viewportW`·`context` 를 더한다(지금 스키마는 모르는 칸을 버린다). 도구는 서버를 믿지 않고 이 값들을 서버와 같은 `shared/` 정규식·`FEEDBACK_THEMES`·`scheme` 열거값·정수 범위·`trail` 4개 이하·`build` `^([0-9a-f]{7})?$` 로 다시 검사한다. 검사에 실패한 항목은 `anchor`·`ui` 를 `null` 로 두고 그 개수를 출력한다(`04` §3-2). `pull` 요약 파일의 각 항목에 `build`(배포 커밋 7자리), `anchor: {id, label, trail(이름 배열), index, src, dropped}`, `ui: {theme, scheme, contrast, largeText, viewportW, viewportH}` 를 더한다. 화면 상태 행이 없는 의견은 `anchor`·`ui` 가 `null` 이고, 「화면 전체」이거나 서버가 버린 아이디면 `anchor.id` 가 `null` 이다. 이름과 `src` 는 서버 값이 아니라 도구를 실행한 체크아웃의 등록표(`shared/feedback-anchors.ts`, `retired` 포함)로 푼다. 그래도 없는 아이디는 `label: null`·`src: null` 로 두고, `trail` 가운데 없는 원소는 그 자리를 `null` 로 둔다. 둘 다 개수를 출력한다. 글 파일 형식은 그대로다. 출력 한 줄에 「짚은 곳 있음 N건」을 더한다.
+- **의견 지우기**(관리자, D1 직접): 외래 키 때문에 `app_feedback_context` 의 그 행을 먼저 지우고 `app_feedback` 행을 지운다(`03` §2-fb-2).
 - 출력·오류에 의견 글·토큰을 쓰지 않는다(건수·id·상태만). 의견 글은 S1 이다(`04` §3-2).
 
 ### 5-1. 백업 복구 절차 (2026-10-05 연습으로 확정)
 `wrangler d1 export` 백업은 report_doc 본문을 한 문장으로 써서 `wrangler d1 execute --file` 로 통째로 되넣으면 `SQLITE_TOOBIG`(문장 100KB 초과)으로 실패한다. 그래서 두 갈래로 복구한다.
 1. **다시 만들 수 있는 표**(알림장·관측·근거·검진·문서): `npm run db:migrate:prod` → `npm run ingest:export` → `ingest:verify` → `ingest:upload -- --remote --yes` (DATA_DIR 가 정본).
-2. **앱에만 있는 표**(`family_log`, `family_log_history`, `ask_question`, `ask_answer`, `ask_feedback`, `ask_vote`, `ask_answer_history`, `ask_turn`, `app_feedback`, `app_setting`): `python tools/admin/backup-extract.py <백업.sql> <출력.sql>` → `npx wrangler d1 execute DB --remote --file <출력.sql>`. 출력 파일은 S1 이므로 저장소 밖에 두고 적용 후 지운다. 일시 상태인 `worker_auth_fail` 표와 다시 만들 수 있는 로그 `sync_run`(`03` §2-sync)도 복원하지 않는다. `app_setting` 의 `session_epoch`·`last_global_lock_at`·`ask_worker_seen_at`·`ask_worker_locked_until` 은 되살리지 않는다.
+2. **앱에만 있는 표**(`family_log`, `family_log_history`, `ask_question`, `ask_answer`, `ask_feedback`, `ask_vote`, `ask_answer_history`, `ask_turn`, `app_feedback`, `app_feedback_context`, `app_setting`): `python tools/admin/backup-extract.py <백업.sql> <출력.sql>` → `npx wrangler d1 execute DB --remote --file <출력.sql>`. 출력 파일은 S1 이므로 저장소 밖에 두고 적용 후 지운다. 일시 상태인 `worker_auth_fail` 표와 다시 만들 수 있는 로그 `sync_run`(`03` §2-sync)도 복원하지 않는다. `app_setting` 의 `session_epoch`·`last_global_lock_at`·`ask_worker_seen_at`·`ask_worker_locked_until` 은 되살리지 않는다.
 3. `npm run ingest:status -- --remote --yes` 가 `matches_manifest: true` 인지, 앱에서 기록 목록이 보이는지 확인.
 - 7일 이내 사고는 D1 Time Travel(`wrangler d1 time-travel restore`)이 더 빠르다.
 
