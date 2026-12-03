@@ -205,7 +205,7 @@
 - **형식 오류**: 위 형식·개수·열거값·범위가 틀리면 `422 validation_error` 다(`fields` 는 키와 이유만).
 - **모르는 아이디**: 형식은 맞지만 등록표(`shared/feedback-anchors.ts`)에 없는 아이디는 버리고 의견은 `201` 로 저장한다. `anchorId` 가 모르는 것이면 `anchor_id` 를 NULL 로 두고, `trail` 가운데 모르는 것은 뺀다. 버린 개수를 `dropped` 에 적는다. `retired` 아이디는 아는 것으로 친다.
 - **화면 쪽 자르기**: 정상 화면이 범위 때문에 `422` 를 받지 않게, 화면은 보내기 전에 값을 맞춘다. `trail` 은 가장 가까운 4개만 보내고, `itemIndex` 가 999 를 넘으면 빼고, `viewportH` 는 1~10000 으로 자른다.
-- **함께 저장**: 의견 행과 화면 상태 행은 D1 `batch` 하나로 저장한다(`last_insert_rowid()`). 한쪽이 실패하면 둘 다 없다. 한도(기기 20·전체 60)와 검사 순서(`422` → `429`)는 그대로다.
+- **함께 저장**: 의견 행과 화면 상태 행은 D1 `batch` 하나로 저장한다(`last_insert_rowid()`). 한쪽이 실패하면 둘 다 없다. 처음 쓰는 패턴이라 구현 PR 이 로컬 D1(`npm run dev:api`)에서 확인해 PR 에 적는다. 한도(기기 20·전체 60)와 검사 순서(`422` → `429`)는 그대로다.
 - **로그**: 지금처럼 경로·상태코드만 남긴다. `context` 도 쓰지 않는다.
 - **`GET /feedback?by=`**: 각 항목에 `anchorId` 를 더한다(LEFT JOIN, 화면 상태 행이 없거나 NULL 이면 `null`). 화면은 등록표 이름 맵으로 이름을 풀고, 모르는 아이디면 짚은 곳 줄을 그리지 않는다.
 - **`GET /worker/feedback`**: 각 항목에 `context: {anchorId, trail, itemIndex, theme, scheme, contrast, largeText, viewportH, dropped} | null` 을 더한다. `trail` 은 배열로 풀어 준다. 상한(100건·200KB)과 뒤쪽 행부터 빼는 규칙은 그대로다(한 행의 `context` 는 1KB 미만).
