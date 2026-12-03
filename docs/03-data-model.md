@@ -304,6 +304,33 @@ CREATE INDEX idx_app_feedback_created ON app_feedback(created_at);
 - **등급**: `body` 는 S1 이다. 시트가 「아이 이야기는 적지 않아요」라고 안내하지만 가족이 아이 이야기를 쓸 수 있으므로 가족 기록과 같게 다룬다. 로그·오류 응답·저장소·PR 에 쓰지 않는다. `by`(기록자 이름)도 S1 이라 워커 API 로 내보내지 않는다(`05`).
 - 백업 추출(`tools/admin/backup-extract.py`)의 앱 표 목록에 `app_feedback` 이 들어 있다(`ask_turn` 뒤, `09` §5-1).
 
+### 2-fb-2. 앱 의견 짚은 곳·화면 상태 (마이그레이션 `0013_app_feedback_context.sql`, T-FB2, 화면은 `06` §2-4, API 는 `05` 「앱 의견」, ADR-0013)
+
+새 화면(T-FB2 판)에서 보낸 의견 하나에 한 행이다. 「화면 전체」로 보낸 의견도 화면 상태는 남긴다(이때 `anchor_id` 는 NULL). 캐시된 옛 화면(T-FB1 판)이 `context` 없이 보낸 의견에는 행이 없다. 기존 `app_feedback` 은 바꾸지 않는다. 번호 `0013` 은 이 문서를 쓸 때(main `4fe8761`)의 다음 번호다. 다른 카드가 먼저 `0013` 을 쓰고 병합되면 구현 PR 이 그 다음 번호로 바꾸고 이 줄도 고친다.
+
+```sql
+CREATE TABLE app_feedback_context (
+  feedback_id INTEGER PRIMARY KEY REFERENCES app_feedback(id),
+  anchor_id TEXT CHECK (anchor_id IS NULL OR length(anchor_id) BETWEEN 1 AND 124),   -- 짚은 요소 아이디 또는 화면 아이디. NULL = 화면 전체, 또는 서버가 모르는 아이디라 버림
+  trail TEXT NOT NULL DEFAULT '[]' CHECK (length(trail) BETWEEN 2 AND 600 AND json_valid(trail)),   -- 짚은 요소를 뺀 조상 아이디들의 JSON 배열(바깥 → 안쪽, 4개 이하)
+  item_index INTEGER CHECK (item_index IS NULL OR item_index BETWEEN 0 AND 999),    -- 같은 아이디 형제 가운데 몇 번째(0부터)
+  theme TEXT NOT NULL CHECK (length(theme) BETWEEN 1 AND 16),                       -- 테마 id(서버 zod 가 FEEDBACK_THEMES 로 검사. 표는 길이만 본다)
+  scheme TEXT NOT NULL CHECK (scheme IN ('light','dark')),                          -- 실제 적용된 밝기
+  contrast INTEGER NOT NULL CHECK (contrast IN (0, 1)),                             -- 선명하게 보기
+  large_text INTEGER NOT NULL CHECK (large_text IN (0, 1)),                         -- 큰 글씨
+  viewport_h INTEGER NOT NULL CHECK (viewport_h BETWEEN 1 AND 10000),
+  dropped INTEGER NOT NULL DEFAULT 0 CHECK (dropped BETWEEN 0 AND 5)                -- 서버가 모르는 아이디라 버린 개수(버린 값은 저장하지 않는다)
+);
+CREATE INDEX idx_app_feedback_context_anchor ON app_feedback_context(anchor_id);
+```
+
+- **아이디**: 화면 아이디(`^[a-z][a-z0-9-]{0,23}$`)와 요소 아이디(`^[a-z][a-z0-9-]{0,23}(\.[a-z0-9-]{1,24}){1,4}$`, 124자 이하) 두 종류다(`06` §2-4). 서버는 등록표 `shared/feedback-anchors.ts`(`retired` 포함)에 있는 아이디만 저장한다. 그래서 `anchor_id`·`trail` 에는 저장소에 커밋된 고정 문자열만 들어간다(가족 입력이나 화면 글자가 아니다).
+- **테마 칸**: 표는 길이만 검사한다. 테마를 더할 때 마이그레이션이 필요 없게 하기 위해서다. 값 검사는 서버 zod(`FEEDBACK_THEMES`, ADR-0013)가 한다.
+- **함께 저장**: 의견 행과 이 행은 D1 `batch` 하나로 함께 저장되거나 함께 실패한다. `feedback_id` 는 같은 batch 안 앞 문장의 `last_insert_rowid()` 다.
+- **지우기**: 외래 키 때문에 의견 행을 지우려면 이 표의 행을 먼저 지운다(`09` §5-3). 마이그레이션 게이트 규칙에 따라 `ON DELETE` 절은 쓰지 않는다.
+- **등급**: 아이디·화면 상태는 고정 아이디와 숫자라 그 자체로는 아이 자료가 아니다. 그래도 `item_index` 와 의견 날짜·화면 경로를 합치면 어느 알림장 카드였는지 알 수 있고, S1 인 의견 글과 같은 의견에 묶인다. 그래서 의견 글과 같은 곳(D1·워커 응답·관리자 PC 의견 폴더)에만 두고 로그·오류 응답·저장소·PR 에 쓰지 않는다.
+- 백업 추출(`tools/admin/backup-extract.py`)의 앱 표 목록에서 `app_feedback` 바로 뒤에 둔다(복원 때 외래 키 순서, `09` §5-1).
+
 ## 3. 가족 기록 종류 (`log_type.schema_json`)
 
 | code | 필드 (모두 목록 선택, 메모 제외) | 출처 |
