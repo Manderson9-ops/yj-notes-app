@@ -28,6 +28,7 @@ CREATE TABLE ask_vote (question_id INTEGER, by TEXT, helpful INTEGER, reason TEX
 CREATE TABLE ask_answer_history (question_id INTEGER, version INTEGER, answer_json TEXT, PRIMARY KEY (question_id, version));
 CREATE TABLE ask_turn (id INTEGER PRIMARY KEY, question_id INTEGER NOT NULL REFERENCES ask_question(id), seq INTEGER, body TEXT);
 CREATE TABLE app_feedback (id INTEGER PRIMARY KEY, by TEXT, body TEXT);
+CREATE TABLE app_feedback_context (feedback_id INTEGER PRIMARY KEY REFERENCES app_feedback(id), anchor_id TEXT);
 CREATE TABLE worker_auth_fail (at TEXT);
 CREATE TABLE sync_run (id INTEGER PRIMARY KEY, started_at TEXT, status TEXT);
 INSERT INTO ask_question VALUES (1, 'synthetic q');
@@ -37,6 +38,7 @@ INSERT INTO ask_vote VALUES (1, 'a', 0, 'synthetic reason', '2030-01-01T00:00:00
 INSERT INTO ask_answer_history VALUES (1, 1, '{}');
 INSERT INTO ask_turn VALUES (1, 1, 1, 'synthetic follow-up');
 INSERT INTO app_feedback VALUES (1, 'a', 'synthetic feedback');
+INSERT INTO app_feedback_context VALUES (1, 'home');
 INSERT INTO worker_auth_fail VALUES ('2030-01-01T00:00:00.000Z');
 INSERT INTO sync_run VALUES (1, '2030-01-01T11:00:00.000Z', 'failed');
 """
@@ -72,6 +74,7 @@ def test_includes_ask_tables_but_not_worker_auth_fail(tmp_path, capsys):
         "ask_answer_history",
         "ask_turn",
         "app_feedback",
+        "app_feedback_context",
     ):
         assert f"INSERT OR REPLACE INTO {t} " in sql
     assert sql.index("INTO ask_question") < sql.index("INTO ask_answer")
@@ -79,6 +82,8 @@ def test_includes_ask_tables_but_not_worker_auth_fail(tmp_path, capsys):
     assert sql.index("INTO ask_question") < sql.index("INTO ask_vote")
     assert sql.index("INTO ask_question") < sql.index("INTO ask_answer_history")
     assert sql.index("INTO ask_question") < sql.index("INTO ask_turn")
+    # 외래키: 짚은 곳 행은 의견 행 뒤
+    assert sql.index("INTO app_feedback ") < sql.index("INTO app_feedback_context ")
     assert "worker_auth_fail" not in sql and "worker_auth_fail" not in printed
     # 자동 업데이트 기록은 복원 대상이 아니다(T-S1)
     assert "sync_run" not in sql and "sync_run" not in printed

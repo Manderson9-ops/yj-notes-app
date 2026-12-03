@@ -12,7 +12,9 @@ import {
   WorkerFeedbackStatusSchema,
   type FeedbackConfirm,
   type FeedbackKind,
+  type FeedbackScheme,
   type FeedbackStatus,
+  type FeedbackTheme,
   type WontReason,
   type WorkerFeedbackItem,
   type WorkerFeedbackPage,
@@ -38,6 +40,40 @@ interface Row {
   created_at: string;
   updated_at: string;
   family_at: string;
+  /** LEFT JOIN: 화면 상태 행이 없으면(옛 화면이 보낸 의견) 아래 칸이 모두 null. */
+  ctx_id: number | null;
+  anchor_id: string | null;
+  trail: string | null;
+  item_index: number | null;
+  theme: FeedbackTheme | null;
+  scheme: FeedbackScheme | null;
+  contrast: number | null;
+  large_text: number | null;
+  viewport_h: number | null;
+  dropped: number | null;
+}
+
+function toContext(r: Row): WorkerFeedbackItem["context"] {
+  if (
+    r.ctx_id === null ||
+    r.trail === null ||
+    r.theme === null ||
+    r.scheme === null ||
+    r.viewport_h === null
+  ) {
+    return null;
+  }
+  return {
+    anchorId: r.anchor_id,
+    trail: JSON.parse(r.trail) as string[],
+    itemIndex: r.item_index,
+    theme: r.theme,
+    scheme: r.scheme,
+    contrast: r.contrast === 1,
+    largeText: r.large_text === 1,
+    viewportH: r.viewport_h,
+    dropped: r.dropped ?? 0,
+  };
 }
 
 function toItem(r: Row): WorkerFeedbackItem {
@@ -57,6 +93,7 @@ function toItem(r: Row): WorkerFeedbackItem {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     familyAt: r.family_at,
+    context: toContext(r),
   };
 }
 
@@ -100,20 +137,23 @@ export function registerWorkerFeedbackRoutes(routes: Hono<AppEnv>): void {
         ? { afterAt, afterId: Number(afterIdRaw) }
         : null;
     const settled = iso(c.get("deps").now() - FEEDBACK_WORKER_SETTLE_MS);
-    const cols = `id, kind, body, route, app_version, build, viewport_w, status, wont_reason, card,
-                  reopen_count, confirm, created_at, updated_at, family_at`;
+    const cols = `f.id, f.kind, f.body, f.route, f.app_version, f.build, f.viewport_w, f.status, f.wont_reason, f.card,
+                  f.reopen_count, f.confirm, f.created_at, f.updated_at, f.family_at,
+                  c.feedback_id AS ctx_id, c.anchor_id, c.trail, c.item_index, c.theme, c.scheme,
+                  c.contrast, c.large_text, c.viewport_h, c.dropped`;
+    const from = "app_feedback f LEFT JOIN app_feedback_context c ON c.feedback_id = f.id";
     const db = c.env.DB;
     const stmt = requested
       ? db
           .prepare(
-            `SELECT ${cols} FROM app_feedback
-             WHERE (family_at > ?1 OR (family_at = ?1 AND id > ?2)) AND family_at <= ?3
-             ORDER BY family_at, id LIMIT ?4`,
+            `SELECT ${cols} FROM ${from}
+             WHERE (f.family_at > ?1 OR (f.family_at = ?1 AND f.id > ?2)) AND f.family_at <= ?3
+             ORDER BY f.family_at, f.id LIMIT ?4`,
           )
           .bind(requested.afterAt, requested.afterId, settled, FEEDBACK_WORKER_PAGE)
       : db
           .prepare(
-            `SELECT ${cols} FROM app_feedback WHERE family_at <= ?1 ORDER BY family_at, id LIMIT ?2`,
+            `SELECT ${cols} FROM ${from} WHERE f.family_at <= ?1 ORDER BY f.family_at, f.id LIMIT ?2`,
           )
           .bind(settled, FEEDBACK_WORKER_PAGE);
     const rows = await stmt.all<Row>();

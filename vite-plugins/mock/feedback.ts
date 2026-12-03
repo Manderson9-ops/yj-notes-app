@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { RECORDERS } from "../../shared/recorders.ts";
-import { FeedbackConfirmSchema, FeedbackCreateSchema } from "../../shared/feedback-schema.ts";
+import {
+  FeedbackConfirmSchema,
+  FeedbackCreateSchema,
+  sanitizeContext,
+} from "../../shared/feedback-schema.ts";
 import type { MockContext, MockModule } from "./index.ts";
 
 /**
@@ -20,6 +24,8 @@ interface Row {
   reopenCount: number;
   confirm: "ok" | "still" | null;
   seen: boolean;
+  /** 짚은 곳 아이디(T-FB2): 등록표에 있는 것만, 화면 전체·모르는 아이디·context 없음이면 null. */
+  anchorId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -45,6 +51,7 @@ function seed(): Store {
     reopenCount: 0,
     confirm: null,
     seen: true,
+    anchorId: null,
     createdAt: "2020-01-12T03:00:00.000Z",
     updatedAt: "2020-01-12T03:00:00.000Z",
     ...p,
@@ -150,6 +157,7 @@ export const feedbackMock: MockModule = {
         reopenCount: 0,
         confirm: null,
         seen: false,
+        anchorId: parsed.data.context ? sanitizeContext(parsed.data.context).anchorId : null,
         createdAt: now,
         updatedAt: now,
       };
@@ -177,6 +185,7 @@ export const feedbackMock: MockModule = {
           confirm: r.confirm,
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
+          anchorId: r.anchorId,
         }));
       send(200, { items });
       return;

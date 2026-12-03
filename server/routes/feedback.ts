@@ -11,6 +11,7 @@ import {
   FeedbackCreateSchema,
   FeedbackListQuerySchema,
   FeedbackNoticeQuerySchema,
+  sanitizeContext,
   type FeedbackConfirm,
   type FeedbackKind,
   type FeedbackListItem,
@@ -47,15 +48,40 @@ feedbackRoutes.post("/api/feedback", async (c) => {
   if ((counts?.device ?? 0) >= FEEDBACK_DEVICE_LIMIT_24H) return tooMany();
   if ((counts?.total ?? 0) >= FEEDBACK_TOTAL_LIMIT_24H) return tooMany();
 
-  const ins = await db
+  const insertFeedback = db
     .prepare(
       `INSERT INTO app_feedback
          (by, device_id, kind, body, route, app_version, build, viewport_w, created_at, updated_at, family_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)`,
     )
-    .bind(f.by, f.deviceId, f.kind, f.body, f.route, f.appVersion, f.build, f.viewportW, nowIso)
-    .run();
-  return jsonResponse(201, { id: ins.meta.last_row_id, status: "new" });
+    .bind(f.by, f.deviceId, f.kind, f.body, f.route, f.appVersion, f.build, f.viewportW, nowIso);
+  if (!f.context) {
+    const ins = await insertFeedback.run();
+    return jsonResponse(201, { id: ins.meta.last_row_id, status: "new" });
+  }
+  // 화면 상태 행은 의견 행과 한 batch 로: 둘째가 실패하면 첫째도 없다. 등록표에 없는 아이디는 버린다(저장 안 함).
+  const fbCtx = sanitizeContext(f.context);
+  const [ins] = await db.batch([
+    insertFeedback,
+    db
+      .prepare(
+        `INSERT INTO app_feedback_context
+           (feedback_id, anchor_id, trail, item_index, theme, scheme, contrast, large_text, viewport_h, dropped)
+         VALUES (last_insert_rowid(), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+      )
+      .bind(
+        fbCtx.anchorId,
+        JSON.stringify(fbCtx.trail),
+        fbCtx.itemIndex,
+        fbCtx.theme,
+        fbCtx.scheme,
+        fbCtx.contrast ? 1 : 0,
+        fbCtx.largeText ? 1 : 0,
+        fbCtx.viewportH,
+        fbCtx.dropped,
+      ),
+  ]);
+  return jsonResponse(201, { id: ins?.meta.last_row_id, status: "new" });
 });
 
 interface ListRow {
@@ -68,14 +94,17 @@ interface ListRow {
   confirm: FeedbackConfirm | null;
   created_at: string;
   updated_at: string;
+  anchor_id: string | null;
 }
 
 feedbackRoutes.get("/api/feedback", async (c) => {
   const q = FeedbackListQuerySchema.safeParse({ by: c.req.query("by") });
   if (!q.success) return invalid();
   const rows = await c.env.DB.prepare(
-    `SELECT id, kind, body, status, wont_reason, reopen_count, confirm, created_at, updated_at
-     FROM app_feedback WHERE by = ?1 ORDER BY id DESC LIMIT ?2`,
+    `SELECT f.id, f.kind, f.body, f.status, f.wont_reason, f.reopen_count, f.confirm, f.created_at, f.updated_at,
+            c.anchor_id
+     FROM app_feedback f LEFT JOIN app_feedback_context c ON c.feedback_id = f.id
+     WHERE f.by = ?1 ORDER BY f.id DESC LIMIT ?2`,
   )
     .bind(q.data.by, FEEDBACK_LIST_LIMIT)
     .all<ListRow>();
@@ -89,6 +118,7 @@ feedbackRoutes.get("/api/feedback", async (c) => {
     confirm: r.confirm,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    anchorId: r.anchor_id,
   }));
   return jsonResponse(200, { items });
 });
