@@ -265,6 +265,21 @@ describe("GET /api/worker/feedback context (T-FB2)", () => {
     expect(raw).not.toContain("엄마");
   });
 
+  it("저장된 trail 이 깨져 있으면 그 행만 context null 이고 쪽은 그대로 나간다", async () => {
+    const bad = await create("깨진 trail", { context: ctx() });
+    const good = await create("멀쩡", { context: ctx() });
+    // CHECK 를 잠시 끄고 깨진 값을 넣는다(실제로는 CHECK 가 막는 값).
+    h.fake.sqlite.exec("PRAGMA ignore_check_constraints = ON");
+    sql("UPDATE app_feedback_context SET trail = ? WHERE feedback_id = ?", "{깨짐", bad);
+    h.fake.sqlite.exec("PRAGMA ignore_check_constraints = OFF");
+    h.clock.t += SETTLE;
+    const page = await pull();
+    expect(page.items.map((i) => i.id)).toEqual([bad, good]);
+    expect(page.items[0]?.context).toBeNull();
+    expect(page.items[1]?.context).toMatchObject({ anchorId: "home", trail: ["shell", "notes"] });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it("한 행의 context 는 1KB 미만(최대값 기준)이고 커서 쪽 나누기는 그대로 맞는다", async () => {
     const worst = ctx({
       anchorId: "settings",

@@ -463,14 +463,14 @@ describe("pull 짚은 곳 (T-FB2)", () => {
     expect(JSON.stringify(summary)).not.toMatch(/Home|neon|sepia|javascript|ZZZ|안녕/);
   });
 
-  it("로컬 등록표에 없는 아이디는 label·src 를 null 로, trail 은 그 자리를 null 로 두고 개수를 출력한다", async () => {
+  it("로컬 등록표에 없는 아이디는 id·label·src 를 null 로, trail 은 그 자리를 null 로 두고 개수를 출력한다", async () => {
     const { h, summary } = await pullSummary([
       withCtx(1, { ...CTX, anchorId: "newer.thing.here", trail: ["shell", "future", "home"] }),
       withCtx(2, { ...CTX, anchorId: "home", trail: ["unknown-screen"] }),
       withCtx(3, CTX),
     ]);
     expect(summary[0]?.anchor).toEqual({
-      id: "newer.thing.here",
+      id: null,
       label: null,
       trail: ["머리·탭 막대", null, "홈"],
       index: 2,
@@ -489,7 +489,7 @@ describe("pull 짚은 곳 (T-FB2)", () => {
     const { summary } = await pullSummary([
       withCtx(1, { ...CTX, anchorId: "constructor", trail: [] }),
     ]);
-    expect(summary[0]?.anchor).toMatchObject({ id: "constructor", label: null, src: null });
+    expect(summary[0]?.anchor).toMatchObject({ id: null, label: null, src: null });
   });
 
   it("요약 파일·출력에 글이 없고, 글 파일 형식은 그대로다", async () => {

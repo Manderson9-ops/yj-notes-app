@@ -83,7 +83,8 @@ export function sanitizeContext(c: FeedbackContextInput): FeedbackContextRecord 
   return {
     anchorId: anchorKnown ? (c.anchorId ?? null) : null,
     trail,
-    itemIndex: c.itemIndex ?? null,
+    // 짚은 아이디를 버렸으면 몇 번째라는 값도 뜻이 없다.
+    itemIndex: c.anchorId !== undefined && !anchorKnown ? null : (c.itemIndex ?? null),
     theme: c.theme,
     scheme: c.scheme,
     contrast: c.contrast,

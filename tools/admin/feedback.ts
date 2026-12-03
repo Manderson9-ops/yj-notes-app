@@ -253,7 +253,8 @@ function pinOf(
   return {
     build,
     anchor: {
-      id: c.anchorId,
+      // 이 체크아웃의 등록표에 없는 아이디는 서버 글자를 옮기지 않고 null 로 둔다(셈은 unresolved 에 남는다).
+      id: head === null ? null : c.anchorId,
       label: head?.label ?? null,
       trail,
       index: c.itemIndex,

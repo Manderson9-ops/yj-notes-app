@@ -64,7 +64,16 @@ function hit(x: number, y: number): Element | null {
   return document.querySelector("main [data-fb]");
 }
 
-const BLOCKED = ["pointerdown", "mousedown", "touchend", "click", "submit", "focusin"] as const;
+const BLOCKED = [
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "touchend",
+  "click",
+  "auxclick",
+  "submit",
+  "focusin",
+] as const;
 
 /**
  * 짚기 모드: 배너 + 덮개 층(점선 상자·핀 버튼 + 투명한 잡기 층). `onPick(null)` 은 「화면 전체」.

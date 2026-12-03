@@ -63,9 +63,16 @@ function toContext(r: Row): WorkerFeedbackItem["context"] {
   ) {
     return null;
   }
+  // 저장된 trail 이 깨져 있어도 한 행 때문에 쪽 전체가 실패하지 않게 한다(값은 S1 이라 로그에 쓰지 않는다).
+  let trail: string[];
+  try {
+    trail = JSON.parse(r.trail) as string[];
+  } catch {
+    return null;
+  }
   return {
     anchorId: r.anchor_id,
-    trail: JSON.parse(r.trail) as string[],
+    trail,
     itemIndex: r.item_index,
     theme: r.theme,
     scheme: r.scheme,

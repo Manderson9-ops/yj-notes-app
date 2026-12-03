@@ -128,6 +128,17 @@ describe("sanitizeContext", () => {
     expect(JSON.stringify(r)).not.toMatch(/zzz|"x"|"y"/);
   });
 
+  it("짚은 아이디를 버리면 itemIndex 도 null, 아는 아이디면 그대로", () => {
+    expect(base.itemIndex).toBe(3);
+    expect(sanitizeContext({ ...base, anchorId: "zzz.q" })).toMatchObject({
+      anchorId: null,
+      itemIndex: null,
+      dropped: 1,
+    });
+    expect(sanitizeContext({ ...base, anchorId: "constructor" }).itemIndex).toBeNull();
+    expect(sanitizeContext(base).itemIndex).toBe(3);
+  });
+
   it("anchorId·itemIndex 가 없으면 null, 버린 것은 0", () => {
     const noAnchor = FeedbackContextSchema.parse({
       ...base,
