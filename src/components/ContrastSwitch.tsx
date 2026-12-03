@@ -10,6 +10,7 @@ export function ContrastSwitch() {
       help="글자와 테두리를 더 진하게"
       checked={high}
       onChange={setHigh}
+      fb="common.contrast"
     />
   );
 }

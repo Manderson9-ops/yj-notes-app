@@ -46,6 +46,7 @@ export function ChatInput({
       <textarea
         id={`${idBase}-body`}
         className="field field-area ask-body"
+        data-fb="common.chat.body"
         rows={3}
         maxLength={ASK_BODY_MAX}
         placeholder={COPY.chatHint}
@@ -70,7 +71,12 @@ export function ChatInput({
         {lock !== null && red ? ` · ${COPY.lockRedOk}` : ""}
       </p>
       {status}
-      <button type="submit" className="btn-primary ask-send" disabled={!canSend}>
+      <button
+        type="submit"
+        className="btn-primary ask-send"
+        data-fb="common.chat.send"
+        disabled={!canSend}
+      >
         {sending ? LABELS.chatSending : LABELS.chatSend}
       </button>
     </form>

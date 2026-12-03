@@ -16,7 +16,7 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
     <div className="card-stack" role="alert">
       <Notice tone="warn">{reason}</Notice>
       {status !== 404 && status !== 503 ? (
-        <button type="button" className="btn" onClick={onRetry}>
+        <button type="button" className="btn" data-fb="common.loadretry" onClick={onRetry}>
           다시 불러오기
         </button>
       ) : null}

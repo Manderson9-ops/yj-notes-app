@@ -6,7 +6,7 @@ export function SchemePicker() {
   return (
     <div className="theme-group" role="radiogroup" aria-label="화면 밝기">
       {SCHEMES.map((s) => (
-        <label key={s.id} className="theme-option">
+        <label key={s.id} className="theme-option" data-fb="common.scheme.option">
           <input
             type="radio"
             name="scheme"

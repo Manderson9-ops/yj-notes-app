@@ -19,6 +19,8 @@ export function FeedbackForm({
   by,
   state,
   idPrefix = "fb",
+  where,
+  onRepin,
   onKind,
   onText,
   onBy,
@@ -30,6 +32,9 @@ export function FeedbackForm({
   by: string;
   state: SendState;
   idPrefix?: string;
+  /** 짚은 곳 한 줄(없으면 안 그린다). 「다른 곳 짚기」는 onRepin 이 있을 때만 */
+  where?: string;
+  onRepin?: () => void;
   onKind: (k: FeedbackKind) => void;
   onText: (t: string) => void;
   onBy: (r: string) => void;
@@ -49,6 +54,16 @@ export function FeedbackForm({
       <p className="muted">
         <span>{COPY.guide1}</span> <span>{COPY.guide2}</span>
       </p>
+      {where !== undefined && (
+        <p className="fb-where" data-testid="fb-where">
+          {where}
+        </p>
+      )}
+      {onRepin && (
+        <button type="button" className="btn" data-fb="common.fbform.repin" onClick={onRepin}>
+          {COPY.pinAgain}
+        </button>
+      )}
       <p className="ask-field-label" id={`${idPrefix}-kind`}>
         {COPY.kindLegend}
       </p>
@@ -57,6 +72,7 @@ export function FeedbackForm({
         value={kind}
         onChange={onKind}
         labelledBy={`${idPrefix}-kind`}
+        fb="common.fbform.kind"
       />
       <div className="field-row">
         <label htmlFor={`${idPrefix}-text`} className="ask-field-label">
@@ -70,6 +86,7 @@ export function FeedbackForm({
           placeholder={COPY.textHint}
           value={text}
           autoComplete="off"
+          data-fb="common.fbform.text"
           onChange={(e) => {
             onText(e.target.value);
           }}
@@ -87,6 +104,7 @@ export function FeedbackForm({
         {RECORDERS.map((r) => (
           <Chip
             key={r}
+            fb="common.fbform.who"
             pressed={by === r}
             onPress={() => {
               onBy(r);
@@ -119,10 +137,15 @@ export function FeedbackForm({
       )}
       {by === "" && <p className="meta">{COPY.pickWho}</p>}
       <div className="actions">
-        <button type="submit" className="btn-primary btn-lg" disabled={!canSend}>
+        <button
+          type="submit"
+          className="btn-primary btn-lg"
+          data-fb="common.fbform.send"
+          disabled={!canSend}
+        >
           {sending ? LABELS.sending : LABELS.send}
         </button>
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" data-fb="common.fbform.close" onClick={onClose}>
           {LABELS.close}
         </button>
       </div>

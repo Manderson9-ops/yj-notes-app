@@ -16,8 +16,9 @@ import { FeedbackContextSchema, sanitizeContext } from "../../shared/feedback-sc
 const ROOT = resolve(import.meta.dirname, "../..");
 
 describe("등록표", () => {
-  it("초기 항목은 docs/06 §2-4 라우트 표의 화면 아이디 13개와 shell 이다(common 은 없다)", () => {
-    expect(Object.keys(FEEDBACK_ANCHORS).sort()).toEqual(
+  it("점 없는 화면 아이디는 docs/06 §2-4 라우트 표의 13개와 shell 이다(common 단독은 없다)", () => {
+    const screens = Object.keys(FEEDBACK_ANCHORS).filter((id) => !id.includes("."));
+    expect(screens.sort()).toEqual(
       [
         "home",
         "logs",
@@ -36,6 +37,11 @@ describe("등록표", () => {
       ].sort(),
     );
     expect(isKnownAnchor("common")).toBe(false);
+    // 요소 아이디의 첫 마디는 화면 아이디나 common 이다(T-FB2 구현 PR 이 요소 아이디를 더했다)
+    for (const id of Object.keys(FEEDBACK_ANCHORS).filter((k) => k.includes("."))) {
+      const head = id.split(".")[0] ?? "";
+      expect(head === "common" || screens.includes(head), id).toBe(true);
+    }
   });
 
   it("아이디는 형식에 맞고, label 은 20자 이하·판정 어휘 없음, src 는 실제 파일", () => {

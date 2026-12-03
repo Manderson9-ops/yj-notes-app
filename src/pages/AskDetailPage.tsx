@@ -9,6 +9,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CheckIcon, ChevronIcon } from "../components/icons";
 import { Notice } from "../components/Notice";
 import { QueryError } from "../components/QueryError";
+import { Screen } from "../components/Screen";
 import {
   useAskDetail,
   useAskFeedback,
@@ -83,7 +84,12 @@ function Instant({ id }: { id: number }) {
       ) : (
         <div className="card">
           {notes.map((n) => (
-            <Link key={n.id} to={`/notes/${n.date}`} className="list-row ask-hit">
+            <Link
+              key={n.id}
+              to={`/notes/${n.date}`}
+              className="list-row ask-hit"
+              data-fb="ask-detail.hit"
+            >
               <span>
                 <span className="meta">{formatShortKo(n.date)}</span>
                 <br />
@@ -92,7 +98,12 @@ function Instant({ id }: { id: number }) {
             </Link>
           ))}
           {docs.map((d) => (
-            <Link key={d.slug} to={`/library/doc/${d.slug}`} className="list-row ask-hit">
+            <Link
+              key={d.slug}
+              to={`/library/doc/${d.slug}`}
+              className="list-row ask-hit"
+              data-fb="ask-detail.hit"
+            >
               <span>
                 <span className="meta">자료</span>
                 <br />
@@ -126,6 +137,7 @@ function Memo({ detail }: { detail: AskDetail }) {
           id="ask-note"
           aria-describedby="ask-note-guide"
           className="field field-area"
+          data-fb="ask-detail.note"
           rows={3}
           maxLength={500}
           placeholder={COPY.noteHint}
@@ -137,6 +149,7 @@ function Memo({ detail }: { detail: AskDetail }) {
         <button
           type="button"
           className="btn"
+          data-fb="ask-detail.note.send"
           disabled={send.isPending || note.trim() === ""}
           onClick={() => {
             send.mutate(
@@ -184,7 +197,7 @@ function OldAnswers({ detail }: { detail: AskDetail }) {
       <h2 id="ask-old">{LABELS.oldTitle}</h2>
       {[...detail.history].reverse().map((h) => (
         <details key={h.version} className="ask-old">
-          <summary>
+          <summary data-fb="ask-detail.old">
             <ChevronIcon size={20} />
             <span>{oldAnswerLine(h.version, h.createdAt)}</span>
           </summary>
@@ -205,10 +218,10 @@ export default function AskDetailPage() {
   const [asking, setAsking] = useState(false);
 
   return (
-    <>
+    <Screen fb="ask-detail">
       <h1>질문</h1>
       <p>
-        <Link to="/ask" className="link">
+        <Link to="/ask" className="link" data-fb="ask-detail.back">
           물어보기로 돌아가기
         </Link>
       </p>
@@ -256,7 +269,7 @@ export default function AskDetailPage() {
         <p>{COPY.delNote}</p>
         {del.isError && <p className="field-error">{COPY.delFail}</p>}
       </ConfirmDialog>
-    </>
+    </Screen>
   );
 }
 
@@ -303,14 +316,18 @@ function Body({
       )}
       {detail.originQuestionId !== null && (
         <p>
-          <Link to={`/ask/${String(detail.originQuestionId)}`} className="link">
+          <Link
+            to={`/ask/${String(detail.originQuestionId)}`}
+            className="link"
+            data-fb="ask-detail.origin"
+          >
             {COPY.originLink}
           </Link>
         </p>
       )}
       <section aria-labelledby="ask-q">
         <h2 id="ask-q">질문</h2>
-        <div className="card">
+        <div className="card" data-fb="ask-detail.question">
           <p className="meta">
             {question.askedBy} · {whenKo(question.createdAt)}
           </p>
@@ -340,7 +357,7 @@ function Body({
                 <span>{COPY.fail1}</span> <span>{COPY.fail2}</span>
               </Notice>
               <p>
-                <Link to="/ask" className="btn">
+                <Link to="/ask" className="btn" data-fb="ask-detail.new">
                   {LABELS.askNew}
                 </Link>
               </p>
@@ -391,7 +408,7 @@ function Body({
       <OldAnswers detail={detail} />
 
       <p>
-        <button type="button" className="btn" onClick={onDelete}>
+        <button type="button" className="btn" data-fb="ask-detail.delete" onClick={onDelete}>
           질문 지우기
         </button>
       </p>

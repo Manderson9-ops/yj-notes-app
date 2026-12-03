@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // 초기 번들 규칙(docs/08 Q-PERF): 첫 화면(src/main.tsx 에서 정적 import 로 닿는 파일)은 무거운 것을 끌어오지 않는다.
@@ -18,6 +18,10 @@ const FORBIDDEN_FILES = [
   "lib/ask",
   "pages/NotesPage",
   "features/library",
+  // 짚기 모드(T-FB2): 등록표(src 경로 포함)와 이름 맵은 첫 화면 번들에 넣지 않는다(docs/06 §2-4 「조각 나누기」)
+  "../shared/feedback-anchors",
+  "lib/feedback/anchorNames",
+  "features/feedback",
 ];
 
 const STATIC_IMPORT =
@@ -55,7 +59,7 @@ function entryGraph(): { files: string[]; packages: Set<string> } {
       }
     }
   }
-  return { files: [...seen].map((p) => p.slice(SRC.length + 1).replaceAll("\\", "/")), packages };
+  return { files: [...seen].map((p) => relative(SRC, p).replaceAll("\\", "/")), packages };
 }
 
 describe("초기 번들(첫 화면)이 끌어오는 것", () => {
@@ -66,6 +70,7 @@ describe("초기 번들(첫 화면)이 끌어오는 것", () => {
     expect(files).toContain("app/App.tsx");
     expect(files).toContain("pages/PinScreen.tsx");
     expect(packages.has("react")).toBe(true);
+    expect(files).toContain("app/AppShell.tsx");
   });
 
   it("무거운 패키지(zod)는 들어 있지 않다", () => {

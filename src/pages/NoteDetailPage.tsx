@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { QueryError } from "../components/QueryError";
+import { Screen } from "../components/Screen";
 import { ArrowLeftIcon } from "../components/notesIcons";
 import { ageLabel, formatDateKo, formatShortKo, timeKo } from "../lib/dateFormat";
 import { segmentsByTerm } from "../lib/highlight";
@@ -41,7 +42,7 @@ function Report({
     .filter((s) => s !== "")
     .join(" · ");
   return (
-    <article className="card note-report" aria-label={title}>
+    <article className="card note-report" aria-label={title} data-fb="note.report">
       <h2>{title}</h2>
       <p className="meta">{meta}</p>
       {report.body === "" ? (
@@ -56,7 +57,7 @@ function Report({
           <h3 className="sr-only">댓글 {String(report.comments.length)}개</h3>
           <ul className="note-comments">
             {report.comments.map((c) => (
-              <li key={c.id} className="note-comment" data-who={c.who}>
+              <li key={c.id} className="note-comment" data-who={c.who} data-fb="note.comment">
                 <p className="note-comment-head">
                   <span className="note-who">{WHO[c.who]}</span>
                   <span className="meta">{timeKo(c.postedAt)}</span>
@@ -94,6 +95,7 @@ export default function NoteDetailPage() {
         <button
           type="button"
           className="btn"
+          data-fb="note.back"
           onClick={() => {
             void navigate(-1);
           }}
@@ -102,7 +104,7 @@ export default function NoteDetailPage() {
           알림장 목록
         </button>
       ) : (
-        <Link to="/notes" className="btn">
+        <Link to="/notes" className="btn" data-fb="note.back">
           <ArrowLeftIcon />
           알림장 목록
         </Link>
@@ -112,17 +114,17 @@ export default function NoteDetailPage() {
 
   if (query.isPending) {
     return (
-      <>
+      <Screen fb="note">
         {back}
         <p className="loading" role="status">
           불러오는 중
         </p>
-      </>
+      </Screen>
     );
   }
   if (query.isError) {
     return (
-      <>
+      <Screen fb="note">
         {back}
         <QueryError
           error={query.error}
@@ -130,7 +132,7 @@ export default function NoteDetailPage() {
             void query.refetch();
           }}
         />
-      </>
+      </Screen>
     );
   }
 
@@ -144,20 +146,32 @@ export default function NoteDetailPage() {
   const nav = (label: string) => (
     <nav className="day-nav" aria-label={label}>
       {day.prev ? (
-        <Link to={`/notes/${day.prev}${qs}`} replace state={{ fromList }} className="btn">
+        <Link
+          to={`/notes/${day.prev}${qs}`}
+          replace
+          state={{ fromList }}
+          className="btn"
+          data-fb="note.nav.prev"
+        >
           이전 날<small>{formatShortKo(day.prev)}</small>
         </Link>
       ) : (
-        <button type="button" className="btn" disabled>
+        <button type="button" className="btn" data-fb="note.nav.prev" disabled>
           이전 날<small>없어요</small>
         </button>
       )}
       {day.next ? (
-        <Link to={`/notes/${day.next}${qs}`} replace state={{ fromList }} className="btn">
+        <Link
+          to={`/notes/${day.next}${qs}`}
+          replace
+          state={{ fromList }}
+          className="btn"
+          data-fb="note.nav.next"
+        >
           다음 날<small>{formatShortKo(day.next)}</small>
         </Link>
       ) : (
-        <button type="button" className="btn" disabled>
+        <button type="button" className="btn" data-fb="note.nav.next" disabled>
           다음 날<small>없어요</small>
         </button>
       )}
@@ -165,7 +179,7 @@ export default function NoteDetailPage() {
   );
 
   return (
-    <>
+    <Screen fb="note">
       {back}
       <h1>{formatDateKo(day.date)}</h1>
       <p className="detail-meta">
@@ -183,6 +197,6 @@ export default function NoteDetailPage() {
         return <Report key={r.reportId} report={r} term={term} order={order} />;
       })}
       {nav("이전·다음 날 (아래)")}
-    </>
+    </Screen>
   );
 }

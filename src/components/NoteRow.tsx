@@ -43,6 +43,7 @@ export function NoteRow({
       to={`/notes/${item.date}${qs}`}
       state={{ fromList: true }}
       className="note-row"
+      data-fb="common.note.row"
       onClick={onOpen}
     >
       <div className="note-row-main">

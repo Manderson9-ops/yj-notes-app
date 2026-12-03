@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { Chip } from "../components/Chip";
 import { LogTypeIcon } from "../components/LogTypeIcon";
 import { Notice } from "../components/Notice";
+import { Screen } from "../components/Screen";
 import { ApiError, api } from "../lib/api";
 import { useLogTypes } from "../lib/logs/hooks";
 import {
@@ -89,6 +90,14 @@ async function loadInitial(id: string): Promise<Initial> {
 
 /** S20 기록 입력·수정 (docs/06 §3 저녁 식사 흐름). 질문은 한 화면에 하나, 고르면 자동으로 다음. */
 export function LogEditorPage() {
+  return (
+    <Screen fb="logs-edit">
+      <LogEditorBody />
+    </Screen>
+  );
+}
+
+function LogEditorBody() {
   const { id } = useParams();
   const types = useLogTypes();
   const initial = useQuery({
@@ -122,13 +131,14 @@ export function LogEditorPage() {
             : "불러오지 못했어요. 연결을 확인하고 다시 해 주세요."}
         </Notice>
         <div className="actions">
-          <Link className="btn" to="/logs">
+          <Link className="btn" to="/logs" data-fb="logs-edit.load.back">
             기록 목록
           </Link>
           {!missing && (
             <button
               type="button"
               className="btn"
+              data-fb="logs-edit.load.retry"
               onClick={() => {
                 void types.refetch();
                 void initial.refetch();
@@ -281,6 +291,7 @@ function EditorForm({
           {types.map((t) => (
             <Chip
               key={t.code}
+              fb="logs-edit.type"
               size="lg"
               pressed={typeCode === t.code}
               onPress={() => {
@@ -295,7 +306,7 @@ function EditorForm({
           ))}
         </div>
         <div className="actions">
-          <Link className="btn" to="/logs">
+          <Link className="btn" to="/logs" data-fb="logs-edit.cancel">
             취소
           </Link>
         </div>
@@ -329,6 +340,7 @@ function EditorForm({
             <button
               type="button"
               className="btn"
+              data-fb="logs-edit.back"
               onClick={() => {
                 back(step.index);
               }}
@@ -368,6 +380,7 @@ function EditorForm({
             <button
               type="button"
               className="review-row"
+              data-fb="logs-edit.row"
               aria-label={`${f.label_ko} ${formatValue(f, answers[f.key])} 고치기`}
               onClick={() => {
                 setFromReview(true);
@@ -384,6 +397,7 @@ function EditorForm({
       <h3 id="d-date">날짜</h3>
       <div className="chip-row" role="group" aria-labelledby="d-date">
         <Chip
+          fb="logs-edit.date"
           pressed={date === today}
           onPress={() => {
             setDate(today);
@@ -392,6 +406,7 @@ function EditorForm({
           오늘
         </Chip>
         <Chip
+          fb="logs-edit.date"
           pressed={date === addDays(today, -1)}
           onPress={() => {
             setDate(addDays(today, -1));
@@ -406,6 +421,7 @@ function EditorForm({
           id="log-date"
           type="date"
           className="field"
+          data-fb="logs-edit.date.input"
           max={today}
           value={date}
           aria-describedby="log-date-text"
@@ -423,6 +439,7 @@ function EditorForm({
         {RECORDERS.map((r) => (
           <Chip
             key={r}
+            fb="logs-edit.who"
             pressed={recorder === r}
             onPress={() => {
               setRecorder(r);
@@ -439,6 +456,7 @@ function EditorForm({
       <textarea
         id="log-note"
         className="field field-area"
+        data-fb="logs-edit.note"
         maxLength={500}
         value={note}
         onChange={(e) => {
@@ -459,6 +477,7 @@ function EditorForm({
         <button
           type="button"
           className="btn-primary btn-lg"
+          data-fb="logs-edit.save"
           disabled={saving || recorder === ""}
           onClick={() => {
             void save();
@@ -472,6 +491,7 @@ function EditorForm({
           <button
             type="button"
             className="btn"
+            data-fb="logs-edit.prev"
             onClick={() => {
               setStep({ kind: "q", index: Math.max(0, fields.length - 1) });
             }}
@@ -479,7 +499,7 @@ function EditorForm({
             이전
           </button>
         )}
-        <Link className="btn" to="/logs">
+        <Link className="btn" to="/logs" data-fb="logs-edit.cancel">
           취소
         </Link>
       </div>
@@ -519,6 +539,7 @@ function Question({
           {field.options.map((o) => (
             <Chip
               key={o}
+              fb="logs-edit.choice"
               size="lg"
               pressed={value === o}
               onPress={() => {
@@ -578,6 +599,7 @@ function IntQuestion({
         {presets.map((p) => (
           <Chip
             key={p}
+            fb="logs-edit.preset"
             size="lg"
             pressed={value === p}
             onPress={() => {
@@ -588,6 +610,7 @@ function IntQuestion({
           </Chip>
         ))}
         <Chip
+          fb="logs-edit.custom"
           size="lg"
           pressed={custom}
           onPress={() => {
@@ -610,6 +633,7 @@ function IntQuestion({
           <input
             id="q-int"
             className="field"
+            data-fb="logs-edit.int"
             type="number"
             inputMode="numeric"
             min={field.min}
@@ -627,7 +651,7 @@ function IntQuestion({
               {error}
             </p>
           )}
-          <button type="submit" className="btn-primary">
+          <button type="submit" className="btn-primary" data-fb="logs-edit.next">
             다음
           </button>
         </form>
@@ -669,6 +693,7 @@ function TextQuestion({
         <input
           id="q-text"
           className="field"
+          data-fb="logs-edit.text"
           type="text"
           maxLength={field.max ?? 200}
           value={text}
@@ -680,12 +705,13 @@ function TextQuestion({
           <button
             type="submit"
             className="btn-primary"
+            data-fb="logs-edit.next"
             disabled={field.required && text.trim() === ""}
           >
             다음
           </button>
           {!field.required && (
-            <button type="button" className="btn" onClick={onSkip}>
+            <button type="button" className="btn" data-fb="logs-edit.skip" onClick={onSkip}>
               건너뛰기
             </button>
           )}
@@ -732,17 +758,17 @@ function Done({
       {sent?.alerts.map((a) => (
         <Notice key={a.field} tone="warn">
           {a.message}{" "}
-          <Link className="link" to={guideHref(a.guide)}>
+          <Link className="link" to={guideHref(a.guide)} data-fb="logs-edit.done.guide">
             도움 받을 때 기준 보기
           </Link>
         </Notice>
       ))}
       <div className="actions">
-        <Link className="btn-primary" to="/logs">
+        <Link className="btn-primary" to="/logs" data-fb="logs-edit.done.list">
           기록 목록
         </Link>
         {!editing && (
-          <button type="button" className="btn" onClick={onAnother}>
+          <button type="button" className="btn" data-fb="logs-edit.done.again" onClick={onAnother}>
             하나 더 기록하기
           </button>
         )}

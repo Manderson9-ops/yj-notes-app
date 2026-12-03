@@ -123,6 +123,7 @@ export function GrowthChart({
           <g
             key={p.id}
             className="chart-point"
+            data-fb="growth.point"
             role="button"
             tabIndex={0}
             aria-label={label}

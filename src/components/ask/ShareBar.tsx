@@ -73,6 +73,7 @@ export function ShareBar({
       </p>
       <ChipRadioGroup
         labelledBy="ask-share-range"
+        fb="ask-detail.share.range"
         options={[
           { value: "summary", label: COPY.shareShort },
           { value: "full", label: COPY.shareLong },
@@ -84,6 +85,7 @@ export function ShareBar({
         <button
           type="button"
           className="btn btn-primary ask-bodyfont"
+          data-fb="ask-detail.share.send"
           onClick={() => {
             void share();
           }}
@@ -93,6 +95,7 @@ export function ShareBar({
         <button
           type="button"
           className="btn ask-bodyfont"
+          data-fb="ask-detail.share.copy"
           onClick={() => {
             setMsg(null);
             void copyOrFail(buildShareText(input));
@@ -110,6 +113,7 @@ export function ShareBar({
       {msg?.kind === "fail" && (
         <textarea
           className="field field-area ask-copybox"
+          data-fb="ask-detail.share.box"
           readOnly
           rows={6}
           aria-label={COPY.shareText}

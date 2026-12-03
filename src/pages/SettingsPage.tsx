@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { FeedbackLine } from "../components/ask/FeedbackLine";
 import { FeedbackSettings } from "../features/feedback/FeedbackSettings";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { Screen } from "../components/Screen";
 import { SchemePicker } from "../components/SchemePicker";
 import { TextSettings } from "../components/TextSettings";
 import { ThemePicker } from "../components/ThemePicker";
@@ -42,7 +43,7 @@ export function SettingsPage() {
   const overview = useOverview();
   const lastLock = overview.data?.security.lastGlobalLockAt ?? null;
   const failures7d = overview.data?.security.failures7d ?? 0;
-  const fb = overview.data?.ask.feedback7d;
+  const askVotes = overview.data?.ask.feedback7d;
   const logout = useMutation({
     mutationFn: () => api("DELETE", "/session"),
     onSettled: () => {
@@ -60,17 +61,17 @@ export function SettingsPage() {
   };
 
   return (
-    <>
+    <Screen fb="settings">
       <h1>설정</h1>
-      <section className="settings-section" aria-labelledby="set-theme">
+      <section className="settings-section" aria-labelledby="set-theme" data-fb="settings.theme">
         <h2 id="set-theme">화면 테마</h2>
         <ThemePicker />
       </section>
-      <section className="settings-section" aria-labelledby="set-scheme">
+      <section className="settings-section" aria-labelledby="set-scheme" data-fb="settings.scheme">
         <h2 id="set-scheme">화면 밝기</h2>
         <SchemePicker />
       </section>
-      <section className="settings-section" aria-labelledby="set-text">
+      <section className="settings-section" aria-labelledby="set-text" data-fb="settings.text">
         <h2 id="set-text">글자·선명도</h2>
         <TextSettings />
       </section>
@@ -78,6 +79,7 @@ export function SettingsPage() {
         <button
           type="button"
           className="btn"
+          data-fb="settings.logout"
           disabled={logout.isPending}
           onClick={() => {
             void askLogout();
@@ -87,7 +89,11 @@ export function SettingsPage() {
         </button>
       </section>
       {(lastLock !== null || failures7d > 0) && (
-        <section className="settings-section" aria-labelledby="set-security">
+        <section
+          className="settings-section"
+          aria-labelledby="set-security"
+          data-fb="settings.security"
+        >
           <h2 id="set-security">보안</h2>
           {lastLock !== null && (
             <p className="muted" data-testid="last-global-lock">
@@ -100,25 +106,27 @@ export function SettingsPage() {
         </section>
       )}
       {overview.data && overview.data.sync.state !== "none" && (
-        <section className="settings-section" aria-labelledby="set-sync">
+        <section className="settings-section" aria-labelledby="set-sync" data-fb="settings.sync">
           <h2 id="set-sync">자동 업데이트</h2>
           <SyncLine sync={overview.data.sync} now={now} />
         </section>
       )}
-      {fb && (
-        <section className="settings-section" aria-labelledby="set-ask">
+      {askVotes && (
+        <section className="settings-section" aria-labelledby="set-ask" data-fb="settings.ask">
           <h2 id="set-ask">물어보기</h2>
-          <FeedbackLine up={fb.up} down={fb.down} notes={fb.notes} />
+          <FeedbackLine up={askVotes.up} down={askVotes.down} notes={askVotes.notes} />
         </section>
       )}
       <FeedbackSettings />
       <section className="settings-section" aria-labelledby="set-more">
         <h2 id="set-more">더 보기</h2>
-        <Link className="link" to="/settings/design">
+        <Link className="link" to="/settings/design" data-fb="settings.design">
           디자인 미리보기
         </Link>
       </section>
-      <p className="app-version">앱 버전 {__APP_VERSION__}</p>
+      <p className="app-version" data-fb="settings.version">
+        앱 버전 {__APP_VERSION__}
+      </p>
       <ConfirmDialog
         open={unsent !== null}
         title="보내지 않은 기록이 있어요"
@@ -155,6 +163,6 @@ export function SettingsPage() {
         )}
         <p>지우면 되돌릴 수 없어요.</p>
       </ConfirmDialog>
-    </>
+    </Screen>
   );
 }

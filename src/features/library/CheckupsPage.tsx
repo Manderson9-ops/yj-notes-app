@@ -3,6 +3,7 @@ import { Fragment } from "react";
 import { Link } from "react-router-dom";
 import "./library.css";
 import { Notice } from "../../components/Notice";
+import { Screen } from "../../components/Screen";
 import { useCheckups, type Checkup } from "./api";
 import { formatKoDate, measureInfo } from "./format";
 import { LoadError } from "./LoadError";
@@ -12,7 +13,7 @@ function CheckupCard({ c }: { c: Checkup }) {
   const uncertain = c.measurements.some((m) => m.readStatus === "UNCERTAIN");
   const noted = c.measurements.filter((m) => m.note);
   return (
-    <article className="card" aria-labelledby={`ck-${String(c.id)}`}>
+    <article className="card" aria-labelledby={`ck-${String(c.id)}`} data-fb="checkups.card">
       <h2 id={`ck-${String(c.id)}`} className="card-title">
         {c.roundLabel}
       </h2>
@@ -36,7 +37,7 @@ function CheckupCard({ c }: { c: Checkup }) {
 
       {c.measurements.length > 0 ? (
         <ScrollRegion label={`${c.roundLabel} 계측`}>
-          <table className="data-table">
+          <table className="data-table" data-fb="checkups.table">
             <caption>계측</caption>
             <thead>
               <tr>
@@ -105,8 +106,8 @@ function CheckupCard({ c }: { c: Checkup }) {
 export default function CheckupsPage() {
   const q = useCheckups();
   return (
-    <>
-      <Link to="/library" className="link">
+    <Screen fb="checkups">
+      <Link to="/library" className="link" data-fb="checkups.back">
         ← 자료
       </Link>
       <h1>검진</h1>
@@ -118,7 +119,7 @@ export default function CheckupsPage() {
         ) : q.isError ? (
           <LoadError error={q.error} onRetry={() => void q.refetch()} />
         ) : q.data.items.length === 0 ? (
-          <p className="muted">
+          <p className="muted" data-fb="checkups.empty">
             아직 올라온 검진 결과가 없어요.
             <br />
             결과지가 적재되면 여기에 나타나요.
@@ -128,12 +129,12 @@ export default function CheckupsPage() {
             {q.data.items.map((c) => (
               <CheckupCard key={c.id} c={c} />
             ))}
-            <Link to="/library/growth" className="btn">
+            <Link to="/library/growth" className="btn" data-fb="checkups.growth">
               성장 곡선 보기
             </Link>
           </div>
         )}
       </div>
-    </>
+    </Screen>
   );
 }

@@ -54,6 +54,12 @@ const wrap = (ui: React.ReactNode, path = "/notes?q=abc#x") =>
     </QueryClientProvider>,
   );
 
+/** 헤더 「앱 의견」 → 짚기 모드 배너 「화면 전체」 → 시트(T-FB2: 시트는 짚은 뒤나 「화면 전체」로 열린다). */
+async function openSheet() {
+  await userEvent.click(screen.getByRole("button", { name: "앱 의견" }));
+  await userEvent.click(await screen.findByRole("button", { name: "화면 전체" }));
+}
+
 const OVERVIEW = {
   noteDays: 0,
   reports: 0,
@@ -82,7 +88,7 @@ describe("헤더 버튼과 시트", () => {
     handler = (c) =>
       c.method === "POST" ? json(201, { id: 9, status: "new" }) : json(200, OVERVIEW);
     wrap(<AppShell />);
-    await userEvent.click(screen.getByRole("button", { name: "앱 의견" }));
+    await openSheet();
     const dlg = await screen.findByRole("dialog");
     const send = within(dlg).getByRole("button", { name: "보내기" });
     expect(send).toBeDisabled();
@@ -109,7 +115,7 @@ describe("헤더 버튼과 시트", () => {
     localStorage.setItem("yj.recorder", "엄마");
     handler = () => json(429, { error: "too_many", message: "" });
     wrap(<AppShell />);
-    await userEvent.click(screen.getByRole("button", { name: "앱 의견" }));
+    await openSheet();
     const dlg = await screen.findByRole("dialog");
     await userEvent.click(within(dlg).getByRole("radio", { name: "안 돼요" }));
     await userEvent.type(within(dlg).getByRole("textbox"), "안 눌려요");
@@ -124,7 +130,7 @@ describe("헤더 버튼과 시트", () => {
 
   it("200자를 넘으면 남은 글자 수가 보여요", async () => {
     wrap(<AppShell />);
-    await userEvent.click(screen.getByRole("button", { name: "앱 의견" }));
+    await openSheet();
     const dlg = await screen.findByRole("dialog");
     expect(within(dlg).queryByTestId("fb-left")).toBeNull();
     await userEvent.click(within(dlg).getByRole("textbox"));
@@ -238,5 +244,109 @@ describe("반영 안내", () => {
     });
     expect(calls[0]?.url).toMatch(/^\/api\/feedback\/notice\?device=[^&]+$/);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("짚기 모드(T-FB2)", () => {
+  it("헤더 「앱 의견」은 시트 대신 배너를 열고, 「그만」·Escape 로 끝난다", async () => {
+    wrap(<AppShell />);
+    await userEvent.click(screen.getByRole("button", { name: "앱 의견" }));
+    expect(await screen.findByText("고칠 곳을 눌러 주세요")).toBeInTheDocument();
+    expect(screen.getByText("고칠 곳을 눌러 주세요").closest("[aria-live]")).toHaveAttribute(
+      "aria-live",
+      "polite",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "그만" }));
+    expect(screen.queryByText("고칠 곳을 눌러 주세요")).toBeNull();
+    expect(screen.getByRole("button", { name: "앱 의견" })).toHaveFocus();
+
+    await userEvent.click(screen.getByRole("button", { name: "앱 의견" }));
+    await screen.findByText("고칠 곳을 눌러 주세요");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByText("고칠 곳을 눌러 주세요")).toBeNull();
+  });
+
+  it("짚기 모드 동안 덮개 밖 누르기·제출은 막히고, 「그만」 뒤에는 평소대로다", async () => {
+    wrap(<AppShell />);
+    const settings = screen.getByRole("link", { name: "설정" });
+    await userEvent.click(screen.getByRole("button", { name: "앱 의견" }));
+    await screen.findByText("고칠 곳을 눌러 주세요");
+    const clicked = vi.fn();
+    settings.addEventListener("click", clicked);
+    await userEvent.click(settings);
+    expect(clicked).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "그만" }));
+    await userEvent.click(settings);
+    expect(clicked).toHaveBeenCalledTimes(1);
+  });
+
+  it("「화면 전체」는 시트를 열고 「이 화면 전체」 줄을 보이며, context 에 anchorId 가 없다", async () => {
+    localStorage.setItem("yj.recorder", "엄마");
+    handler = (c) =>
+      c.method === "POST" ? json(201, { id: 9, status: "new" }) : json(200, OVERVIEW);
+    wrap(<AppShell />);
+    await openSheet();
+    const dlg = await screen.findByRole("dialog");
+    expect(within(dlg).getByText("이 화면 전체")).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("radio", { name: "안 돼요" }));
+    await userEvent.type(within(dlg).getByRole("textbox"), "안 눌려요");
+    await userEvent.click(within(dlg).getByRole("button", { name: "보내기" }));
+    expect(await within(dlg).findByText("받았어요.")).toBeInTheDocument();
+    const body = calls.find((c) => c.method === "POST")?.body as {
+      context: Record<string, unknown>;
+    };
+    expect(body.context).toMatchObject({
+      trail: [],
+      theme: "basic",
+      scheme: expect.stringMatching(/^(light|dark)$/) as string,
+      contrast: false,
+      largeText: false,
+      viewportH: expect.any(Number) as number,
+    });
+    expect(body.context).not.toHaveProperty("anchorId");
+    expect(body.context).not.toHaveProperty("itemIndex");
+  });
+
+  it("「다른 곳 짚기」는 쓰던 글을 둔 채 짚기 모드로 돌아간다", async () => {
+    wrap(<AppShell />);
+    await openSheet();
+    const dlg = await screen.findByRole("dialog");
+    await userEvent.type(within(dlg).getByRole("textbox"), "쓰던 글");
+    await userEvent.click(within(dlg).getByRole("button", { name: "다른 곳 짚기" }));
+    expect(await screen.findByText("고칠 곳을 눌러 주세요")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "화면 전체" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("textbox")).toHaveValue("쓰던 글");
+  });
+
+  it("설정 목록 행에 「짚은 곳: <이름>」을 그리고, 모르는 아이디는 그리지 않는다", async () => {
+    localStorage.setItem("yj.recorder", "엄마");
+    const base = {
+      kind: "broken",
+      body: "합성 글",
+      status: "new",
+      wontReason: null,
+      reopenCount: 0,
+      confirm: null,
+      createdAt: "2020-01-12T03:00:00.000Z",
+      updatedAt: "2020-01-12T03:00:00.000Z",
+    };
+    handler = (c) =>
+      c.url.startsWith("/api/feedback?by=")
+        ? json(200, {
+            items: [
+              { ...base, id: 1, anchorId: "notes.search.input" },
+              { ...base, id: 2, anchorId: "zzz.unknown" },
+              { ...base, id: 3, anchorId: null },
+              { ...base, id: 4 },
+            ],
+          })
+        : json(200, OVERVIEW);
+    wrap(<SettingsPage />, "/settings");
+    const list = await screen.findByTestId("feedback-list");
+    const where = within(list).getAllByTestId("feedback-where");
+    expect(where).toHaveLength(1);
+    expect(where[0]).toHaveTextContent("짚은 곳: 알림장 검색칸");
   });
 });

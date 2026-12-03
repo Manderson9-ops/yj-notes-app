@@ -32,6 +32,7 @@ export function FeedbackSettings() {
       id={FEEDBACK_SECTION_ID}
       aria-labelledby="set-feedback-h"
       data-testid="feedback-section"
+      data-fb="settings.fb"
     >
       <h2 id="set-feedback-h">{LABELS.sectionTitle}</h2>
       {counts && (
@@ -47,6 +48,7 @@ export function FeedbackSettings() {
         {RECORDERS.map((r) => (
           <Chip
             key={r}
+            fb="settings.fb.who"
             pressed={by === r}
             onPress={() => {
               setBy(r);

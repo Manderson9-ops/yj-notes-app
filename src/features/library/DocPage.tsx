@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import "./library.css";
+import { Screen } from "../../components/Screen";
 import { findHeadingId } from "./anchor";
 import { useReportMeta, useReportRaw, useReports } from "./api";
 import { stripInlineMarks } from "../../lib/docSummary";
@@ -32,6 +33,7 @@ function BackToTop() {
       <button
         type="button"
         className="btn"
+        data-fb="doc.top"
         onClick={() => {
           window.scrollTo({ top: 0 });
           document.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
@@ -123,8 +125,8 @@ export default function DocPage() {
   }, [anchorId]);
 
   return (
-    <>
-      <Link to="/library" className="link">
+    <Screen fb="doc">
+      <Link to="/library" className="link" data-fb="doc.back">
         ← 자료
       </Link>
       {meta.isPending ? (
@@ -147,6 +149,7 @@ export default function DocPage() {
               <p className="doc-note">
                 <a
                   className="link"
+                  data-fb="doc.open"
                   href={`/api/reports/${encodeURIComponent(meta.data.slug)}/raw`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -160,6 +163,7 @@ export default function DocPage() {
                 src={`/api/reports/${encodeURIComponent(meta.data.slug)}/raw`}
                 sandbox="allow-scripts"
                 className="doc-frame"
+                data-fb="doc.frame"
               />
             </>
           ) : raw.isPending ? (
@@ -177,13 +181,14 @@ export default function DocPage() {
               ) : null}
               {toc.length >= 2 ? (
                 <details className="doc-toc">
-                  <summary>목차 ({toc.length})</summary>
+                  <summary data-fb="doc.toc">목차 ({toc.length})</summary>
                   <ol>
                     {toc.map((b) => (
                       <li key={b.id} className={b.sub ? "doc-toc-sub" : undefined}>
                         <button
                           type="button"
                           className="toc-btn"
+                          data-fb="doc.toc.item"
                           onClick={() => {
                             jumpTo(b.id);
                           }}
@@ -195,7 +200,7 @@ export default function DocPage() {
                   </ol>
                 </details>
               ) : null}
-              <article className="doc-body">
+              <article className="doc-body" data-fb="doc.body">
                 <Markdown blocks={blocks} docHref={docHref} />
               </article>
               <BackToTop />
@@ -203,6 +208,6 @@ export default function DocPage() {
           )}
         </>
       )}
-    </>
+    </Screen>
   );
 }

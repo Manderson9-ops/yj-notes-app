@@ -55,7 +55,12 @@ export function TurnBubble({
       : null;
   const reply = turn.reply;
   return (
-    <li className="ask-turn" data-kind={turn.kind} data-red={turn.redFlag ? "1" : undefined}>
+    <li
+      className="ask-turn"
+      data-kind={turn.kind}
+      data-red={turn.redFlag ? "1" : undefined}
+      data-fb="common.chat.turn"
+    >
       <div className="ask-bubble" data-role="asker">
         <p className="meta ask-bubble-by">
           {turn.askedBy} · {whenKo(turn.createdAt)}

@@ -7,7 +7,7 @@ import { Notice } from "../Notice";
  */
 export function RedFlagCard() {
   return (
-    <div data-tone="serious" className="ask-redflag">
+    <div data-tone="serious" className="ask-redflag" data-fb="common.redflag">
       <Notice tone="alert">
         <strong>지금 바로 119 또는 응급실·소아과에 연락하세요.</strong>
         <br />

@@ -9,6 +9,7 @@ import { Chip } from "../components/Chip";
 import { FeedbackPreview } from "../features/feedback/FeedbackPreview";
 import { LABELS as FB_LABELS } from "../lib/feedback/labels";
 import { Notice } from "../components/Notice";
+import { Screen } from "../components/Screen";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { SchemePicker } from "../components/SchemePicker";
 import { TextSettings } from "../components/TextSettings";
@@ -29,7 +30,7 @@ export function DesignPreview() {
   const [chat, setChat] = useState("");
 
   return (
-    <>
+    <Screen fb="design">
       <h1>디자인 미리보기</h1>
       <p className="muted">테마를 고르면 시안이 바뀝니다. 모두 예시예요.</p>
       <ThemePicker />
@@ -44,7 +45,7 @@ export function DesignPreview() {
 
       <section aria-labelledby="pv-home">
         <h2 id="pv-home">홈</h2>
-        <button type="button" className="btn-primary btn-lg">
+        <button type="button" className="btn-primary btn-lg" data-fb="design.record">
           오늘 기록하기
         </button>
         <div className="card-stack">
@@ -74,6 +75,7 @@ export function DesignPreview() {
             {CHOICES.map((c) => (
               <Chip
                 key={c}
+                fb="design.choice"
                 pressed={choice === c}
                 onPress={() => {
                   setChoice(c);
@@ -91,11 +93,18 @@ export function DesignPreview() {
         <label className="sr-only" htmlFor="pv-search">
           검색어
         </label>
-        <input id="pv-search" className="field" type="search" placeholder="검색어 (예시)" />
+        <input
+          id="pv-search"
+          className="field"
+          type="search"
+          placeholder="검색어 (예시)"
+          data-fb="design.search"
+        />
         <div className="chip-row">
           {PERIODS.map((p) => (
             <Chip
               key={p}
+              fb="design.period"
               pressed={period === p}
               onPress={() => {
                 setPeriod(p);
@@ -140,7 +149,7 @@ export function DesignPreview() {
             <p className="meta">만든 날 2020-01-15</p>
             <span className="badge">확인함 (예시)</span>
           </article>
-          <Link to="/settings" className="card">
+          <Link to="/settings" className="card" data-fb="design.guide">
             <p>
               <strong>예시 가이드</strong>
             </p>
@@ -239,23 +248,23 @@ export function DesignPreview() {
       <section aria-labelledby="pv-btn">
         <h2 id="pv-btn">버튼과 배지</h2>
         <div className="chip-row">
-          <button type="button" className="btn-primary">
+          <button type="button" className="btn-primary" data-fb="design.btn.main">
             주 버튼
           </button>
-          <button type="button" className="btn">
+          <button type="button" className="btn" data-fb="design.btn.sub">
             보조 버튼
           </button>
-          <button type="button" className="btn" disabled>
+          <button type="button" className="btn" data-fb="design.btn.off" disabled>
             꺼진 버튼
           </button>
         </div>
         <div className="row-center">
           <span className="badge">배지</span>
-          <Link className="link" to="/settings">
+          <Link className="link" to="/settings" data-fb="design.btn.link">
             설정으로 가기
           </Link>
         </div>
       </section>
-    </>
+    </Screen>
   );
 }

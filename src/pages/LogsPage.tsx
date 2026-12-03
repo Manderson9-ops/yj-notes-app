@@ -4,6 +4,7 @@ import { Chip } from "../components/Chip";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Notice } from "../components/Notice";
+import { Screen } from "../components/Screen";
 import { ApiError } from "../lib/api";
 import { useDeleteLog, useLogList, useLogSummary, useLogTypes } from "../lib/logs/hooks";
 import {
@@ -47,9 +48,9 @@ export function LogsPage() {
   const { pending } = useQueueCounts();
 
   return (
-    <>
+    <Screen fb="logs">
       <h1>기록</h1>
-      <Link className="btn-primary btn-lg" to="/logs/new">
+      <Link className="btn-primary btn-lg" to="/logs/new" data-fb="logs.new">
         기록하기
       </Link>
 
@@ -62,7 +63,7 @@ export function LogsPage() {
         <section aria-labelledby="lg-failed" className="card-stack">
           <h2 id="lg-failed">보내지 못한 기록</h2>
           {failed.map((f) => (
-            <div key={f.id} className="card">
+            <div key={f.id} className="card" data-fb="logs.failed">
               <p>
                 {typeOf(f.body.type)?.label ?? f.body.type} · {formatDateShort(f.body.occurredOn)}
               </p>
@@ -70,6 +71,7 @@ export function LogsPage() {
               <button
                 type="button"
                 className="btn"
+                data-fb="logs.failed.discard"
                 onClick={() => {
                   void discardFailed(f.id);
                 }}
@@ -83,6 +85,7 @@ export function LogsPage() {
 
       <div className="chip-row" role="group" aria-label="기록 종류">
         <Chip
+          fb="logs.kind"
           pressed={typeCode === null}
           onPress={() => {
             setTypeCode(null);
@@ -94,6 +97,7 @@ export function LogsPage() {
         {typeList.map((t) => (
           <Chip
             key={t.code}
+            fb="logs.kind"
             pressed={typeCode === t.code}
             onPress={() => {
               setTypeCode(t.code);
@@ -108,6 +112,7 @@ export function LogsPage() {
         {RANGES.map((r) => (
           <Chip
             key={r.id}
+            fb="logs.range"
             pressed={range === r.id}
             onPress={() => {
               setRange(r.id);
@@ -141,7 +146,7 @@ export function LogsPage() {
           </Notice>
         )}
         {list.data?.items.length === 0 && (
-          <div className="empty">
+          <div className="empty" data-fb="logs.empty">
             <ThemeDecor slot="empty" variant="logs" />
             <p>
               {typeCode === null ? "아직 기록이 없어요." : "이 종류의 기록이 아직 없어요."} 위의
@@ -161,6 +166,7 @@ export function LogsPage() {
             <button
               type="button"
               className="btn"
+              data-fb="logs.more"
               onClick={() => {
                 setLimit((l) => l + PAGE);
               }}
@@ -170,7 +176,7 @@ export function LogsPage() {
           </div>
         )}
       </section>
-    </>
+    </Screen>
   );
 }
 
@@ -189,12 +195,12 @@ function AlertsSection({
       <h2 id="lg-alerts">도움 받을 때 기준에 해당한 기록 {summary.alertCount}건</h2>
       <div className="card-stack">
         {summary.alerts.map((a) => (
-          <div key={`${a.logId}-${a.field}`} className="card">
+          <div key={`${a.logId}-${a.field}`} className="card" data-fb="logs.alert">
             <p className="meta">
               {typeOf(a.type)?.label ?? a.type} · {formatDate(a.occurredOn)}
             </p>
             <p>{a.message}</p>
-            <Link className="link" to={guideHref(a.guide)}>
+            <Link className="link" to={guideHref(a.guide)} data-fb="logs.alert.guide">
               도움 받을 때 기준 보기
             </Link>
           </div>
@@ -276,7 +282,7 @@ function WeeksSection({
       <section aria-labelledby="lg-weeks">
         <h2 id="lg-weeks">주차 비교</h2>
         <ScrollRegion label={`${type.label} 주차 비교 표`}>
-          <table className="log-table" data-kind="weeks">
+          <table className="log-table" data-kind="weeks" data-fb="logs.weeks">
             <caption className="sr-only">{type.label} 주차별 기록</caption>
             <thead>
               <tr>
@@ -325,7 +331,7 @@ function WeeksSection({
             {x.rowLabel} × {x.colLabel}
           </h2>
           <ScrollRegion label={`${x.rowLabel}별 ${x.colLabel} 표`}>
-            <table className="log-table">
+            <table className="log-table" data-fb="logs.cross">
               <caption className="sr-only">
                 {x.rowLabel}별 {x.colLabel} 기록 수
               </caption>
@@ -374,7 +380,7 @@ function LogCard({
   const memo = item.note ?? "";
   const failed = del.isError;
   return (
-    <article className="card log-card">
+    <article className="card log-card" data-fb="logs.card">
       <p className="log-card-head">
         <span className="badge">{type?.label ?? item.type}</span>
         <span>{formatDateShort(item.occurredOn, today)}</span>
@@ -385,6 +391,7 @@ function LogCard({
       <div className="actions">
         <Link
           className="btn"
+          data-fb="logs.card.edit"
           to={`/logs/${item.id}/edit`}
           aria-label={`${formatDate(item.occurredOn)} 기록 고치기`}
         >
@@ -393,6 +400,7 @@ function LogCard({
         <button
           type="button"
           className="btn"
+          data-fb="logs.card.delete"
           aria-label={`${formatDate(item.occurredOn)} 기록 지우기`}
           onClick={() => {
             setAsking(true);

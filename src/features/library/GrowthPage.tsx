@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import "./library.css";
 import { Chip } from "../../components/Chip";
+import { Screen } from "../../components/Screen";
 import { useGrowth, type Growth, type GrowthPoint, type Measure } from "./api";
 import { refAt } from "./chart";
 import { formatKoDate, MEASURES, measureInfo, referenceName, withUnit } from "./format";
@@ -16,7 +17,7 @@ function status(p: GrowthPoint): string {
 
 function PointDetail({ p, measure }: { p: GrowthPoint; measure: Measure }) {
   return (
-    <div className="card" aria-live="polite">
+    <div className="card" aria-live="polite" data-fb="growth.detail">
       <h2 className="card-title">{formatKoDate(p.date)}</h2>
       <dl className="kv">
         <dt>{measureInfo(measure).label}</dt>
@@ -58,7 +59,7 @@ function GrowthTable({ data, measure }: { data: Growth; measure: Measure }) {
   };
   return (
     <ScrollRegion label={`${info.label} 기록 표`}>
-      <table className="data-table">
+      <table className="data-table" data-fb="growth.table">
         <caption>{info.unit ? `${info.label} (${info.unit})` : info.label}</caption>
         <thead>
           <tr>
@@ -107,8 +108,8 @@ export default function GrowthPage() {
   const anyUncertain = q.data?.points.some((p) => p.readStatus === "UNCERTAIN") ?? false;
 
   return (
-    <>
-      <Link to="/library" className="link">
+    <Screen fb="growth">
+      <Link to="/library" className="link" data-fb="growth.back">
         ← 자료
       </Link>
       <h1>성장 곡선</h1>
@@ -117,6 +118,7 @@ export default function GrowthPage() {
         {MEASURES.map((m) => (
           <Chip
             key={m.id}
+            fb="growth.measure"
             pressed={measure === m.id}
             onPress={() => {
               setMeasure(m.id);
@@ -136,7 +138,7 @@ export default function GrowthPage() {
         ) : q.isError ? (
           <LoadError error={q.error} onRetry={() => void q.refetch()} />
         ) : q.data.points.length === 0 ? (
-          <p className="muted">
+          <p className="muted" data-fb="growth.empty">
             {measureInfo(measure).label} 측정값이 아직 없어요.
             <br />
             검진 결과가 적재되면 여기에 나타나요.
@@ -146,6 +148,7 @@ export default function GrowthPage() {
             <button
               type="button"
               className="btn"
+              data-fb="growth.toggle"
               onClick={() => {
                 setAsTable((v) => !v);
               }}
@@ -205,6 +208,6 @@ export default function GrowthPage() {
           </>
         )}
       </div>
-    </>
+    </Screen>
   );
 }

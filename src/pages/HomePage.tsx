@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Notice } from "../components/Notice";
 import { NoteRow } from "../components/NoteRow";
 import { QueryError } from "../components/QueryError";
+import { Screen } from "../components/Screen";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { daysSince, formatDateKo, formatYmdKo, seoulDateOf } from "../lib/dateFormat";
 import { FEEDBACK_SECTION_ID } from "../features/feedback/FeedbackSettings";
@@ -29,7 +30,7 @@ const num = (n: number): string => n.toLocaleString("ko-KR");
 function RecordButton() {
   return (
     <div className="home-actions">
-      <Link to="/logs/new" className="btn-primary btn-lg">
+      <Link to="/logs/new" className="btn-primary btn-lg" data-fb="home.record">
         오늘 기록하기
       </Link>
     </div>
@@ -40,10 +41,10 @@ export default function HomePage() {
   const overview = useOverview();
 
   return (
-    <>
+    <Screen fb="home">
       <h1 className="sr-only">홈</h1>
       <div className="home-ask">
-        <Link to="/ask" className="btn-primary btn-lg">
+        <Link to="/ask" className="btn-primary btn-lg" data-fb="home.ask">
           물어보기
         </Link>
       </div>
@@ -67,7 +68,7 @@ export default function HomePage() {
       ) : (
         <HomeBody data={overview.data} />
       )}
-    </>
+    </Screen>
   );
 }
 
@@ -82,12 +83,12 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
   return (
     <>
       {data.ask.redUnhandled > 0 && (
-        <div role="status" data-testid="home-red-unhandled">
+        <div role="status" data-testid="home-red-unhandled" data-fb="home.red">
           <Notice tone="alert">
             <span>
               {COPY.homeRed} {num(data.ask.redUnhandled)}건.
             </span>{" "}
-            <Link to="/ask" className="link">
+            <Link to="/ask" className="link" data-fb="home.red.link">
               {COPY.homeRedGo}
             </Link>
           </Notice>
@@ -100,7 +101,7 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
         </Notice>
       )}
       {syncNotice && (
-        <div data-testid="sync-notice" className="sync-notice" role="status">
+        <div data-testid="sync-notice" className="sync-notice" role="status" data-fb="home.sync">
           <Notice tone="warn">
             <span className="sr-only">주의: </span>
             <strong data-testid="sync-head">{syncHead(data.sync, now)}</strong>
@@ -130,7 +131,7 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
         <h2 id="home-notes">최근 알림장</h2>
         {data.recentNotes.length === 0 ? (
           <>
-            <div className="empty">
+            <div className="empty" data-fb="home.empty">
               <ThemeDecor slot="empty" variant="home" />
               <p>아직 알림장이 없어요.</p>
             </div>
@@ -162,7 +163,7 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
         {staleDays !== null && staleDays > STALE_DAYS && !syncNotice && (
           <Notice tone="warn">마지막 동기화가 {String(staleDays)}일 전이에요.</Notice>
         )}
-        <div className="card">
+        <div className="card" data-fb="home.facts">
           <dl className="kv">
             <dt>마지막 동기화</dt>
             <dd>
@@ -189,7 +190,11 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
         {data.feedback.broken > 0 && (
           <p className="home-feedback" data-testid="home-feedback">
             {FB_COPY.homeLine} {num(data.feedback.broken)}건{" "}
-            <Link to={`/settings#${FEEDBACK_SECTION_ID}`} className="link">
+            <Link
+              to={`/settings#${FEEDBACK_SECTION_ID}`}
+              className="link"
+              data-fb="home.feedback.link"
+            >
               {FB_COPY.homeLineGo}
             </Link>
           </p>
@@ -199,7 +204,7 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
       {data.recentLogs.length > 0 && (
         <section aria-labelledby="home-logs">
           <h2 id="home-logs">최근 가족 기록</h2>
-          <div className="card">
+          <div className="card" data-fb="home.logs">
             {data.recentLogs.map((l) => (
               <div className="list-row" key={l.id}>
                 <span>

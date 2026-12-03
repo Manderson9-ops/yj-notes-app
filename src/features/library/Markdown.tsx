@@ -35,7 +35,14 @@ function Nodes({ nodes, docHref }: { nodes: Inline[]; docHref?: DocHref | undefi
             );
           case "link":
             return (
-              <a key={i} href={n.href} target="_blank" rel="noopener noreferrer" className="link">
+              <a
+                key={i}
+                href={n.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="link"
+                data-fb="doc.body.link"
+              >
                 <Nodes nodes={n.children} docHref={docHref} />
                 <span className="sr-only"> (새 창)</span>
               </a>
@@ -43,7 +50,7 @@ function Nodes({ nodes, docHref }: { nodes: Inline[]; docHref?: DocHref | undefi
           case "doc": {
             const to = docHref?.(n.file) ?? null;
             return to ? (
-              <Link key={i} to={to} className="link">
+              <Link key={i} to={to} className="link" data-fb="doc.body.doclink">
                 <Nodes nodes={n.children} docHref={docHref} />
               </Link>
             ) : (
@@ -211,7 +218,7 @@ export function Markdown({
           case "details":
             return (
               <details key={i} className="md-details">
-                <summary>
+                <summary data-fb="doc.body.more">
                   <Inlines text={b.summary} docHref={docHref} />
                 </summary>
                 <div className="md-details-body">
