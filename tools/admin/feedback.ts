@@ -3,20 +3,31 @@
 //   npm run feedback -- status <id> <queued|doing|done|wont> [--reason <dup|exists|scope|later>] [--card <T-…>]
 //   npm run feedback -- deployed <커밋>
 // 의견 글은 S1: 폴더(저장소 밖) 글 파일에만 쓰고, 출력·오류에는 건수·id·상태만 낸다. 토큰은 어디에도 쓰지 않는다.
+// T-FB2: 요약 항목에 짚은 곳(anchor)·화면 상태(ui)·build 를 더한다. 서버를 믿지 않고 다시 검사하며, 이름·소스는 이 체크아웃의 등록표로 푼다.
 import { execFile } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { FEEDBACK_ANCHORS, isKnownAnchor } from "../../shared/feedback-anchors.ts";
 import {
+  BUILD_RE,
   CARD_RE,
   FEEDBACK_CONFIRMS,
+  FEEDBACK_DROPPED_MAX,
+  FEEDBACK_ITEM_INDEX_MAX,
   FEEDBACK_KINDS,
+  FEEDBACK_SCHEMES,
   FEEDBACK_STATUSES,
+  FEEDBACK_THEMES,
+  FEEDBACK_TRAIL_MAX,
+  FEEDBACK_VIEWPORT_H_MAX,
+  FEEDBACK_VIEWPORT_H_MIN,
   ID_RE,
   ISO_24_RE,
   WONT_REASONS,
   WORKER_STATUSES,
+  isAnchorIdFormat,
   type WorkerFeedbackStatus,
   type WontReason,
 } from "../../shared/feedback-enums.ts";
@@ -134,7 +145,26 @@ const ItemSchema = z.object({
   reopenCount: z.number().int().min(0),
   confirm: z.enum(FEEDBACK_CONFIRMS).nullable(),
   familyAt: z.string(),
+  // 짚은 곳(T-FB2): 서버를 믿지 않는다. 모양이 틀려도 쪽 전체가 실패하지 않게 여기서는 받기만 하고 `anchorUi` 가 다시 검사한다.
+  build: z.unknown().optional(),
+  viewportW: z.unknown().optional(),
+  context: z.unknown().optional(),
 });
+
+/** 서버(`shared/feedback-schema.ts`)와 같은 정규식·열거값·범위로 받은 `context` 를 다시 검사한다. */
+const AnchorIdCheck = z.string().refine(isAnchorIdFormat);
+const ContextCheck = z.object({
+  anchorId: AnchorIdCheck.nullable(),
+  trail: z.array(AnchorIdCheck).max(FEEDBACK_TRAIL_MAX),
+  itemIndex: z.number().int().min(0).max(FEEDBACK_ITEM_INDEX_MAX).nullable(),
+  theme: z.enum(FEEDBACK_THEMES),
+  scheme: z.enum(FEEDBACK_SCHEMES),
+  contrast: z.boolean(),
+  largeText: z.boolean(),
+  viewportH: z.number().int().min(FEEDBACK_VIEWPORT_H_MIN).max(FEEDBACK_VIEWPORT_H_MAX),
+  dropped: z.number().int().min(0).max(FEEDBACK_DROPPED_MAX),
+});
+const ViewportWCheck = z.number().int().min(1).max(10_000);
 
 const PageSchema = z.object({
   items: z.array(ItemSchema),
@@ -184,7 +214,65 @@ export function stripMarkers(text: string): string {
   return cur;
 }
 
-export function summaryEntry(i: Item): Record<string, unknown> {
+/** `pull` 한 번의 짚은 곳 집계(항목 수). 출력 한 줄에만 쓴다. */
+export interface PinStats {
+  /** 짚은 곳 아이디가 있는 항목 */
+  pinned: number;
+  /** `context`·`build` 가 형식 검사에 실패해 `anchor`·`ui` 를 null 로 둔 항목 */
+  invalid: number;
+  /** 이 체크아웃의 등록표에 없는 아이디(짚은 곳·조상)가 있는 항목 */
+  unresolved: number;
+}
+
+export const newPinStats = (): PinStats => ({ pinned: 0, invalid: 0, unresolved: 0 });
+
+const nameOf = (id: string): { label: string; src: string } | null =>
+  isKnownAnchor(id) ? FEEDBACK_ANCHORS[id] : null;
+
+/** 받은 `build`·`viewportW`·`context` 를 다시 검사해 요약용 `anchor`·`ui` 로 만든다. 서버 글자는 정규식을 통과한 아이디·열거값·숫자뿐이다. */
+function pinOf(
+  i: Item,
+  stats: PinStats | undefined,
+): { build: string | null; anchor: unknown; ui: unknown } {
+  const build = typeof i.build === "string" && BUILD_RE.test(i.build) ? i.build : null;
+  const buildOk = build !== null;
+  const none = { build, anchor: null, ui: null };
+  const hasContext = i.context !== undefined && i.context !== null;
+  const ctx = hasContext ? ContextCheck.safeParse(i.context) : null;
+  const w = ViewportWCheck.safeParse(i.viewportW);
+  const failed = !buildOk || (hasContext && (!ctx?.success || !w.success));
+  if (failed && stats) stats.invalid++;
+  if (failed || !ctx?.success || !w.success) return none;
+  const c = ctx.data;
+  const head = c.anchorId === null ? null : nameOf(c.anchorId);
+  const trail = c.trail.map((id) => nameOf(id)?.label ?? null);
+  if (stats) {
+    if (c.anchorId !== null) stats.pinned++;
+    if ((c.anchorId !== null && head === null) || trail.includes(null)) stats.unresolved++;
+  }
+  return {
+    build,
+    anchor: {
+      // 이 체크아웃의 등록표에 없는 아이디는 서버 글자를 옮기지 않고 null 로 둔다(셈은 unresolved 에 남는다).
+      id: head === null ? null : c.anchorId,
+      label: head?.label ?? null,
+      trail,
+      index: c.itemIndex,
+      src: head?.src ?? null,
+      dropped: c.dropped,
+    },
+    ui: {
+      theme: c.theme,
+      scheme: c.scheme,
+      contrast: c.contrast,
+      largeText: c.largeText,
+      viewportW: w.data,
+      viewportH: c.viewportH,
+    },
+  };
+}
+
+export function summaryEntry(i: Item, stats?: PinStats): Record<string, unknown> {
   return {
     id: i.id,
     route: routeHead(i.route),
@@ -192,6 +280,7 @@ export function summaryEntry(i: Item): Record<string, unknown> {
     bodyLength: Array.from(i.body).length,
     status: i.status,
     reopenCount: i.reopenCount,
+    ...pinOf(i, stats),
   };
 }
 
@@ -321,21 +410,17 @@ export async function runPull(
   }
 
   const { items, end } = await fetchAll(call, start);
+  const stats = newPinStats();
+  const summaries = items.map((i) => summaryEntry(i, stats));
   const day = new Date(d.now()).toISOString().slice(0, 10);
   d.fs.mkdirp(dir);
 
   if (o.all) {
-    d.fs.write(
-      join(dir, `summary_all_${day}.json`),
-      JSON.stringify(items.map(summaryEntry), null, 2),
-    );
+    d.fs.write(join(dir, `summary_all_${day}.json`), JSON.stringify(summaries, null, 2));
   } else {
     const sumPath = join(dir, `summary_${day}.json`);
     const bodyPath = join(dir, `bodies_${day}.json`);
-    d.fs.write(
-      sumPath,
-      JSON.stringify(mergeById(readEntries(d.fs, sumPath), items.map(summaryEntry)), null, 2),
-    );
+    d.fs.write(sumPath, JSON.stringify(mergeById(readEntries(d.fs, sumPath), summaries), null, 2));
     d.fs.write(
       bodyPath,
       JSON.stringify(mergeById(readEntries(d.fs, bodyPath), items.map(bodyEntry)), null, 2),
@@ -351,8 +436,12 @@ export async function runPull(
       removed++;
     }
   }
+  const pinNotes = [
+    stats.invalid > 0 ? ` · 짚은 곳 검사 실패 ${String(stats.invalid)}건(anchor·ui 비움)` : "",
+    stats.unresolved > 0 ? ` · 등록표에 없는 아이디 ${String(stats.unresolved)}건` : "",
+  ].join("");
   d.out(
-    `받음 ${String(items.length)}건${o.all ? " (전체, 커서 그대로)" : ""} · 오래된 파일 ${String(removed)}개 지움`,
+    `받음 ${String(items.length)}건${o.all ? " (전체, 커서 그대로)" : ""} · 짚은 곳 있음 ${String(stats.pinned)}건${pinNotes} · 오래된 파일 ${String(removed)}개 지움`,
   );
 }
 

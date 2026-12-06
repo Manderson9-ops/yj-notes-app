@@ -33,6 +33,15 @@ export const COPY = {
   saveFail: "저장하지 못했어요. 다시 해 주세요.",
   homeLine: "앱 의견 중 안 돼요",
   homeLineGo: "의견 보기",
+  pinGuide: "고칠 곳을 눌러 주세요",
+  pinWhole: "화면 전체",
+  pinStop: "그만",
+  pinAgain: "다른 곳 짚기",
+  pinAt: "짚은 곳:",
+  pinWholeLine: "이 화면 전체",
+  pinNth: "번째",
+  pinDemo: "점선 상자와 핀 (예시)",
+  pinPicked: "고른 곳은 실선 (예시)",
 } as const;
 
 export const KIND_WORD: Record<FeedbackKind, string> = {

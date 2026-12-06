@@ -22,7 +22,12 @@ export function AnswerCard({
   if (answer.kind === "not_behavior") {
     // 행동 질문이 아닌 글: 단계 배지·기록·근거 없이 요약과 안내 한 줄만 보인다.
     return (
-      <article className="card ask-answer" aria-label="답변" data-kind="not_behavior">
+      <article
+        className="card ask-answer"
+        aria-label="답변"
+        data-kind="not_behavior"
+        data-fb="common.answer"
+      >
         <p>{answer.summary}</p>
         <p className="meta ask-guidance" data-testid="ask-guidance">
           {answer.levelReason}
@@ -32,7 +37,7 @@ export function AnswerCard({
   }
   const observe = answer.observe;
   return (
-    <article className="card ask-answer" aria-label="답변">
+    <article className="card ask-answer" aria-label="답변" data-fb="common.answer">
       <LevelBadge level={level} />
       {typeof reviewScore === "number" && reviewScore < ASK_QUALITY_TARGET ? (
         <p className="meta ask-lowq" data-testid="ask-lowq">

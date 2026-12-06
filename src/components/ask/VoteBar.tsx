@@ -156,10 +156,11 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
   const help = noChoice ? "ask-reask-help" : undefined;
 
   return (
-    <section aria-labelledby="ask-vote">
+    <section aria-labelledby="ask-vote" data-fb="ask-detail.vote">
       <h2 id="ask-vote">{LABELS.voteTitle}</h2>
       <div className="chip-row">
         <Chip
+          fb="ask-detail.vote.up"
           pressed={mine?.helpful === true}
           onPress={() => {
             press(true);
@@ -169,6 +170,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
           {COPY.voteUp}
         </Chip>
         <Chip
+          fb="ask-detail.vote.down"
           pressed={down}
           onPress={() => {
             press(false);
@@ -198,7 +200,12 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
 
       {down && !showPanel && (
         <p>
-          <button type="button" className="ask-linkbtn" onClick={openPanel}>
+          <button
+            type="button"
+            className="ask-linkbtn"
+            data-fb="ask-detail.reason.change"
+            onClick={openPanel}
+          >
             {COPY.reasonChange}
           </button>
         </p>
@@ -209,6 +216,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
           <h3 id="ask-reason">{COPY.reasonTitle}</h3>
           <ChipRadioGroup
             labelledBy="ask-reason"
+            fb="ask-detail.reason.pick"
             options={REASK_CHOICES.map((c) => ({ value: c, label: c }))}
             value={choice}
             onChange={setChoice}
@@ -219,6 +227,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
           <textarea
             id="ask-reask-text"
             className="field field-area"
+            data-fb="ask-detail.reason.text"
             rows={3}
             maxLength={ASK_REASK_TEXT_MAX}
             value={text}
@@ -247,6 +256,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
               <button
                 type="button"
                 className="btn btn-primary"
+                data-fb="ask-detail.reask.go"
                 aria-describedby={help}
                 disabled={
                   noChoice || vote.isPending || reask.isPending || locked || busy || turnFull
@@ -259,6 +269,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
             <button
               type="button"
               className="btn"
+              data-fb="ask-detail.reason.save"
               aria-describedby={help}
               disabled={noChoice || vote.isPending}
               onClick={keepReason}

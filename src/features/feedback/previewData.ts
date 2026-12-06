@@ -6,6 +6,7 @@ const base = {
   confirm: null,
   createdAt: "2020-01-12T03:00:00.000Z",
   updatedAt: "2020-01-12T03:00:00.000Z",
+  anchorId: null,
 } as const;
 
 export const PREVIEW_FEEDBACK: FeedbackItem[] = [
@@ -14,6 +15,7 @@ export const PREVIEW_FEEDBACK: FeedbackItem[] = [
     id: 1,
     kind: "awkward",
     body: "목록 글자가 작게 보여요 (예시)",
+    anchorId: "notes.search.input",
     status: "new",
     wontReason: null,
   },

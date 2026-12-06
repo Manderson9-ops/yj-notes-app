@@ -8,6 +8,7 @@ import {
   FEEDBACK_STATUSES,
   WONT_REASONS,
   type FeedbackConfirm,
+  type FeedbackContextInput,
   type FeedbackKind,
 } from "../../../shared/feedback-schema";
 import { RECORDERS, deviceId, getDefaultRecorder } from "../../lib/logs/ids";
@@ -26,6 +27,7 @@ const itemSchema = z.object({
   confirm: z.enum(FEEDBACK_CONFIRMS).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  anchorId: z.string().nullish(),
 });
 export type FeedbackItem = z.infer<typeof itemSchema>;
 
@@ -62,6 +64,8 @@ export interface SendInput {
   body: string;
   by: string;
   route: string;
+  /** 짚은 곳·화면 상태(T-FB2). 없으면 옛 화면처럼 보낸다 */
+  context?: FeedbackContextInput;
 }
 
 export function useSendFeedback(onSent?: () => void) {
@@ -78,6 +82,7 @@ export function useSendFeedback(onSent?: () => void) {
           appVersion: __APP_VERSION__,
           build: __APP_BUILD__,
           viewportW: Math.max(1, Math.round(window.innerWidth)),
+          ...(v.context ? { context: v.context } : {}),
         },
         schema: createdSchema,
       }),

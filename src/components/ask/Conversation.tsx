@@ -79,7 +79,7 @@ export function Conversation({
   );
 
   return (
-    <section aria-labelledby="ask-chat" data-testid="ask-chat">
+    <section aria-labelledby="ask-chat" data-testid="ask-chat" data-fb="ask-detail.chat">
       <h2 id="ask-chat" ref={headingRef} tabIndex={-1}>
         {LABELS.chatTitle}
       </h2>
@@ -110,6 +110,7 @@ export function Conversation({
               to="/ask"
               state={{ draft: continueDraft(id, window.location.origin) }}
               className="btn-primary ask-send"
+              data-fb="ask-detail.chat.new"
             >
               {LABELS.chatNew}
             </Link>

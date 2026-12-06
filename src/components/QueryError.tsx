@@ -14,7 +14,7 @@ export function QueryError({ error, onRetry }: { error: unknown; onRetry: () => 
     <div role="alert">
       <Notice tone="alert">{reason}</Notice>
       {!(error instanceof ApiError && (error.status === 404 || error.status === 503)) && (
-        <button type="button" className="btn" onClick={onRetry}>
+        <button type="button" className="btn" data-fb="common.retry" onClick={onRetry}>
           다시 불러오기
         </button>
       )}

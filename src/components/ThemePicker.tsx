@@ -6,7 +6,7 @@ export function ThemePicker() {
   return (
     <div className="theme-group" role="radiogroup" aria-label="화면 테마">
       {THEMES.map((t) => (
-        <label key={t.id} className="theme-option">
+        <label key={t.id} className="theme-option" data-fb="common.theme.option">
           <input
             type="radio"
             name="theme"

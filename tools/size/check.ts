@@ -1,6 +1,6 @@
 // 번들 한도 검사(TH-6, Q-PERF). 한도는 하나로 통일한다(임시 여유값 없음):
 //   1) 초기 로드(index.html 이 직접 부르는 JS+CSS, gzip) <= main 기준값 + 20 KB
-//   2) 전체 JS(lazy 청크 포함, gzip) <= 200 KB (docs/08 Q-PERF)
+//   2) 전체 JS(lazy 청크 포함, gzip) <= 210 KB (docs/08 Q-PERF)
 //   3) 폰트 woff2 각 파일 <= 80 KiB
 // 한도를 넘으면 한도를 늘리지 말고 초기 청크의 것을 React.lazy 로 옮긴다. 측정법: docs/design/theme-system.md §4.
 //   npm run build && npm run size:check
@@ -13,7 +13,8 @@ const DIST = process.argv[2] ?? "dist";
 // 주의: Vite 의 "gzip: N kB" 출력과는 약 1% 다르다(두 값을 섞어 비교하지 말 것).
 const BASELINE_KB = 119.5;
 const BUDGET_KB = 20;
-const TOTAL_JS_MAX_KB = 200;
+// T-FB2(짚기 모드)에서 200 → 210: 남은 여유 1.49 KB 가 짚기 모드 조각 하나(1.88 KB)보다 작았다. 관리자 결정 사항(docs/10 T-FB2).
+const TOTAL_JS_MAX_KB = 210;
 // 한도에 바짝 붙지 않게: 한도까지 남은 여유가 이 값보다 적으면 실패한다(새 기능은 lazy 로 두고 시작한다).
 const HEADROOM_MIN_KB = 5;
 const FONT_MAX_BYTES = 80 * 1024;

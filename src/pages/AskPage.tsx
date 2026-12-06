@@ -5,6 +5,7 @@ import { LevelBadge } from "../components/ask/LevelBadge";
 import { Chip } from "../components/Chip";
 import { Notice } from "../components/Notice";
 import { QueryError } from "../components/QueryError";
+import { Screen } from "../components/Screen";
 import { ApiError } from "../lib/api";
 import { useAskList, useCreateAsk } from "../lib/ask/api";
 import { COPY } from "../lib/ask/copy";
@@ -53,7 +54,7 @@ export default function AskPage() {
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
 
   return (
-    <>
+    <Screen fb="ask">
       <h1>물어보기</h1>
       <p className="muted">
         <span>{COPY.intro1}</span> <span>{COPY.intro2}</span>
@@ -73,6 +74,7 @@ export default function AskPage() {
           {RECORDERS.map((r) => (
             <Chip
               key={r}
+              fb="ask.who"
               pressed={recorder === r}
               onPress={() => {
                 setRecorder(r);
@@ -90,6 +92,7 @@ export default function AskPage() {
           <textarea
             id="ask-body"
             className="field field-area ask-body"
+            data-fb="ask.body"
             rows={5}
             maxLength={BODY_MAX}
             placeholder={COPY.bodyHint}
@@ -119,7 +122,12 @@ export default function AskPage() {
           </div>
         )}
         {recorder === "" && <p className="meta">{COPY.pickWho}</p>}
-        <button type="submit" className="btn-primary btn-lg ask-send" disabled={!canSend}>
+        <button
+          type="submit"
+          className="btn-primary btn-lg ask-send"
+          data-fb="ask.send"
+          disabled={!canSend}
+        >
           {create.isPending ? "보내는 중" : "보내기"}
         </button>
       </form>
@@ -138,13 +146,18 @@ export default function AskPage() {
             }}
           />
         ) : items.length === 0 ? (
-          <div className="empty">
+          <div className="empty" data-fb="ask.empty">
             <p>{COPY.none}</p>
           </div>
         ) : (
           <div className="card-stack">
             {items.map((q) => (
-              <Link key={q.id} to={`/ask/${String(q.id)}`} className="card ask-row">
+              <Link
+                key={q.id}
+                to={`/ask/${String(q.id)}`}
+                className="card ask-row"
+                data-fb="ask.row"
+              >
                 <p className="meta">
                   {q.askedBy} · {whenKo(q.createdAt)}
                 </p>
@@ -162,6 +175,7 @@ export default function AskPage() {
           <button
             type="button"
             className="btn"
+            data-fb="ask.more"
             disabled={list.isFetchingNextPage}
             onClick={() => {
               void list.fetchNextPage();
@@ -171,6 +185,6 @@ export default function AskPage() {
           </button>
         )}
       </section>
-    </>
+    </Screen>
   );
 }

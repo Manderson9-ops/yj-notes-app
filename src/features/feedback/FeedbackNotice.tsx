@@ -47,6 +47,7 @@ export function FeedbackNoticeBody({
         {result === null && (
           <>
             <Chip
+              fb="common.fbnotice.ok"
               pressed={false}
               onPress={() => {
                 if (!busy) onConfirm("ok");
@@ -57,6 +58,7 @@ export function FeedbackNoticeBody({
             <button
               type="button"
               className="btn"
+              data-fb="common.fbnotice.still"
               disabled={busy}
               onClick={() => {
                 onConfirm("still");
@@ -66,7 +68,7 @@ export function FeedbackNoticeBody({
             </button>
           </>
         )}
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" data-fb="common.fbnotice.close" onClick={onClose}>
           {LABELS.close}
         </button>
       </div>

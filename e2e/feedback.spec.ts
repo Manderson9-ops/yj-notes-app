@@ -30,6 +30,12 @@ async function login(page: Page) {
 
 const open = (page: Page) => page.getByRole("button", { name: "앱 의견", exact: true });
 
+// T-FB2: 헤더 「앱 의견」은 짚기 모드를 열고, 배너의 「화면 전체」가 시트를 연다.
+async function openSheet(page: Page) {
+  await open(page).click();
+  await page.getByRole("button", { name: "화면 전체", exact: true }).click();
+}
+
 async function fill(page: Page, kind: string, text: string) {
   const dlg = page.getByRole("dialog");
   await dlg.getByRole("radio", { name: kind, exact: true }).click();
@@ -72,7 +78,7 @@ test("보내기 → 받았어요 → 설정 목록 → 반영 안내 → 아직 
   await login(page);
   // 쿼리가 있는 알림장 검색 화면에서 보낸다(A2: route 에 ?·# 가 없어야 한다)
   await page.goto("/notes?q=%ED%95%A9%EC%84%B1#top");
-  await open(page).click();
+  await openSheet(page);
   const dlg = await fill(page, "안 돼요", "저장 단추가 눌리지 않아요 (합성)");
   await dlg.getByRole("button", { name: "보내기", exact: true }).click();
   await expect(dlg.getByText("받았어요.")).toBeVisible();
@@ -127,7 +133,7 @@ test("429 와 실패: 문구를 보이고 쓴 글은 남는다", async ({ page }
     localStorage.setItem("yj.recorder", "아빠");
   });
   await login(page);
-  await open(page).click();
+  await openSheet(page);
   const dlg = await fill(page, "불편해요", "글자가 작아요 (합성)");
   await page.request.post("/api/feedback/__fail", { data: { n: 1, status: 429 } });
   await dlg.getByRole("button", { name: "보내기", exact: true }).click();
@@ -138,7 +144,7 @@ test("429 와 실패: 문구를 보이고 쓴 글은 남는다", async ({ page }
   await expect(dlg.getByText("보내지 못했어요.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await open(page).click();
+  await openSheet(page);
   await expect(page.getByRole("dialog").getByRole("textbox")).toHaveValue("글자가 작아요 (합성)");
 });
 
@@ -171,7 +177,7 @@ for (const large of [false, true]) {
           };
           await login(page);
 
-          await open(page).click();
+          await openSheet(page);
           await fill(page, "있으면 좋겠어요", "사진을 크게 보고 싶어요 (합성)");
           await expect(page.getByRole("dialog")).toBeVisible();
           await check();

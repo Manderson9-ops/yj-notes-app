@@ -854,3 +854,14 @@ a.card::after {
 .home-feedback {
   margin: var(--space-3) 0 0;
 }
+
+/* ---- 짚을 곳 표시(T-FB2): 화면 뿌리 감싸개는 상자를 만들지 않는다 ---- */
+.fb-root {
+  display: contents;
+}
+
+.fb-where {
+  margin: var(--space-2) 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

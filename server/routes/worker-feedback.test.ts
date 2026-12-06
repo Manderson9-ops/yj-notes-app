@@ -86,6 +86,7 @@ describe("GET /api/worker/feedback", () => {
         "build",
         "card",
         "confirm",
+        "context",
         "createdAt",
         "familyAt",
         "id",
@@ -185,6 +186,7 @@ describe("GET /api/worker/feedback", () => {
       createdAt: "2030-01-01T00:00:00.000Z",
       updatedAt: "2030-01-01T00:00:00.000Z",
       familyAt: `2030-01-01T00:00:0${String(id)}.000Z`,
+      context: null,
     });
     const items = [1, 2, 3, 4, 5].map(mk);
     const one = new TextEncoder().encode(JSON.stringify(mk(1))).byteLength;
@@ -199,6 +201,101 @@ describe("GET /api/worker/feedback", () => {
       afterAt: "x",
       afterId: 7,
     });
+  });
+});
+
+describe("GET /api/worker/feedback context (T-FB2)", () => {
+  const ctx = (over: Record<string, unknown> = {}) => ({
+    anchorId: "home",
+    trail: ["shell", "notes"],
+    itemIndex: 2,
+    theme: "crayon",
+    scheme: "dark",
+    contrast: true,
+    largeText: false,
+    viewportH: 640,
+    ...over,
+  });
+
+  it("context 가 있으면 배열 trail·boolean 으로 풀어 주고, 행이 없으면 null", async () => {
+    const withCtx = await create("짚음", { context: ctx() });
+    const plain = await create("안 짚음");
+    const whole = await create("화면 전체", {
+      context: ctx({
+        anchorId: undefined,
+        itemIndex: undefined,
+        trail: [],
+        contrast: false,
+        largeText: true,
+      }),
+    });
+    const dropped = await create("버림", {
+      context: ctx({ anchorId: "ghost.thing", trail: ["shell", "ghost"] }),
+    });
+    h.clock.t += SETTLE;
+    const page = await pull();
+    expect(page.items.map((i) => i.id)).toEqual([withCtx, plain, whole, dropped]);
+    expect(page.items[0]?.context).toEqual({
+      anchorId: "home",
+      trail: ["shell", "notes"],
+      itemIndex: 2,
+      theme: "crayon",
+      scheme: "dark",
+      contrast: true,
+      largeText: false,
+      viewportH: 640,
+      dropped: 0,
+    });
+    expect(page.items[1]?.context).toBeNull();
+    expect(page.items[2]?.context).toEqual({
+      anchorId: null,
+      trail: [],
+      itemIndex: null,
+      theme: "crayon",
+      scheme: "dark",
+      contrast: false,
+      largeText: true,
+      viewportH: 640,
+      dropped: 0,
+    });
+    expect(page.items[3]?.context).toMatchObject({ anchorId: null, trail: ["shell"], dropped: 2 });
+    const raw = JSON.stringify(page);
+    expect(raw).not.toContain("ghost");
+    expect(raw).not.toContain("feedback_id");
+    expect(raw).not.toContain("엄마");
+  });
+
+  it("저장된 trail 이 깨져 있으면 그 행만 context null 이고 쪽은 그대로 나간다", async () => {
+    const bad = await create("깨진 trail", { context: ctx() });
+    const good = await create("멀쩡", { context: ctx() });
+    // CHECK 를 잠시 끄고 깨진 값을 넣는다(실제로는 CHECK 가 막는 값).
+    h.fake.sqlite.exec("PRAGMA ignore_check_constraints = ON");
+    sql("UPDATE app_feedback_context SET trail = ? WHERE feedback_id = ?", "{깨짐", bad);
+    h.fake.sqlite.exec("PRAGMA ignore_check_constraints = OFF");
+    h.clock.t += SETTLE;
+    const page = await pull();
+    expect(page.items.map((i) => i.id)).toEqual([bad, good]);
+    expect(page.items[0]?.context).toBeNull();
+    expect(page.items[1]?.context).toMatchObject({ anchorId: "home", trail: ["shell", "notes"] });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("한 행의 context 는 1KB 미만(최대값 기준)이고 커서 쪽 나누기는 그대로 맞는다", async () => {
+    const worst = ctx({
+      anchorId: "settings",
+      trail: ["shell", "home", "notes", "note"],
+      itemIndex: 999,
+      viewportH: 10_000,
+    });
+    for (let i = 0; i < 3; i++) await create(`합성 ${String(i)}`, { context: worst });
+    h.clock.t += SETTLE;
+    const page = await pull();
+    expect(page.items).toHaveLength(3);
+    for (const it of page.items) {
+      expect(JSON.stringify(it.context).length).toBeLessThan(1024);
+    }
+    expect(page.next?.afterId).toBe(page.items[2]?.id);
+    expect((await pull(cursorQuery(page))).items).toHaveLength(0);
   });
 });
 

@@ -33,3 +33,29 @@ export const ROUTE_RE = /^\/[A-Za-z0-9/_.~%-]{0,199}$/;
 export const APP_VERSION_RE = /^[0-9A-Za-z.+-]{1,32}$/;
 /** 배포 커밋 앞 7자리, 빌드 환경값이 없으면 빈 문자열. */
 export const BUILD_RE = /^(?:[0-9a-f]{7})?$/;
+
+// ── 짚은 곳·화면 상태(T-FB2, docs/05 「짚은 곳·화면 상태」, ADR-0013) ──
+/** 의견에 붙는 테마 id. `src/lib/theme.ts` 의 `THEMES` id 와 같아야 한다(단위 시험이 묶는다). */
+export const FEEDBACK_THEMES = ["basic", "crayon", "forest"] as const;
+export type FeedbackTheme = (typeof FEEDBACK_THEMES)[number];
+
+export const FEEDBACK_SCHEMES = ["light", "dark"] as const;
+export type FeedbackScheme = (typeof FEEDBACK_SCHEMES)[number];
+
+/** 화면 아이디(라우트마다 하나, 점 없음). */
+export const SCREEN_ID_RE = /^[a-z][a-z0-9-]{0,23}$/;
+/** 요소 아이디: 첫 마디는 화면 아이디, 점 1~4개. 정규식만으로 124자 이하가 된다. */
+export const ELEMENT_ID_RE = /^[a-z][a-z0-9-]{0,23}(?:\.[a-z0-9-]{1,24}){1,4}$/;
+export const FEEDBACK_ANCHOR_ID_MAX = 124;
+
+/** 화면 아이디나 요소 아이디 형식인지(등록표에 있는지는 보지 않는다). */
+export function isAnchorIdFormat(id: string): boolean {
+  return id.length <= FEEDBACK_ANCHOR_ID_MAX && (SCREEN_ID_RE.test(id) || ELEMENT_ID_RE.test(id));
+}
+
+export const FEEDBACK_TRAIL_MAX = 4;
+export const FEEDBACK_ITEM_INDEX_MAX = 999;
+export const FEEDBACK_VIEWPORT_H_MIN = 1;
+export const FEEDBACK_VIEWPORT_H_MAX = 10_000;
+/** 서버가 버릴 수 있는 아이디 수: 짚은 아이디 1 + 조상 4. */
+export const FEEDBACK_DROPPED_MAX = 5;

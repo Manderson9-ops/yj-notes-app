@@ -7,17 +7,27 @@ import {
   CARD_RE,
   FEEDBACK_BODY_MAX,
   FEEDBACK_CONFIRMS,
+  FEEDBACK_ITEM_INDEX_MAX,
   FEEDBACK_KINDS,
+  FEEDBACK_SCHEMES,
+  FEEDBACK_THEMES,
+  FEEDBACK_TRAIL_MAX,
+  FEEDBACK_VIEWPORT_H_MAX,
+  FEEDBACK_VIEWPORT_H_MIN,
   ISO_24_RE,
   ID_RE,
   ROUTE_RE,
   WONT_REASONS,
   WORKER_STATUSES,
+  isAnchorIdFormat,
   type FeedbackConfirm,
   type FeedbackKind,
+  type FeedbackScheme,
   type FeedbackStatus,
+  type FeedbackTheme,
   type WontReason,
 } from "./feedback-enums";
+import { isKnownAnchor } from "./feedback-anchors";
 import { RECORDERS } from "./recorders";
 
 export * from "./feedback-enums";
@@ -35,6 +45,55 @@ const cutRoute = (s: string): string => {
   return i < 0 ? s : s.slice(0, i);
 };
 
+const AnchorIdSchema = z.string().refine(isAnchorIdFormat);
+
+/** 짚은 곳·화면 상태(T-FB2). 모든 칸이 정규식·열거값·범위 숫자다. 등록표에 있는지는 `sanitizeContext` 가 본다. */
+export const FeedbackContextSchema = z.strictObject({
+  anchorId: AnchorIdSchema.optional(),
+  trail: z.array(AnchorIdSchema).max(FEEDBACK_TRAIL_MAX),
+  itemIndex: z.number().int().min(0).max(FEEDBACK_ITEM_INDEX_MAX).optional(),
+  theme: z.enum(FEEDBACK_THEMES),
+  scheme: z.enum(FEEDBACK_SCHEMES),
+  contrast: z.boolean(),
+  largeText: z.boolean(),
+  viewportH: z.number().int().min(FEEDBACK_VIEWPORT_H_MIN).max(FEEDBACK_VIEWPORT_H_MAX),
+});
+export type FeedbackContextInput = z.infer<typeof FeedbackContextSchema>;
+
+/** 저장·응답에 쓰는 짚은 곳 값. 아이디는 모두 등록표에 있는 것뿐이다. */
+export interface FeedbackContextRecord {
+  anchorId: string | null;
+  trail: string[];
+  itemIndex: number | null;
+  theme: FeedbackTheme;
+  scheme: FeedbackScheme;
+  contrast: boolean;
+  largeText: boolean;
+  viewportH: number;
+  /** 등록표에 없어 버린 아이디 수(짚은 아이디 + 조상). */
+  dropped: number;
+}
+
+/** 형식이 맞는 `context` 에서 등록표에 없는 아이디를 버린다(`retired` 는 아는 것). 버린 값은 남기지 않고 개수만 센다. */
+export function sanitizeContext(c: FeedbackContextInput): FeedbackContextRecord {
+  const anchorKnown = c.anchorId !== undefined && isKnownAnchor(c.anchorId);
+  const trail = c.trail.filter((id) => isKnownAnchor(id));
+  const dropped =
+    (c.anchorId !== undefined && !anchorKnown ? 1 : 0) + (c.trail.length - trail.length);
+  return {
+    anchorId: anchorKnown ? (c.anchorId ?? null) : null,
+    trail,
+    // 짚은 아이디를 버렸으면 몇 번째라는 값도 뜻이 없다.
+    itemIndex: c.anchorId !== undefined && !anchorKnown ? null : (c.itemIndex ?? null),
+    theme: c.theme,
+    scheme: c.scheme,
+    contrast: c.contrast,
+    largeText: c.largeText,
+    viewportH: c.viewportH,
+    dropped,
+  };
+}
+
 export const FeedbackCreateSchema = z.strictObject({
   kind: FeedbackKindSchema,
   body: z
@@ -49,6 +108,7 @@ export const FeedbackCreateSchema = z.strictObject({
   appVersion: z.string().regex(APP_VERSION_RE),
   build: z.string().regex(BUILD_RE),
   viewportW: z.number().int().min(1).max(10_000),
+  context: FeedbackContextSchema.optional(),
 });
 export type FeedbackCreate = z.infer<typeof FeedbackCreateSchema>;
 
@@ -92,6 +152,8 @@ export interface FeedbackListItem {
   confirm: FeedbackConfirm | null;
   createdAt: string;
   updatedAt: string;
+  /** 짚은 곳 아이디(T-FB2). 화면 상태 행이 없거나 화면 전체면 null. */
+  anchorId: string | null;
 }
 
 export interface FeedbackNoticeItem {
@@ -117,6 +179,8 @@ export interface WorkerFeedbackItem {
   createdAt: string;
   updatedAt: string;
   familyAt: string;
+  /** 화면 상태 행이 없는 의견(옛 화면이 보낸 것)이면 null. */
+  context: FeedbackContextRecord | null;
 }
 
 export interface WorkerFeedbackPage {

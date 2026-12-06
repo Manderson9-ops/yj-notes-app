@@ -1,4 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import type { FbId } from "../../shared/feedback-anchors";
 import { CheckIcon } from "./icons";
 
 export interface ChipRadioOption<T extends string> {
@@ -17,6 +18,7 @@ export function ChipRadioGroup<T extends string>({
   onChange,
   labelledBy,
   label,
+  fb,
 }: {
   options: readonly ChipRadioOption<T>[];
   value: T | null;
@@ -24,6 +26,8 @@ export function ChipRadioGroup<T extends string>({
   /** 보이는 라벨 요소의 id. 없으면 label(aria-label)을 쓴다. */
   labelledBy?: string;
   label?: string;
+  /** 짚을 곳 아이디(칩마다 같은 아이디, docs/06 §2-4) */
+  fb: FbId;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const selected = options.findIndex((o) => o.value === value);
@@ -76,6 +80,7 @@ export function ChipRadioGroup<T extends string>({
           type="button"
           role="radio"
           className="chip"
+          data-fb={fb}
           aria-checked={i === selected}
           tabIndex={i === tabbable ? 0 : -1}
           onClick={() => {

@@ -52,6 +52,8 @@ interface RawItem {
   status?: string;
   reopenCount?: number;
   familyAt?: string;
+  /** 받은 항목에 덮어쓸 칸(build·viewportW·context 등). */
+  extra?: Record<string, unknown>;
 }
 const item = (o: RawItem) => ({
   id: o.id,
@@ -69,6 +71,7 @@ const item = (o: RawItem) => ({
   createdAt: "2030-02-10T00:00:00.000Z",
   updatedAt: "2030-02-10T00:00:00.000Z",
   familyAt: o.familyAt ?? `2030-02-10T00:00:0${String(o.id)}.000Z`,
+  ...o.extra,
 });
 const page = (
   items: RawItem[],
@@ -177,6 +180,9 @@ describe("pull", () => {
       bodyLength: 11,
       status: "new",
       reopenCount: 0,
+      build: "",
+      anchor: null,
+      ui: null,
     });
     expect(JSON.stringify(summary)).not.toContain("버튼이");
     const bodies = read(h, "bodies_2030-02-10.json") as Record<string, unknown>[];
@@ -186,7 +192,7 @@ describe("pull", () => {
       route: "/logs/abc",
       text: "버튼이 잘 안 눌려요",
     });
-    expect(h.out.join("\n")).toBe("받음 3건 · 오래된 파일 0개 지움");
+    expect(h.out.join("\n")).toBe("받음 3건 · 짚은 곳 있음 0건 · 오래된 파일 0개 지움");
     expect(h.out.join("\n")).not.toContain(TOKEN);
   });
 
@@ -342,6 +348,166 @@ describe("pull", () => {
     });
     await run(["pull", "--env-file", ENV_FILE], h.d);
     expect(seen).toEqual([ENV_FILE]);
+  });
+});
+
+// ───────────── T-FB2: 짚은 곳(anchor)·화면 상태(ui)·build ─────────────
+const CTX = {
+  anchorId: "home",
+  trail: ["shell", "notes"],
+  itemIndex: 2,
+  theme: "crayon",
+  scheme: "dark",
+  contrast: true,
+  largeText: false,
+  viewportH: 640,
+  dropped: 0,
+};
+const at = (id: number): string => `2030-02-10T00:00:${String(id).padStart(2, "0")}.000Z`;
+const withCtx = (id: number, ctx: unknown, extra: Record<string, unknown> = {}): RawItem => ({
+  id,
+  familyAt: at(id),
+  extra: { build: "abcdef1", context: ctx, ...extra },
+});
+interface Summary {
+  id: number;
+  build: string | null;
+  anchor: Record<string, unknown> | null;
+  ui: Record<string, unknown> | null;
+}
+async function pullSummary(items: RawItem[]): Promise<{ h: Harness; summary: Summary[] }> {
+  const h = harness([json(page(items, false))]);
+  expect(await run(["pull"], h.d)).toBe(0);
+  return { h, summary: read(h, "summary_2030-02-10.json") as Summary[] };
+}
+
+describe("pull 짚은 곳 (T-FB2)", () => {
+  it("context 를 anchor·ui 로 풀고 이름·src 는 로컬 등록표로 푼다, 줄 끝에 「짚은 곳 있음 N건」", async () => {
+    const { h, summary } = await pullSummary([
+      withCtx(1, CTX),
+      { id: 2 },
+      withCtx(3, { ...CTX, anchorId: null, trail: [], itemIndex: null }),
+    ]);
+    expect(summary[0]).toMatchObject({
+      id: 1,
+      build: "abcdef1",
+      anchor: {
+        id: "home",
+        label: "홈",
+        trail: ["머리·탭 막대", "알림장 목록"],
+        index: 2,
+        src: "src/pages/HomePage.tsx",
+        dropped: 0,
+      },
+      ui: {
+        theme: "crayon",
+        scheme: "dark",
+        contrast: true,
+        largeText: false,
+        viewportW: 360,
+        viewportH: 640,
+      },
+    });
+    expect(Object.keys(summary[0]?.anchor ?? {}).sort()).toEqual(
+      ["dropped", "id", "index", "label", "src", "trail"].sort(),
+    );
+    expect(Object.keys(summary[0]?.ui ?? {}).sort()).toEqual(
+      ["contrast", "largeText", "scheme", "theme", "viewportH", "viewportW"].sort(),
+    );
+    // context 없는 의견: anchor·ui 모두 null, 검사 실패로 세지 않는다
+    expect(summary[1]).toMatchObject({ id: 2, build: "", anchor: null, ui: null });
+    // 화면 전체: anchor.id null·label null·src null, ui 는 있다
+    expect(summary[2]?.anchor).toEqual({
+      id: null,
+      label: null,
+      trail: [],
+      index: null,
+      src: null,
+      dropped: 0,
+    });
+    expect(summary[2]?.ui).not.toBeNull();
+    expect(h.out.join("\n")).toBe("받음 3건 · 짚은 곳 있음 1건 · 오래된 파일 0개 지움");
+  });
+
+  it("(아) 형식이 틀린 context·build 는 anchor·ui 를 null 로 두고 개수를 출력한다", async () => {
+    const bad: [string, RawItem][] = [
+      ["아이디 대문자", withCtx(1, { ...CTX, anchorId: "Home" })],
+      ["아이디 125자", withCtx(2, { ...CTX, anchorId: `a.${"b".repeat(123)}` })],
+      ["trail 5개", withCtx(3, { ...CTX, trail: ["shell", "a", "b", "c", "d"] })],
+      ["trail 원소 형식", withCtx(4, { ...CTX, trail: ["안녕"] })],
+      ["theme", withCtx(5, { ...CTX, theme: "neon" })],
+      ["scheme", withCtx(6, { ...CTX, scheme: "sepia" })],
+      ["contrast 형", withCtx(7, { ...CTX, contrast: "yes" })],
+      ["itemIndex 범위", withCtx(8, { ...CTX, itemIndex: 1000 })],
+      ["viewportH 범위", withCtx(9, { ...CTX, viewportH: 0 })],
+      ["dropped 범위", withCtx(10, { ...CTX, dropped: 6 })],
+      ["context 문자열", withCtx(11, "home")],
+      ["viewportW 범위", withCtx(12, CTX, { viewportW: 0 })],
+      ["build 형식", withCtx(13, CTX, { build: "ZZZ" })],
+      ["build 길이", withCtx(14, CTX, { build: "abcdef12" })],
+      ["build 형", withCtx(15, CTX, { build: 7 })],
+      ["context 없고 build 틀림", { id: 16, familyAt: at(16), extra: { build: "javascript:" } }],
+    ];
+    const { h, summary } = await pullSummary(bad.map(([, b]) => b));
+    expect(summary).toHaveLength(bad.length);
+    for (const [i, [name]] of bad.entries()) {
+      expect(summary[i]?.anchor, name).toBeNull();
+      expect(summary[i]?.ui, name).toBeNull();
+    }
+    // 잘못된 build 는 요약에 옮기지 않는다
+    expect(summary.slice(12).every((s) => s.build === null)).toBe(true);
+    expect(summary[0]?.build).toBe("abcdef1");
+    expect(h.out.join("\n")).toBe(
+      `받음 16건 · 짚은 곳 있음 0건 · 짚은 곳 검사 실패 16건(anchor·ui 비움) · 오래된 파일 0개 지움`,
+    );
+    expect(JSON.stringify(summary)).not.toMatch(/Home|neon|sepia|javascript|ZZZ|안녕/);
+  });
+
+  it("로컬 등록표에 없는 아이디는 id·label·src 를 null 로, trail 은 그 자리를 null 로 두고 개수를 출력한다", async () => {
+    const { h, summary } = await pullSummary([
+      withCtx(1, { ...CTX, anchorId: "newer.thing.here", trail: ["shell", "future", "home"] }),
+      withCtx(2, { ...CTX, anchorId: "home", trail: ["unknown-screen"] }),
+      withCtx(3, CTX),
+    ]);
+    expect(summary[0]?.anchor).toEqual({
+      id: null,
+      label: null,
+      trail: ["머리·탭 막대", null, "홈"],
+      index: 2,
+      src: null,
+      dropped: 0,
+    });
+    expect(summary[1]?.anchor).toMatchObject({ id: "home", label: "홈", trail: [null] });
+    expect(summary[2]?.anchor).toMatchObject({ label: "홈" });
+    expect(summary[0]?.ui).not.toBeNull();
+    expect(h.out.join("\n")).toBe(
+      "받음 3건 · 짚은 곳 있음 3건 · 등록표에 없는 아이디 2건 · 오래된 파일 0개 지움",
+    );
+  });
+
+  it("상속 키 이름(constructor)은 로컬 등록표에 없는 것으로 푼다", async () => {
+    const { summary } = await pullSummary([
+      withCtx(1, { ...CTX, anchorId: "constructor", trail: [] }),
+    ]);
+    expect(summary[0]?.anchor).toMatchObject({ id: null, label: null, src: null });
+  });
+
+  it("요약 파일·출력에 글이 없고, 글 파일 형식은 그대로다", async () => {
+    const h = harness([json(page([{ ...withCtx(1, CTX), body: "합성-의견-글-ZZ" }], false))]);
+    expect(await run(["pull"], h.d)).toBe(0);
+    expect(h.fs.read(`${DIR}/summary_2030-02-10.json`)).not.toContain("합성-의견-글-ZZ");
+    expect(h.out.join("\n")).not.toContain("합성-의견-글-ZZ");
+    const bodies = read(h, "bodies_2030-02-10.json") as Record<string, unknown>[];
+    expect(Object.keys(bodies[0] ?? {}).sort()).toEqual(["id", "route", "text", "untrusted"]);
+    expect(h.fs.read(`${DIR}/bodies_2030-02-10.json`)).not.toContain("abcdef1");
+  });
+
+  it("--all 요약에도 같은 anchor·ui 가 들어간다", async () => {
+    const h = harness([json(page([withCtx(1, CTX)], false))]);
+    await run(["pull", "--all"], h.d);
+    const all = read(h, "summary_all_2030-02-10.json") as Summary[];
+    expect(all[0]?.anchor).toMatchObject({ id: "home", label: "홈" });
+    expect(h.out.join("\n")).toContain("짚은 곳 있음 1건");
   });
 });
 

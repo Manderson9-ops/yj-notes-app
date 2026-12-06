@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { QueryError } from "../components/QueryError";
 import { NoteRow } from "../components/NoteRow";
 import { ClearIcon, SearchIcon } from "../components/notesIcons";
+import { Screen } from "../components/Screen";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import {
   MONTH_RE,
@@ -142,7 +143,7 @@ export default function NotesPage() {
   };
 
   return (
-    <>
+    <Screen fb="notes">
       <h1>알림장</h1>
       <form
         role="search"
@@ -162,6 +163,7 @@ export default function NotesPage() {
             ref={inputRef}
             id="notes-q"
             className="field"
+            data-fb="notes.search.input"
             type="search"
             enterKeyHint="search"
             autoComplete="off"
@@ -177,6 +179,7 @@ export default function NotesPage() {
             <button
               type="button"
               className="search-clear"
+              data-fb="notes.search.clear"
               aria-label="검색어 지우기"
               onClick={clear}
             >
@@ -197,6 +200,7 @@ export default function NotesPage() {
           <select
             id="notes-period"
             className="field"
+            data-fb="notes.period"
             value={period}
             onChange={(e) => {
               update({ p: parsePeriod(e.target.value) });
@@ -217,6 +221,7 @@ export default function NotesPage() {
             <select
               id="notes-month"
               className="field"
+              data-fb="notes.monthpick"
               value={month}
               onChange={(e) => {
                 update({ m: e.target.value });
@@ -244,7 +249,7 @@ export default function NotesPage() {
           }}
         />
       ) : items.length === 0 ? (
-        <div className="empty" role="status">
+        <div className="empty" role="status" data-fb="notes.empty">
           <ThemeDecor slot="empty" variant="notes" />
           {q !== "" ? (
             <p>「{q}」가 들어간 알림장이 없어요.</p>
@@ -259,6 +264,7 @@ export default function NotesPage() {
             <button
               type="button"
               className="btn"
+              data-fb="notes.empty.all"
               onClick={() => {
                 update({ p: "all" });
               }}
@@ -277,7 +283,7 @@ export default function NotesPage() {
             {String(items.length)}일{list.hasNextPage ? " 보는 중" : ""}
           </p>
           {groups.map((g) => (
-            <section key={g.label} aria-label={g.label}>
+            <section key={g.label} aria-label={g.label} data-fb="notes.group">
               <h2 className="month-head">{g.label}</h2>
               <ul className="note-list">
                 {g.items.map((item) => (
@@ -301,6 +307,7 @@ export default function NotesPage() {
               <button
                 type="button"
                 className="btn"
+                data-fb="notes.more"
                 disabled={list.isFetchingNextPage}
                 onClick={() => {
                   void fetchNext();
@@ -312,6 +319,6 @@ export default function NotesPage() {
           )}
         </>
       )}
-    </>
+    </Screen>
   );
 }

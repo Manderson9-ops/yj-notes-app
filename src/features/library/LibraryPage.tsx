@@ -1,5 +1,6 @@
 // S40 자료실: 건강 기록 입구(검진·성장) + 문서 카드(보고서·가이드·위키 묶음).
 import { Link } from "react-router-dom";
+import { Screen } from "../../components/Screen";
 import "./library.css";
 import { useCheckups, useReports, type ReportMeta } from "./api";
 import { displayTitles, formatKoDate } from "./format";
@@ -21,7 +22,7 @@ export default function LibraryPage() {
   const latest = items?.reduce((a, d) => (d.generatedAt > a ? d.generatedAt : a), "") ?? "";
 
   return (
-    <>
+    <Screen fb="library">
       <h1>자료</h1>
       {latest !== "" && (
         <p className="lib-intro">자료를 마지막으로 갱신한 날: {formatKoDate(latest)}</p>
@@ -30,7 +31,7 @@ export default function LibraryPage() {
       <section aria-labelledby="lib-health">
         <h2 id="lib-health">건강 기록</h2>
         <div className="card-stack">
-          <Link to="/library/checkups" className="card doc-card">
+          <Link to="/library/checkups" className="card doc-card" data-fb="library.checkups">
             <strong className="doc-title">검진 결과</strong>
             <span className="meta">
               {checkups.data
@@ -38,7 +39,7 @@ export default function LibraryPage() {
                 : "결과지 그대로 보기"}
             </span>
           </Link>
-          <Link to="/library/growth" className="card doc-card">
+          <Link to="/library/growth" className="card doc-card" data-fb="library.growth">
             <strong className="doc-title">성장 곡선</strong>
             <span className="meta">키 · 몸무게 · 머리둘레 · BMI</span>
           </Link>
@@ -57,7 +58,7 @@ export default function LibraryPage() {
       ) : reports.data.items.length === 0 ? (
         <>
           <h2>문서</h2>
-          <p className="muted">
+          <p className="muted" data-fb="library.empty">
             아직 올라온 문서가 없어요.
             <br />
             자료가 적재되면 여기에 나타나요.
@@ -73,7 +74,12 @@ export default function LibraryPage() {
                 <h2 id={`lib-${g.id}`}>{g.title}</h2>
                 <div className="card-stack">
                   {docs.map((d) => (
-                    <Link key={d.slug} to={`/library/doc/${d.slug}`} className="card doc-card">
+                    <Link
+                      key={d.slug}
+                      to={`/library/doc/${d.slug}`}
+                      className="card doc-card"
+                      data-fb="library.doc"
+                    >
                       <strong className="doc-title">{titles.get(d.slug) ?? d.title}</strong>
                       {d.summary ? <span className="doc-summary">{d.summary}</span> : null}
                       <VerifyBadge doc={d} />
@@ -85,6 +91,6 @@ export default function LibraryPage() {
           })}
         </>
       )}
-    </>
+    </Screen>
   );
 }
