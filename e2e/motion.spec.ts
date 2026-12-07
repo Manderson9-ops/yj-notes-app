@@ -103,3 +103,42 @@ for (const theme of THEMES) {
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
   });
 }
+
+// 체크 칸(svg)에는 길이·횟수가 따로 없어 0s 로 재생되던 문제(M36-15)를 막는다: 진행 단계와 같은 모양을 끼워 넣어 본다.
+for (const theme of THEMES) {
+  test("진행 단계 체크가 한 번, 테마 길이로 재생된다 (" + theme + ")", async ({ page }) => {
+    await openPreview(page, theme);
+    const got = await page.evaluate(() => {
+      const ol = document.createElement("ol");
+      ol.className = "ask-progress";
+      ol.innerHTML =
+        '<li data-draw="1"><svg class="chip-check" width="16" height="16"><path d="M2 8l4 4 8-8" /></svg></li>';
+      document.body.appendChild(ol);
+      const s = getComputedStyle(ol.querySelector(".chip-check") ?? ol);
+      const p = getComputedStyle(ol.querySelector("path") ?? ol);
+      return {
+        svg: [s.animationName, s.animationDuration, s.animationIterationCount],
+        path: p.animationName,
+      };
+    });
+    const dur = { basic: "0.15s", forest: "0.26s", crayon: "0.22s" }[theme];
+    if (theme === "basic") {
+      expect(got.path).toBe("m-draw");
+    } else {
+      expect(got.svg).toEqual([theme === "forest" ? "forest-rise" : "m-fade", dur, "1"]);
+    }
+  });
+}
+
+test("크레용 + 선명하게 보기에서도 저장 끝 표시가 비어 있지 않다", async ({ page }) => {
+  await openPreview(page, "crayon");
+  await page.evaluate(() => {
+    document.documentElement.dataset.contrast = "high";
+  });
+  const display = await page.evaluate(
+    () =>
+      getComputedStyle(document.querySelector(".done-mark .chip-check") ?? document.body).display,
+  );
+  expect(display).not.toBe("none");
+  await expect(page.locator(".done-mark .chip-check")).toBeVisible();
+});
