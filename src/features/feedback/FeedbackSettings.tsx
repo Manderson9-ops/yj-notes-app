@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Chip } from "../../components/Chip";
 import { Notice } from "../../components/Notice";
+import { Skeleton } from "../../components/motion";
 import { COPY } from "../../lib/feedback/copy";
 import { LABELS } from "../../lib/feedback/labels";
 import { RECORDERS, getDefaultRecorder } from "../../lib/logs/ids";
@@ -62,9 +63,7 @@ export function FeedbackSettings() {
       {by === "" ? (
         <p className="meta">{COPY.listPickWho}</p>
       ) : list.isPending ? (
-        <p className="loading" role="status">
-          {COPY.listLoading}
-        </p>
+        <Skeleton />
       ) : list.isError ? (
         <p className="meta">{COPY.listFail}</p>
       ) : list.data.length === 0 ? (
@@ -73,6 +72,7 @@ export function FeedbackSettings() {
         <FeedbackRows
           items={list.data}
           busy={confirm.isPending}
+          busyId={confirm.variables?.id}
           onConfirm={(id, c) => {
             setAgain(false);
             confirm.mutate(

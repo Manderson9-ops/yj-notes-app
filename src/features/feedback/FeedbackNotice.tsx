@@ -64,7 +64,7 @@ export function FeedbackNoticeBody({
                 onConfirm("still");
               }}
             >
-              {LABELS.stillBroken}
+              {busy ? LABELS.stillBrokenBusy : LABELS.stillBroken}
             </button>
           </>
         )}

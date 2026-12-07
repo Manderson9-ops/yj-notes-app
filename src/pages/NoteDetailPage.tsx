@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
+import { Skeleton, markSeen } from "../components/motion";
 import { ArrowLeftIcon } from "../components/notesIcons";
 import { ageLabel, formatDateKo, formatShortKo, timeKo } from "../lib/dateFormat";
 import { segmentsByTerm } from "../lib/highlight";
@@ -85,6 +86,11 @@ export default function NoteDetailPage() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [date]);
+  // 서버가 확인해 준 날짜만 「본 날짜」로 적는다(주소에 아무 글자나 와도 표시가 망가지지 않게, T-MO1)
+  const openedDate = query.data?.date;
+  useEffect(() => {
+    if (openedDate !== undefined) markSeen(openedDate);
+  }, [openedDate]);
 
   const fromList = (location.state as { fromList?: boolean } | null)?.fromList === true;
   const qs = term !== "" ? `?q=${encodeURIComponent(term)}` : "";
@@ -116,9 +122,7 @@ export default function NoteDetailPage() {
     return (
       <Screen fb="note">
         {back}
-        <p className="loading" role="status">
-          불러오는 중
-        </p>
+        <Skeleton card />
       </Screen>
     );
   }
@@ -180,23 +184,25 @@ export default function NoteDetailPage() {
 
   return (
     <Screen fb="note">
-      {back}
-      <h1>{formatDateKo(day.date)}</h1>
-      <p className="detail-meta">
-        {ageLabel(day.ageMonths)} · {day.class}
-      </p>
-      {term !== "" && (
-        <p className="status-line" role="status">
-          「{term}」 {hits > 0 ? `${String(hits)}곳` : "일치 없음"}
+      <div className="reveal">
+        {back}
+        <h1>{formatDateKo(day.date)}</h1>
+        <p className="detail-meta">
+          {ageLabel(day.ageMonths)} · {day.class}
         </p>
-      )}
-      {nav("이전·다음 날 (위)")}
-      {day.items.map((r) => {
-        const same = day.items.filter((x) => x.direction === r.direction);
-        const order = same.length > 1 ? same.indexOf(r) + 1 : null;
-        return <Report key={r.reportId} report={r} term={term} order={order} />;
-      })}
-      {nav("이전·다음 날 (아래)")}
+        {term !== "" && (
+          <p className="status-line" role="status">
+            「{term}」 {hits > 0 ? `${String(hits)}곳` : "일치 없음"}
+          </p>
+        )}
+        {nav("이전·다음 날 (위)")}
+        {day.items.map((r) => {
+          const same = day.items.filter((x) => x.direction === r.direction);
+          const order = same.length > 1 ? same.indexOf(r) + 1 : null;
+          return <Report key={r.reportId} report={r} term={term} order={order} />;
+        })}
+        {nav("이전·다음 날 (아래)")}
+      </div>
     </Screen>
   );
 }

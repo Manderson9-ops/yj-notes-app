@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Notice } from "../components/Notice";
+import { Skeleton, markSeen, useSeen } from "../components/motion";
 import { NoteRow } from "../components/NoteRow";
 import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
@@ -50,9 +51,7 @@ export default function HomePage() {
       </div>
       {overview.isPending ? (
         <>
-          <p className="loading" role="status">
-            불러오는 중
-          </p>
+          <Skeleton card />
           <RecordButton />
         </>
       ) : overview.isError ? (
@@ -79,9 +78,13 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
   // T-S1: 자동 업데이트가 안 됐으면 경고 하나로 알린다. 적재 실패 안내와 겹치면 이 배너 하나만 보인다.
   const syncNotice = syncNeedsNotice(data.sync);
   const lastNote = syncLastNote(data.sync, data.range?.to ?? null);
+  // 이 기기에서 아직 열지 않은 새 알림장이면 첫 카드에 점(표시가 없는 기기는 점 없음: src/lib/seen.ts)
+  const seen = useSeen();
+  const newest = data.recentNotes[0]?.date;
+  const unread = seen !== null && newest !== undefined && newest > seen;
 
   return (
-    <>
+    <div className="reveal">
       {data.ask.redUnhandled > 0 && (
         <div role="status" data-testid="home-red-unhandled" data-fb="home.red">
           <Notice tone="alert">
@@ -142,7 +145,13 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
             <div className="card-stack">
               {data.recentNotes.slice(0, 1).map((n) => (
                 <div className="card" key={n.date}>
-                  <NoteRow item={n} />
+                  <NoteRow
+                    item={n}
+                    unread={unread}
+                    onOpen={() => {
+                      markSeen(n.date);
+                    }}
+                  />
                 </div>
               ))}
             </div>
@@ -216,7 +225,7 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
           </div>
         </section>
       )}
-    </>
+    </div>
   );
 }
 

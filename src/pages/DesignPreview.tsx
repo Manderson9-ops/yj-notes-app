@@ -5,7 +5,10 @@ import { LevelBadge } from "../components/ask/LevelBadge";
 import { TurnBubble } from "../components/ask/ChatBubble";
 import { ChatInput } from "../components/ask/ChatInput";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
+import { ChangeNum, NewDot, ResultLine, Skeleton, Stepper } from "../components/motion";
 import { Chip } from "../components/Chip";
+import { CheckIcon } from "../components/icons";
+import * as MC from "../lib/motionCopy";
 import { FeedbackPreview } from "../features/feedback/FeedbackPreview";
 import { LABELS as FB_LABELS } from "../lib/feedback/labels";
 import { Notice } from "../components/Notice";
@@ -15,6 +18,7 @@ import { SchemePicker } from "../components/SchemePicker";
 import { TextSettings } from "../components/TextSettings";
 import { ThemePicker } from "../components/ThemePicker";
 import "../styles/ask.css";
+import type { CSSProperties } from "react";
 import { previewAnswer } from "./previewAnswer";
 import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
 
@@ -24,10 +28,17 @@ import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
 const CHOICES = ["많이", "보통", "조금", "안 먹음", "잘 모름"] as const;
 const PERIODS = ["최근 1달", "최근 3달", "전체"] as const;
 
+const pvIntro = "한 번만 움직여요. 모두 예시예요.";
+const pvReplay = "다시 보기";
+
+const noop = () => undefined;
+
 export function DesignPreview() {
   const [choice, setChoice] = useState<(typeof CHOICES)[number]>("보통");
   const [period, setPeriod] = useState<(typeof PERIODS)[number]>("최근 1달");
   const [chat, setChat] = useState("");
+  const [replay, setReplay] = useState(0);
+  const [num, setNum] = useState<number | null>(3);
 
   return (
     <Screen fb="design">
@@ -235,6 +246,55 @@ export function DesignPreview() {
           </dl>
           <p className="muted">결과지 문구는 원문 그대로 보여 줘요.</p>
         </article>
+      </section>
+
+      <section aria-labelledby="pv-motion">
+        <h2 id="pv-motion">상태 표시</h2>
+        <p className="muted">{pvIntro}</p>
+        <div className="actions">
+          <button
+            type="button"
+            className="btn"
+            data-fb="design.btn.sub"
+            onClick={() => {
+              setReplay((n) => n + 1);
+            }}
+          >
+            {pvReplay}
+          </button>
+        </div>
+        <div key={replay}>
+          <Skeleton card />
+          <p className="card">
+            <span className="meta">2020-01-15 · 예시</span>
+            <NewDot on />
+          </p>
+          <ol className="step-dots" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <li key={i} className={i === 2 ? "is-now" : undefined} />
+            ))}
+          </ol>
+          <div className="offline-banner">
+            <ChangeNum value={3} />
+            <span className="send-bar" aria-hidden="true">
+              <i style={{ "--from": 0, "--to": 0.66 } as CSSProperties} />
+            </span>
+          </div>
+          <div className="done-mark" aria-hidden="true">
+            <CheckIcon size={40} />
+            <ThemeDecor slot="done" />
+          </div>
+          <ResultLine text={MC.logDeleted} onClear={noop} />
+        </div>
+        <Stepper
+          value={num}
+          min={1}
+          max={10}
+          step={1}
+          unit="번"
+          fb="design.step"
+          onChange={setNum}
+        />
       </section>
 
       <section aria-labelledby="pv-empty">

@@ -1,0 +1,305 @@
+/* 모션 (T-MO1, docs/design/theme-system.md 「모션 목록」). 규칙:
+   - 한 번만 재생한다(iteration 1). 반복하는 움직임은 없다.
+   - 그림은 CSS animation 으로만 그린다: 진지한 영역(components.css)·선명하게 보기(contrast-high.css)·줄이기 설정(base.css)이
+     animation 을 한꺼번에 끈다. 끄면 아래 「정지 모양」이 그대로 남는다.
+   - 시간은 기본 테마 var(--dur)=150ms. 테마 차이(숲: opacity + 4px 260ms, 크레용: 크기·위치 변화 없는 220ms 페이드)는 themes/*.css 가 animation-name 만 바꿔 정한다. */
+
+@keyframes m-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes m-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes m-num {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes m-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes m-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes m-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* ---- M36-02 스켈레톤: 움직이지 않는 회색 막대. 자료가 오면 내용이 한 번 나타난다(.reveal) ---- */
+.skeleton {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.skeleton > i {
+  display: block;
+  height: 1.4em;
+  border: 1px solid var(--c-divider);
+  border-radius: var(--radius);
+  background: var(--c-surface-2);
+}
+
+.skeleton > i:last-child {
+  width: 70%;
+}
+
+.skeleton[data-card] > i {
+  height: 76px;
+}
+
+.skeleton[data-card] > i:last-child {
+  width: auto;
+}
+
+.reveal {
+  animation: m-fade var(--dur) var(--ease) 1;
+}
+
+/* ---- M36-09 페이지 점: 지금 점만 알약으로 ---- */
+.step-dots {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step-dots > li {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--c-border);
+}
+
+.step-dots > li.is-now {
+  width: 24px;
+  background: var(--c-accent);
+  animation: m-pill var(--dur) var(--ease) 1;
+}
+
+@keyframes m-pill {
+  from {
+    width: 8px;
+  }
+  to {
+    width: 24px;
+  }
+}
+
+/* ---- M36-10 탭 배지 · M36-11 닷 ---- */
+.tab-badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 8px);
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--c-badge);
+  box-shadow: 0 0 0 2px var(--c-bg);
+  color: var(--c-on-badge);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+  animation: m-fade var(--dur) var(--ease) 1;
+}
+
+.new-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-inline-start: var(--space-2);
+  border-radius: 50%;
+  background: var(--c-accent);
+  vertical-align: middle;
+  animation: m-fade var(--dur) var(--ease) 1;
+}
+
+/* 열면 사라진다. 움직임이 꺼져 있어도 바로 사라지도록 정지 모양이 투명이다 */
+.new-dot.is-out {
+  opacity: 0;
+  animation: m-fade-out var(--dur) var(--ease) 1 both;
+}
+
+/* ---- M36-13 진행 바 · M36-29 숫자 올라오기 ---- */
+.send-bar {
+  display: block;
+  height: 2px;
+  margin-top: var(--space-2);
+  overflow: hidden;
+  background: color-mix(in srgb, currentcolor 30%, transparent);
+}
+
+.send-bar > i {
+  display: block;
+  height: 100%;
+  background: currentcolor;
+  transform: scaleX(var(--to, 0));
+  transform-origin: left center;
+  animation: m-bar var(--dur) var(--ease) 1;
+}
+
+@keyframes m-bar {
+  from {
+    transform: scaleX(var(--from, 0));
+  }
+  to {
+    transform: scaleX(var(--to, 0));
+  }
+}
+
+.num-rise {
+  display: inline-block;
+  animation: m-num var(--dur) var(--ease) 1;
+}
+
+.num-fade {
+  display: inline-block;
+  animation: m-fade var(--dur) var(--ease) 1;
+}
+
+/* ---- M36-15 단계 체크 · M36-34 칩 체크: 체크 선이 한 번 그려진다(pathLength=1).
+   하나만 고르는 칩 줄은 강조 면이 미끄러지므로(M36-32) 체크는 그리지 않는다(한 칩에 모션 둘이 겹치지 않게). ---- */
+.ask-progress > li[data-draw] .chip-check path,
+:is(.chip-grid, .actions, .fb-row .chip-row) > .chip .chip-check path {
+  stroke-dasharray: 1;
+  animation: m-draw var(--dur) var(--ease) 1;
+}
+
+/* ---- M36-17 읽은 위치 막대: 스크롤 값만 따라가고 스스로 움직이지 않는다(전환·애니메이션 없음) ---- */
+.read-bar {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--c-accent);
+  transform: scaleX(var(--read, 0));
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+/* ---- M36-19 저장 끝 표시 ---- */
+.done-mark {
+  margin: var(--space-2) 0;
+  color: var(--c-accent);
+  line-height: 0;
+}
+
+.done-mark .chip-check path {
+  stroke-dasharray: 1;
+  animation: m-draw 400ms var(--ease) 1;
+}
+
+/* ---- M36-22 지운 결과 줄 ---- */
+.result-line {
+  margin: var(--space-3) 0;
+  animation: m-fade var(--dur) var(--ease) 1;
+}
+
+/* ---- M36-24 틀린 숫자 입력: 틀린 PIN 점과 같은 흔들림(base.css pin-shake, 거리·시간은 테마 토큰) ---- */
+.field.is-shaking {
+  animation: pin-shake var(--shake-dur) var(--ease) 1;
+}
+
+/* ---- M36-32 하나만 고르는 칩 줄: 강조 면이 앞 칩에서 새 칩으로 미끄러진다(src/lib/segSlide.ts 가 변수·클래스를 적는다) ---- */
+.chip-row .chip:is([aria-pressed="true"], [aria-checked="true"]) {
+  position: relative;
+  isolation: isolate;
+}
+
+.chip-row.is-sliding .chip:is([aria-pressed="true"], [aria-checked="true"]) {
+  background-color: transparent;
+}
+
+.chip-row.is-sliding .chip:is([aria-pressed="true"], [aria-checked="true"])::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--c-accent-soft);
+  transform-origin: left center;
+  animation: m-seg var(--dur) var(--ease) 1;
+}
+
+@keyframes m-seg {
+  from {
+    transform: translateX(var(--seg-dx, 0)) scaleX(var(--seg-sx, 1));
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* ---- M36-33 라디오 점: 가운데서 한 번 커진다 ---- */
+@keyframes m-dot {
+  from {
+    transform: scale(0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* ---- M36-36 스테퍼 ---- */
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+
+.stepper .btn {
+  min-width: var(--tap);
+  padding: 0;
+  font-size: var(--fs-lg);
+}
+
+.stepper-val {
+  min-width: 4em;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

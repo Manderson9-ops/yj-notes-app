@@ -85,7 +85,7 @@ export function SettingsPage() {
             void askLogout();
           }}
         >
-          이 기기 로그아웃
+          {logout.isPending ? "로그아웃하는 중" : "이 기기 로그아웃"}
         </button>
       </section>
       {(lastLock !== null || failures7d > 0) && (
@@ -134,6 +134,7 @@ export function SettingsPage() {
         secondaryLabel="남겨 두고 로그아웃"
         cancelLabel="취소"
         busy={logout.isPending}
+        busyLabel="로그아웃하는 중"
         onCancel={() => {
           setUnsent(null);
         }}

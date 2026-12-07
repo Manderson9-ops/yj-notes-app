@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import "./library.css";
 import { Notice } from "../../components/Notice";
 import { Screen } from "../../components/Screen";
+import { Skeleton } from "../../components/motion";
 import { useCheckups, type Checkup } from "./api";
 import { formatKoDate, measureInfo } from "./format";
 import { LoadError } from "./LoadError";
@@ -113,9 +114,7 @@ export default function CheckupsPage() {
       <h1>검진</h1>
       <div data-tone="serious">
         {q.isPending ? (
-          <p className="loading" role="status">
-            불러오는 중
-          </p>
+          <Skeleton card />
         ) : q.isError ? (
           <LoadError error={q.error} onRetry={() => void q.refetch()} />
         ) : q.data.items.length === 0 ? (

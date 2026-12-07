@@ -195,6 +195,9 @@ h2 {
   height: 3px;
   border-radius: 0 0 3px 3px;
   background: var(--c-accent);
+  /* T-MO1 M36-35: 가운데서 양쪽으로 한 번 펼쳐진다 */
+  transform-origin: center;
+  animation: m-grow-x var(--dur) var(--ease) 1;
 }
 
 /* ---- settings ---- */

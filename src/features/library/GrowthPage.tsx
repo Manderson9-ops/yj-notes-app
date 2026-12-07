@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import "./library.css";
 import { Chip } from "../../components/Chip";
 import { Screen } from "../../components/Screen";
+import { Skeleton } from "../../components/motion";
 import { useGrowth, type Growth, type GrowthPoint, type Measure } from "./api";
 import { refAt } from "./chart";
 import { formatKoDate, MEASURES, measureInfo, referenceName, withUnit } from "./format";
@@ -132,9 +133,7 @@ export default function GrowthPage() {
 
       <div className="growth-body" data-tone="serious">
         {q.isPending ? (
-          <p className="loading" role="status">
-            불러오는 중
-          </p>
+          <Skeleton />
         ) : q.isError ? (
           <LoadError error={q.error} onRetry={() => void q.refetch()} />
         ) : q.data.points.length === 0 ? (

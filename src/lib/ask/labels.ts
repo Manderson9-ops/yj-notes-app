@@ -7,6 +7,9 @@ export const LABELS = {
   oldTitle: "이전 답변",
   reaskGo: "다시 답변 받기",
   reasonSave: "다시 답변 없이 이유만 저장",
+  // 기다리는 동안의 단추 글자(T-MO1 M36-18): 새 글자 없이 이미 있는 글자만 쓴다.
+  reaskBusy: "답변 받는 중",
+  reasonSaveBusy: "저장하는 중",
   // 대화(T-Q5): 장식 글꼴 부분 집합에 이미 있는 글자만 쓴다(새 글자를 더하면 80 KiB 한도를 넘는다).
   chatTitle: "대화",
   chatSend: "보내기",

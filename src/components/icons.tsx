@@ -98,7 +98,7 @@ export function ChevronIcon({ size = 20 }: { size?: number }) {
 export function CheckIcon({ size = 18 }: { size?: number }) {
   return (
     <Icon width={size} height={size} strokeWidth="3" className="chip-check">
-      <path d="m5 12.5 4.5 4.5L19 7" />
+      <path d="m5 12.5 4.5 4.5L19 7" pathLength="1" />
     </Icon>
   );
 }

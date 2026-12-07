@@ -547,3 +547,49 @@
   font-weight: 700;
   transform: none;
 }
+
+/* ---- T-MO1 모션(docs/design/theme-system.md 「모션 목록」): 누름 튐이 있는 .btn .chip .key 에는 더하지 않고,
+   그 밖은 크기·위치 변화 없는 --dur(220ms) 페이드. 낙서 별 튐(저장 끝)과 라디오 점 튐(누름)만 예외 ---- */
+:root[data-theme="crayon"]
+  :is(.step-dots > li.is-now, .num-rise, .send-bar > i, .ask-progress > li[data-draw] .chip-check) {
+  animation-name: m-fade;
+}
+
+/* 체크 선 그리기는 쓰지 않는다(진행 단계는 페이드, 칩은 누름 튐이 이미 있다) */
+:root[data-theme="crayon"]
+  :is(
+    .ask-progress > li[data-draw] .chip-check path,
+    :is(.chip-grid, .actions, .fb-row .chip-row) > .chip .chip-check path
+  ) {
+  stroke-dasharray: none;
+  animation: none;
+}
+
+/* 저장 끝: 체크 대신 낙서 별이 한 번 튄다(400ms) */
+:root[data-theme="crayon"] .done-mark .chip-check {
+  display: none;
+}
+
+:root[data-theme="crayon"] .done-mark .decor-star {
+  display: block;
+  width: 56px;
+  height: 56px;
+  animation: m-pop 400ms var(--ease) 1;
+}
+
+:root[data-theme="crayon"] .done-mark .decor-star .decor {
+  width: 100%;
+  height: 100%;
+}
+
+/* 라디오 점: 누름이라 튐 1회(220ms) */
+:root[data-theme="crayon"] .theme-option input[type="radio"]:checked::before {
+  animation-name: m-pop;
+}
+
+/* 하나만 고르는 칩 줄: 누름 튐이 이미 있어 미끄러짐은 쓰지 않는다 */
+:root[data-theme="crayon"]
+  .chip-row.is-sliding
+  .chip:is([aria-pressed="true"], [aria-checked="true"])::before {
+  display: none;
+}

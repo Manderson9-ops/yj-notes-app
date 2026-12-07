@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { ageLabel, formatShortKo } from "../lib/dateFormat";
 import { segmentsByRanges, segmentsByTerm, type Segment } from "../lib/highlight";
 import type { NoteHit } from "../lib/notesSchemas";
+import { NewDot } from "./motion";
 import { ChevronRightIcon } from "./notesIcons";
 
 export interface NoteRowData {
@@ -12,6 +13,8 @@ export interface NoteRowData {
   nReports?: number;
   hit?: NoteHit | undefined;
 }
+
+// unread: 홈 첫 카드만 넘긴다(T-MO1 M36-11). undefined 면 점 자리가 없다.
 
 function Marked({ segments }: { segments: Segment[] }) {
   return (
@@ -28,10 +31,12 @@ export function NoteRow({
   item,
   term = "",
   onOpen,
+  unread,
 }: {
   item: NoteRowData;
   term?: string;
   onOpen?: () => void;
+  unread?: boolean;
 }) {
   const qs = term !== "" ? `?q=${encodeURIComponent(term)}` : "";
   const first = item.firstLine;
@@ -49,6 +54,7 @@ export function NoteRow({
       <div className="note-row-main">
         <div className="note-row-top">
           <span className="note-date">{formatShortKo(item.date)}</span>
+          {unread !== undefined && <NewDot on={unread} />}
           <span className="meta">{ageLabel(item.ageMonths)}</span>
           {item.nReports !== undefined && item.nReports > 1 && (
             <span className="meta">{String(item.nReports)}건</span>

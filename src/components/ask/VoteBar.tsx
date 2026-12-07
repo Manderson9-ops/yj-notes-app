@@ -62,6 +62,8 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<ReaskChoice | null>(null);
   const [text, setText] = useState("");
+  // 기다리는 동안 누른 단추의 글자만 바뀐다(T-MO1 M36-18)
+  const [pressed, setPressed] = useState<"go" | "save" | null>(null);
   const left = Math.max(0, detail.cardUpdates.max - detail.cardUpdates.used);
   // 위급 잠금(카드는 10단계로 고정)·진행 중 턴(한 번에 1건)·후속 10번 한도: 서버가 422·409·429 로 막는 것을 미리 막는다.
   const locked = detail.redLock || detail.redFlag;
@@ -120,6 +122,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
   const keepReason = () => {
     const reason = reasonLine();
     if (reason === undefined) return;
+    setPressed("save");
     vote.mutate(
       { by, helpful: false, reason },
       {
@@ -133,6 +136,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
 
   const askAgain = () => {
     if (choice === null) return;
+    setPressed("go");
     const reason = reasonLine();
     const t = text.trim();
     // 표의 이유를 먼저 남기고(끝난 질문에만 표를 받는다) 다시 답변을 요청한다.
@@ -263,7 +267,9 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
                 }
                 onClick={askAgain}
               >
-                {LABELS.reaskGo}
+                {pressed === "go" && (vote.isPending || reask.isPending)
+                  ? LABELS.reaskBusy
+                  : LABELS.reaskGo}
               </button>
             )}
             <button
@@ -274,7 +280,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
               disabled={noChoice || vote.isPending}
               onClick={keepReason}
             >
-              {LABELS.reasonSave}
+              {pressed === "save" && vote.isPending ? LABELS.reasonSaveBusy : LABELS.reasonSave}
             </button>
           </div>
           {reask.isError && (

@@ -18,7 +18,7 @@ function renderPreview() {
 }
 
 describe("DesignPreview", () => {
-  it("shows the theme picker and all eleven sample sections", () => {
+  it("shows the theme picker and all twelve sample sections", () => {
     renderPreview();
     expect(screen.getByRole("heading", { level: 1, name: "디자인 미리보기" })).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "화면 테마" })).toBeInTheDocument();
@@ -35,6 +35,7 @@ describe("DesignPreview", () => {
       "앱 의견",
       "안내 상자",
       "검진",
+      "상태 표시",
       "빈 상태",
       "버튼과 배지",
     ]);
@@ -42,8 +43,8 @@ describe("DesignPreview", () => {
 
   it("has four notices, a serious checkup card, and highlighted matches", () => {
     const { container } = renderPreview();
-    // 안내 상자 4개 + 물어보기의 위급 경고 카드 1개 + 대화 시안의 카드 갱신·한도 안내 2개
-    expect(container.querySelectorAll(".notice")).toHaveLength(7);
+    // 안내 상자 4개 + 물어보기의 위급 경고 카드 1개 + 대화 시안의 카드 갱신·한도 안내 2개 + 상태 표시의 지운 결과 한 줄 1개
+    expect(container.querySelectorAll(".notice")).toHaveLength(8);
     expect(container.querySelector('.card[data-tone="serious"]')).not.toBeNull();
     expect(container.querySelectorAll("mark").length).toBeGreaterThanOrEqual(2);
   });

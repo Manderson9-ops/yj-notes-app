@@ -10,6 +10,7 @@ import { initTheme } from "./lib/theme";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
+import "./styles/motion.css";
 import "./styles/themes/crayon.css";
 import "./styles/themes/forest.css";
 import "./styles/contrast-high.css";
