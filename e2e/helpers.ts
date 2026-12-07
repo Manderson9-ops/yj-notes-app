@@ -10,7 +10,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 export async function settle(page: Page) {
   const wait = page
     .evaluate(
-      "Promise.race([Promise.all(document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))), new Promise((r) => setTimeout(r, 3000))])",
+      "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => Promise.race([Promise.all(document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))), new Promise((r) => setTimeout(r, 3000))]))",
     )
     .catch(() => undefined);
   await Promise.race([wait, new Promise((r) => setTimeout(r, 3500))]);
