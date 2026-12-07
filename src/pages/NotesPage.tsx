@@ -4,6 +4,7 @@ import { QueryError } from "../components/QueryError";
 import { NoteRow } from "../components/NoteRow";
 import { ClearIcon, SearchIcon } from "../components/notesIcons";
 import { Screen } from "../components/Screen";
+import { Skeleton, markSeen } from "../components/motion";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import {
   MONTH_RE,
@@ -107,6 +108,11 @@ export default function NotesPage() {
   const to = month !== "" ? monthEnd(month) : null;
   const list = useNotesList({ q, from, to }, ready);
   const range = overview.data?.range ?? null;
+  // 알림장 목록을 열면 이 기기에서 가장 새 알림장까지 본 것으로 적는다(탭 배지·홈 점, T-MO1)
+  const newest = overview.data?.recentNotes[0]?.date;
+  useEffect(() => {
+    if (newest !== undefined) markSeen(newest);
+  }, [newest]);
   const monthOptions = useMemo(() => (range ? monthsDesc(range.from, range.to) : []), [range]);
 
   const nextFailed = list.isFetchNextPageError;
@@ -238,9 +244,7 @@ export default function NotesPage() {
         )}
       </div>
       {list.isPending ? (
-        <p className="loading" role="status">
-          불러오는 중
-        </p>
+        <Skeleton card />
       ) : list.isError ? (
         <QueryError
           error={list.error}
@@ -276,7 +280,7 @@ export default function NotesPage() {
           )}
         </div>
       ) : (
-        <>
+        <div className="reveal">
           <p className="status-line" role="status">
             {q !== "" ? `「${q}」 ` : ""}
             {month !== "" ? `${monthLabelOf(month)}부터 ` : ""}
@@ -317,7 +321,7 @@ export default function NotesPage() {
               </button>
             </div>
           )}
-        </>
+        </div>
       )}
     </Screen>
   );

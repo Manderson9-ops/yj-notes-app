@@ -21,7 +21,7 @@ import {
   WindLines,
 } from "./ForestDecor";
 
-export type DecorSlot = "header" | "pin" | "empty" | "tab";
+export type DecorSlot = "header" | "pin" | "empty" | "tab" | "done";
 /** 빈 상태는 화면마다 조합이 조금씩 다르다(테마 분기는 여기서만). */
 export type DecorVariant = "home" | "logs" | "notes" | "library";
 
@@ -80,6 +80,12 @@ export function ThemeDecor({
         return <CrayonUnderline variant="wide" />;
       case "tab":
         return <CrayonUnderline variant="short" />;
+      case "done":
+        return (
+          <span className="decor-star" aria-hidden="true">
+            <DoodleStar />
+          </span>
+        );
       case "pin":
         return (
           <>
@@ -118,6 +124,7 @@ export function ThemeDecor({
           </span>
         );
       case "tab":
+      case "done":
         return null;
       case "pin":
         return (

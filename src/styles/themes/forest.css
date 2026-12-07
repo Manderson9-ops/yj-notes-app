@@ -490,3 +490,66 @@
   color: var(--c-muted);
   box-shadow: none;
 }
+
+/* ---- T-MO1 모션(docs/design/theme-system.md 「모션 목록」): 같은 자리에서 opacity + translateY(4px) 260ms(--dur), 튀지 않는다 ---- */
+:root[data-theme="forest"]
+  :is(
+    .reveal,
+    .step-dots > li.is-now,
+    .tab-badge,
+    .new-dot:not(.is-out),
+    .num-fade,
+    .result-line,
+    .done-mark .chip-check,
+    .ask-progress > li[data-draw] .chip-check,
+    :is(.chip-grid, .actions, .fb-row .chip-row) > .chip .chip-check
+  ) {
+  animation-name: forest-rise;
+}
+
+/* 체크 칸(svg)에는 길이·횟수가 따로 없어서 여기서 정한다: --dur 한 번 */
+:root[data-theme="forest"]
+  :is(
+    .done-mark .chip-check,
+    .ask-progress > li[data-draw] .chip-check,
+    :is(.chip-grid, .actions, .fb-row .chip-row) > .chip .chip-check
+  ) {
+  animation-duration: var(--dur);
+  animation-timing-function: var(--ease);
+  animation-iteration-count: 1;
+}
+
+/* 체크는 선을 그리지 않고 칸째 나타난다 */
+:root[data-theme="forest"]
+  :is(
+    .done-mark .chip-check path,
+    .ask-progress > li[data-draw] .chip-check path,
+    :is(.chip-grid, .actions, .fb-row .chip-row) > .chip .chip-check path
+  ) {
+  stroke-dasharray: none;
+  animation: none;
+}
+
+/* 탭 위 막대: 이동 없이 opacity 만 */
+:root[data-theme="forest"] .tab.active::before {
+  animation-name: m-fade;
+}
+
+/* 라디오 점 */
+:root[data-theme="forest"] .theme-option input[type="radio"]:checked::before {
+  animation-name: forest-rise;
+}
+
+/* 하나만 고르는 칩 줄: 미끄러지지 않고 고른 칩이 opacity 로 나타난다 */
+:root[data-theme="forest"]
+  .chip-row.is-sliding
+  .chip:is([aria-pressed="true"], [aria-checked="true"]) {
+  background-color: var(--c-accent-soft);
+  animation: m-fade var(--dur) var(--ease) 1;
+}
+
+:root[data-theme="forest"]
+  .chip-row.is-sliding
+  .chip:is([aria-pressed="true"], [aria-checked="true"])::before {
+  display: none;
+}

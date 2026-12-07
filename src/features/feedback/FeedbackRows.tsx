@@ -9,10 +9,13 @@ import type { FeedbackItem } from "./api";
 export function FeedbackRows({
   items,
   busy = false,
+  stillId,
   onConfirm,
 }: {
   items: readonly FeedbackItem[];
   busy?: boolean;
+  /** 「아직 안 돼요」를 보내는 중인 의견 번호(그 줄의 그 단추 글자만 바뀐다) */
+  stillId?: number | undefined;
   onConfirm: (id: number, confirm: "ok" | "still") => void;
 }) {
   return (
@@ -60,7 +63,7 @@ export function FeedbackRows({
                     onConfirm(it.id, "still");
                   }}
                 >
-                  {LABELS.stillBroken}
+                  {stillId === it.id ? LABELS.stillBrokenBusy : LABELS.stillBroken}
                 </button>
               </div>
             )}

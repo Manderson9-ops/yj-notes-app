@@ -1,8 +1,9 @@
 // S41 문서 보기: 마크다운은 안전 렌더 + 목차(h2) 점프, HTML 은 sandbox iframe 으로 /raw 를 연다.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import "./library.css";
 import { Screen } from "../../components/Screen";
+import { Skeleton } from "../../components/motion";
 import { findHeadingId } from "./anchor";
 import { useReportMeta, useReportRaw, useReports } from "./api";
 import { stripInlineMarks } from "../../lib/docSummary";
@@ -43,6 +44,35 @@ function BackToTop() {
       </button>
     </div>
   );
+}
+
+/**
+ * 읽은 위치 막대(T-MO1 M36-17): 화면 위 2px. 스크롤 값만 CSS 변수로 옮기고(passive + rAF) 스스로 움직이지 않는다.
+ * 보호된 창으로 여는 HTML 문서에는 쓰지 않는다.
+ */
+function ReadBar() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const read = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      ref.current?.style.setProperty("--read", String(read));
+    };
+    const onScroll = () => {
+      if (frame === 0) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  return <div ref={ref} className="read-bar" aria-hidden="true" />;
 }
 
 /** 목차는 큰 제목(##) 중심. 작은 제목(###)은 그 절에 열 개 이하일 때만 아래에 붙인다(논문 목록 같은 긴 나열은 뺀다). */
@@ -130,13 +160,11 @@ export default function DocPage() {
         ← 자료
       </Link>
       {meta.isPending ? (
-        <p className="loading" role="status">
-          불러오는 중
-        </p>
+        <Skeleton />
       ) : meta.isError ? (
         <LoadError error={meta.error} onRetry={() => void meta.refetch()} />
       ) : (
-        <>
+        <div className="reveal">
           <h1 tabIndex={-1}>{title}</h1>
           <div className="row-center">
             <span className="meta">{formatKoDate(meta.data.generatedAt)}</span>
@@ -167,46 +195,47 @@ export default function DocPage() {
               />
             </>
           ) : raw.isPending ? (
-            <p className="loading" role="status">
-              불러오는 중
-            </p>
+            <Skeleton />
           ) : raw.isError ? (
             <LoadError error={raw.error} onRetry={() => void raw.refetch()} />
           ) : (
             <>
-              {anchorMissing ? (
-                <p className="meta doc-note" role="status">
-                  가리킨 절이 없어요. 처음부터 보여요.
-                </p>
-              ) : null}
-              {toc.length >= 2 ? (
-                <details className="doc-toc">
-                  <summary data-fb="doc.toc">목차 ({toc.length})</summary>
-                  <ol>
-                    {toc.map((b) => (
-                      <li key={b.id} className={b.sub ? "doc-toc-sub" : undefined}>
-                        <button
-                          type="button"
-                          className="toc-btn"
-                          data-fb="doc.toc.item"
-                          onClick={() => {
-                            jumpTo(b.id);
-                          }}
-                        >
-                          {b.text}
-                        </button>
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              ) : null}
-              <article className="doc-body" data-fb="doc.body">
-                <Markdown blocks={blocks} docHref={docHref} />
-              </article>
+              <div className="reveal">
+                {anchorMissing ? (
+                  <p className="meta doc-note" role="status">
+                    가리킨 절이 없어요. 처음부터 보여요.
+                  </p>
+                ) : null}
+                {toc.length >= 2 ? (
+                  <details className="doc-toc">
+                    <summary data-fb="doc.toc">목차 ({toc.length})</summary>
+                    <ol>
+                      {toc.map((b) => (
+                        <li key={b.id} className={b.sub ? "doc-toc-sub" : undefined}>
+                          <button
+                            type="button"
+                            className="toc-btn"
+                            data-fb="doc.toc.item"
+                            onClick={() => {
+                              jumpTo(b.id);
+                            }}
+                          >
+                            {b.text}
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                ) : null}
+                <article className="doc-body" data-fb="doc.body">
+                  <Markdown blocks={blocks} docHref={docHref} />
+                </article>
+              </div>
+              <ReadBar />
               <BackToTop />
             </>
           )}
-        </>
+        </div>
       )}
     </Screen>
   );

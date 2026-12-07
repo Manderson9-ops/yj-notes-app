@@ -10,6 +10,7 @@ import { CheckIcon, ChevronIcon } from "../components/icons";
 import { Notice } from "../components/Notice";
 import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
+import { Skeleton } from "../components/motion";
 import {
   useAskDetail,
   useAskFeedback,
@@ -46,6 +47,13 @@ function lineOf(status: AskDetail["status"], reasking: boolean): string {
 
 function Progress({ status, reasking }: { status: AskDetail["status"]; reasking: boolean }) {
   const at = stepIndex(status);
+  // 미완료에서 완료로 바뀐 단계만 체크가 그려진다(T-MO1 M36-15): 다시 답변으로 되돌아갔다 끝나도 다시 그려지고, 처음부터 끝나 있던 단계는 그대로 보인다.
+  const [prev, setPrev] = useState({ at, status, fresh: [] as number[] });
+  if (prev.at !== at || prev.status !== status) {
+    const was = (i: number) => i < prev.at || prev.status === "done";
+    const fresh = STEPS.flatMap((_, i) => ((i < at || status === "done") && !was(i) ? [i] : []));
+    setPrev({ at, status, fresh });
+  }
   return (
     <>
       <ol className="ask-progress" aria-label="진행 단계">
@@ -53,6 +61,7 @@ function Progress({ status, reasking }: { status: AskDetail["status"]; reasking:
           <li
             key={label}
             data-state={i < at || status === "done" ? "done" : i === at ? "now" : "next"}
+            data-draw={prev.fresh.includes(i) ? "1" : undefined}
             aria-current={i === at && status !== "done" ? "step" : undefined}
           >
             {i < at || status === "done" ? (
@@ -162,7 +171,7 @@ function Memo({ detail }: { detail: AskDetail }) {
             );
           }}
         >
-          메모 남기기
+          {send.isPending ? "남기는 중" : "메모 남기기"}
         </button>
       </div>
       {send.isError && (
@@ -228,9 +237,7 @@ export default function AskDetailPage() {
       {id === null ? (
         <Notice tone="alert">{COPY.notFound}</Notice>
       ) : detail.isPending ? (
-        <p className="loading" role="status">
-          불러오는 중
-        </p>
+        <Skeleton card />
       ) : detail.isError ? (
         <QueryError
           error={detail.error}
@@ -239,18 +246,21 @@ export default function AskDetailPage() {
           }}
         />
       ) : (
-        <Body
-          detail={detail.data}
-          workerOffline={overview.data ? !overview.data.ask.worker.online : false}
-          onDelete={() => {
-            setAsking(true);
-          }}
-        />
+        <div className="reveal">
+          <Body
+            detail={detail.data}
+            workerOffline={overview.data ? !overview.data.ask.worker.online : false}
+            onDelete={() => {
+              setAsking(true);
+            }}
+          />
+        </div>
       )}
       <ConfirmDialog
         open={asking}
         title="이 질문을 지울까요?"
         confirmLabel="지우기"
+        busyLabel="지우는 중"
         busy={del.isPending}
         onCancel={() => {
           setAsking(false);
@@ -261,7 +271,7 @@ export default function AskDetailPage() {
           del.mutate(id, {
             onSuccess: () => {
               setAsking(false);
-              void navigate("/ask");
+              void navigate("/ask", { state: { deleted: true } });
             },
           });
         }}

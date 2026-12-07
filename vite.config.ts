@@ -18,6 +18,22 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
     __APP_BUILD__: JSON.stringify(build),
   },
-  build: { sourcemap: false },
+  build: {
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        // 한 줄짜리 작은 공용 조각 몇 개를 한 덩어리로 묶어, 조각마다 붙는 머리말과 압축 단절을 줄인다(Q-PERF).
+        codeSplitting: {
+          groups: [
+            {
+              name: "small-shared",
+              includeDependenciesRecursively: false,
+              test: /[\\/]src[\\/](components[\\/](Screen|Chip)\.tsx|features[\\/]library[\\/](ScrollRegion|VerifyBadge)\.tsx|lib[\\/]logs[\\/]keys\.ts|lib[\\/]logs[\\/]ids\.ts)$/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: { host: "127.0.0.1", port: Number(process.env.E2E_PORT ?? 5173), strictPort: true },
 });

@@ -24,7 +24,6 @@ export const COPY = {
   visibleToAll: "가족 모두에게 보여요.",
   listWho: "보낸 사람",
   listPickWho: "보낸 사람을 골라 주세요.",
-  listLoading: "불러오는 중",
   listFail: "의견 목록을 불러오지 못했어요.",
   empty: "아직 보낸 의견이 없어요.",
   again1: "다시 받았어요.",

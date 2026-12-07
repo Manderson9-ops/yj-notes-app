@@ -5,6 +5,9 @@ import { Chip } from "../components/Chip";
 import { LogTypeIcon } from "../components/LogTypeIcon";
 import { Notice } from "../components/Notice";
 import { Screen } from "../components/Screen";
+import { Skeleton, Stepper, stepOf } from "../components/motion";
+import { ThemeDecor } from "../components/decor/ThemeDecor";
+import { CheckIcon } from "../components/icons";
 import { ApiError, api } from "../lib/api";
 import { useLogTypes } from "../lib/logs/hooks";
 import {
@@ -113,9 +116,7 @@ function LogEditorBody() {
     return (
       <>
         <h1>{title}</h1>
-        <p className="loading" role="status">
-          불러오는 중
-        </p>
+        <Skeleton />
       </>
     );
   }
@@ -152,12 +153,14 @@ function LogEditorBody() {
     );
   }
   return (
-    <EditorForm
-      key={initial.data?.id ?? "new"}
-      title={title}
-      types={types.data}
-      {...(initial.data ? { initial: initial.data } : {})}
-    />
+    <div className="reveal">
+      <EditorForm
+        key={initial.data?.id ?? "new"}
+        title={title}
+        types={types.data}
+        {...(initial.data ? { initial: initial.data } : {})}
+      />
+    </div>
   );
 }
 
@@ -324,6 +327,11 @@ function EditorForm({
           <p className="step-meta">
             {type.label} · 질문 {step.index + 1} / {fields.length}
           </p>
+          <ol className="step-dots" aria-hidden="true">
+            {fields.map((f, i) => (
+              <li key={f.key} className={i === step.index ? "is-now" : undefined} />
+            ))}
+          </ol>
           <Question
             key={f.key}
             field={f}
@@ -583,11 +591,17 @@ function IntQuestion({
   const [custom, setCustom] = useState(isCustomValue);
   const [text, setText] = useState(isCustomValue ? String(value) : "");
   const [error, setError] = useState("");
+  const [shaking, setShaking] = useState(false);
   const unit = field.unit ?? "";
+  const step = stepOf(presets);
+  // 지금 맞춰 둔 값: 직접 입력 칸의 정수, 없으면 이미 고른 값(T-MO1 M36-36)
+  const typed = text.trim() !== "" && Number.isInteger(Number(text)) ? Number(text) : null;
+  const cur = typed ?? (typeof value === "number" ? value : null);
   const submit = () => {
     const n = Number(text);
     if (text.trim() === "" || !Number.isInteger(n) || n < field.min || n > field.max) {
       setError(`${String(field.min)}부터 ${String(field.max)} 사이 숫자를 적어 주세요.`);
+      setShaking(true);
       return;
     }
     onAnswer(n);
@@ -620,6 +634,19 @@ function IntQuestion({
           직접
         </Chip>
       </div>
+      <Stepper
+        value={cur}
+        min={field.min}
+        max={field.max}
+        step={step}
+        unit={unit}
+        fb="logs-edit.step"
+        onChange={(next) => {
+          setCustom(true);
+          setText(String(next));
+          setError("");
+        }}
+      />
       {custom && (
         <form
           className="field-row"
@@ -632,7 +659,10 @@ function IntQuestion({
           <label htmlFor="q-int">직접 입력{unit !== "" ? ` (${unit})` : ""}</label>
           <input
             id="q-int"
-            className="field"
+            className={shaking ? "field is-shaking" : "field"}
+            onAnimationEnd={() => {
+              setShaking(false);
+            }}
             data-fb="logs-edit.int"
             type="number"
             inputMode="numeric"
@@ -748,6 +778,12 @@ function Done({
       <h2 ref={headingRef} tabIndex={-1}>
         {sent ? (editing ? "고쳤어요" : "저장했어요") : "기기에 저장했어요"}
       </h2>
+      {sent && (
+        <div className="done-mark" aria-hidden="true">
+          <CheckIcon size={40} />
+          <ThemeDecor slot="done" />
+        </div>
+      )}
       <div role="status">
         {sent ? (
           <p>{fact}</p>

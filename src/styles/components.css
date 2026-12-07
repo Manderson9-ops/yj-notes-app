@@ -356,7 +356,16 @@ a.card::after {
 
 .theme-option input[type="radio"]:checked {
   border-color: var(--c-accent);
-  background: radial-gradient(circle closest-side, var(--c-accent) 0 58%, var(--c-surface) 62%);
+}
+
+/* 고른 점(지름 14px): 가운데서 한 번 커진다(T-MO1 M36-33). 움직임이 꺼져도 같은 모양이다 */
+.theme-option input[type="radio"]:checked::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c-accent);
+  animation: m-dot var(--dur) var(--ease) 1;
 }
 
 /* 진짜 스위치 줄(선명하게 보기): 라디오 줄과 같은 모양 + 켜짐/꺼짐 글자 + 트랙·손잡이 */

@@ -1,9 +1,10 @@
-import { useState, type SyntheticEvent } from "react";
+import { useEffect, useState, type SyntheticEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
 import { LevelBadge } from "../components/ask/LevelBadge";
 import { Chip } from "../components/Chip";
 import { Notice } from "../components/Notice";
+import { ResultLine, Skeleton } from "../components/motion";
 import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
 import { ApiError } from "../lib/api";
@@ -11,6 +12,7 @@ import { useAskList, useCreateAsk } from "../lib/ask/api";
 import { COPY } from "../lib/ask/copy";
 import { STATUS_LABEL, whenKo } from "../lib/ask/format";
 import { RECORDERS, getDefaultRecorder, setDefaultRecorder } from "../lib/logs/ids";
+import * as MC from "../lib/motionCopy";
 import { useOverview } from "../lib/notesApi";
 import { detectRedFlag } from "../../server/ask/redflags";
 import "../styles/notes.css";
@@ -25,6 +27,10 @@ function draftOf(state: unknown): string {
   return typeof state.draft === "string" ? state.draft.slice(0, BODY_MAX) : "";
 }
 
+/** 질문을 지우고 넘어온 화면이면 결과 한 줄을 보인다(T-MO1 M36-22). */
+const deletedOf = (state: unknown): boolean =>
+  typeof state === "object" && state !== null && "deleted" in state && state.deleted === true;
+
 export default function AskPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -33,6 +39,14 @@ export default function AskPage() {
   const list = useAskList();
   const [recorder, setRecorder] = useState(() => getDefaultRecorder() ?? "");
   const [text, setText] = useState(() => draftOf(location.state));
+  const [deleted, setDeleted] = useState<string | null>(() =>
+    deletedOf(location.state) ? MC.askDeleted : null,
+  );
+  // 뒤로 가기·새로 고침으로 돌아와도 같은 줄이 또 뜨지 않게 이동 기록의 값을 비운다.
+  useEffect(() => {
+    if (deletedOf(location.state)) void navigate(".", { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 처음 열 때 한 번만
+  }, []);
   const red = detectRedFlag(text).redFlag;
   const canSend = recorder !== "" && text.trim() !== "" && !create.isPending;
   const worker = overview.data?.ask.worker;
@@ -134,10 +148,14 @@ export default function AskPage() {
 
       <section aria-labelledby="ask-recent">
         <h2 id="ask-recent">최근 질문</h2>
+        <ResultLine
+          text={deleted}
+          onClear={() => {
+            setDeleted(null);
+          }}
+        />
         {list.isPending ? (
-          <p className="loading" role="status">
-            불러오는 중
-          </p>
+          <Skeleton card />
         ) : list.isError ? (
           <QueryError
             error={list.error}
@@ -150,7 +168,7 @@ export default function AskPage() {
             <p>{COPY.none}</p>
           </div>
         ) : (
-          <div className="card-stack">
+          <div className="card-stack reveal">
             {items.map((q) => (
               <Link
                 key={q.id}
@@ -181,7 +199,7 @@ export default function AskPage() {
               void list.fetchNextPage();
             }}
           >
-            더 보기
+            {list.isFetchingNextPage ? "불러오는 중" : "더 보기"}
           </button>
         )}
       </section>

@@ -11,13 +11,17 @@ import {
 } from "../components/icons";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { OfflineBanner } from "../components/OfflineBanner";
+import { QuietBoundary } from "../components/QuietBoundary";
 import type { Picked } from "../features/feedback/context";
 import { COPY } from "../lib/feedback/copy";
+import { startSegSlide } from "../components/motion";
 
 // 짚기 모드·시트는 처음 누를 때 내려받는다(첫 화면 크기를 지킨다. zod·등록표 이름 맵은 첫 화면 번들 밖: entry-graph.test.ts).
 const FeedbackSheet = lazy(() =>
   import("../features/feedback/FeedbackSheet").then((m) => ({ default: m.FeedbackSheet })),
 );
+// 새 알림장 수 배지는 /overview 를 쓰는 코드(zod 포함)라 처음 화면 번들 밖에서 내려받는다.
+const NotesBadge = lazy(() => import("../components/NotesBadge"));
 const PinMode = lazy(() =>
   import("../features/feedback/PinMode").then((m) => ({ default: m.PinMode })),
 );
@@ -38,6 +42,8 @@ export function AppShell() {
   const openRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
   const { pathname } = useLocation();
+  // 칩 줄 강조 면 미끄러짐(M36-32)
+  useEffect(() => startSegSlide(), []);
   // 화면(경로)이 바뀌면 짚기 모드는 끝난다(렌더 중 상태 맞춤).
   const [seenPath, setSeenPath] = useState(pathname);
   if (seenPath !== pathname) {
@@ -107,6 +113,13 @@ export function AppShell() {
             {t.icon}
             <span>{t.label}</span>
             <ThemeDecor slot="tab" />
+            {t.to === "/notes" && (
+              <QuietBoundary>
+                <Suspense fallback={null}>
+                  <NotesBadge />
+                </Suspense>
+              </QuietBoundary>
+            )}
           </NavLink>
         ))}
       </nav>

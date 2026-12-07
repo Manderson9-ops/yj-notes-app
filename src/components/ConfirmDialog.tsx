@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { WarnIcon } from "./icons";
 
 /**
@@ -14,6 +14,7 @@ export function ConfirmDialog({
   secondaryLabel,
   onSecondary,
   busy = false,
+  busyLabel,
   onConfirm,
   onCancel,
 }: {
@@ -26,12 +27,15 @@ export function ConfirmDialog({
   secondaryLabel?: string;
   onSecondary?: () => void;
   busy?: boolean;
+  /** 기다리는 동안 누른 단추의 글자(T-MO1 M36-18). 움직임 없이 글자만 바뀌고 단추는 잠긴다. */
+  busyLabel?: string | undefined;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
+  const [pressed, setPressed] = useState(false);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -50,13 +54,29 @@ export function ConfirmDialog({
           {cancelLabel}
         </button>
         {secondaryLabel && onSecondary ? (
-          <button type="button" className="btn" disabled={busy} onClick={onSecondary}>
-            {secondaryLabel}
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              setPressed(true);
+              onSecondary();
+            }}
+          >
+            {busy && pressed ? (busyLabel ?? secondaryLabel) : secondaryLabel}
           </button>
         ) : null}
-        <button type="button" className="btn btn-danger" disabled={busy} onClick={onConfirm}>
+        <button
+          type="button"
+          className="btn btn-danger"
+          disabled={busy}
+          onClick={() => {
+            setPressed(false);
+            onConfirm();
+          }}
+        >
           <WarnIcon />
-          {confirmLabel}
+          {busy && !pressed ? (busyLabel ?? confirmLabel) : confirmLabel}
         </button>
       </div>
     </dialog>

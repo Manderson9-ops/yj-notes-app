@@ -10,4 +10,5 @@ export const LABELS = {
   noticeTitle: "남겨 주신 의견을 고쳤어요",
   works: "잘 돼요",
   stillBroken: "아직 안 돼요",
+  stillBrokenBusy: "보내는 중",
 } as const;

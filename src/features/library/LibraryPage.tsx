@@ -1,6 +1,7 @@
 // S40 자료실: 건강 기록 입구(검진·성장) + 문서 카드(보고서·가이드·위키 묶음).
 import { Link } from "react-router-dom";
 import { Screen } from "../../components/Screen";
+import { Skeleton } from "../../components/motion";
 import "./library.css";
 import { useCheckups, useReports, type ReportMeta } from "./api";
 import { displayTitles, formatKoDate } from "./format";
@@ -47,9 +48,7 @@ export default function LibraryPage() {
       </section>
 
       {reports.isPending ? (
-        <p className="loading" role="status">
-          불러오는 중
-        </p>
+        <Skeleton card />
       ) : reports.isError ? (
         <>
           <h2>문서</h2>
@@ -65,7 +64,7 @@ export default function LibraryPage() {
           </p>
         </>
       ) : (
-        <>
+        <div className="reveal">
           {GROUPS.map((g) => {
             const docs = reports.data.items.filter((d) => d.group === g.id);
             if (docs.length === 0) return null;
@@ -89,7 +88,7 @@ export default function LibraryPage() {
               </section>
             );
           })}
-        </>
+        </div>
       )}
     </Screen>
   );

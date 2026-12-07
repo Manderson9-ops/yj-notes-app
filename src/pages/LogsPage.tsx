@@ -4,6 +4,7 @@ import { Chip } from "../components/Chip";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Notice } from "../components/Notice";
+import { ResultLine, Skeleton } from "../components/motion";
 import { Screen } from "../components/Screen";
 import { ApiError } from "../lib/api";
 import { useDeleteLog, useLogList, useLogSummary, useLogTypes } from "../lib/logs/hooks";
@@ -19,6 +20,7 @@ import {
 } from "../lib/logs/format";
 import { discardFailed, listFailed, useQueueCounts } from "../lib/logs/queue";
 import type { FieldStat, LogItem, LogType, LogsSummary } from "../lib/logs/schemas";
+import * as MC from "../lib/motionCopy";
 
 const PAGE = 30;
 const RANGES = [
@@ -46,6 +48,8 @@ export function LogsPage() {
   const typeOf = (code: string) => typeList.find((t) => t.code === code);
   const failed = listFailed();
   const { pending } = useQueueCounts();
+  // 지운 결과 한 줄(T-MO1 M36-22): 다음 동작 때 닫힌다
+  const [deleted, setDeleted] = useState<string | null>(null);
 
   return (
     <Screen fb="logs">
@@ -133,11 +137,13 @@ export function LogsPage() {
 
       <section aria-labelledby="lg-recent">
         <h2 id="lg-recent">최근 기록</h2>
-        {list.isPending && (
-          <p className="loading" role="status">
-            불러오는 중
-          </p>
-        )}
+        <ResultLine
+          text={deleted}
+          onClear={() => {
+            setDeleted(null);
+          }}
+        />
+        {list.isPending && <Skeleton card />}
         {list.isError && (
           <Notice tone="warn">
             {list.error instanceof ApiError && list.error.status === 0
@@ -155,9 +161,17 @@ export function LogsPage() {
           </div>
         )}
         {list.data && list.data.items.length > 0 && (
-          <div className="card-stack">
+          <div className="card-stack reveal">
             {list.data.items.map((item) => (
-              <LogCard key={item.id} item={item} type={typeOf(item.type)} today={today} />
+              <LogCard
+                key={item.id}
+                item={item}
+                type={typeOf(item.type)}
+                today={today}
+                onDeleted={() => {
+                  setDeleted(MC.logDeleted);
+                }}
+              />
             ))}
           </div>
         )}
@@ -252,11 +266,7 @@ function WeeksSection({
     return <p className="meta">종류를 고르면 주차 비교와 교차표가 보여요.</p>;
   }
   if (loading) {
-    return (
-      <p className="loading" role="status">
-        불러오는 중
-      </p>
-    );
+    return <Skeleton />;
   }
   if (failed || !summary) {
     return <Notice tone="warn">요약을 불러오지 못했어요. 잠시 후 다시 해 주세요.</Notice>;
@@ -278,7 +288,7 @@ function WeeksSection({
     .map((k) => type.schema.fields.find((f) => f.key === k))
     .filter((f): f is NonNullable<typeof f> => f !== undefined);
   return (
-    <>
+    <div className="reveal">
       <section aria-labelledby="lg-weeks">
         <h2 id="lg-weeks">주차 비교</h2>
         <ScrollRegion label={`${type.label} 주차 비교 표`}>
@@ -361,7 +371,7 @@ function WeeksSection({
           </ScrollRegion>
         </section>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -369,10 +379,12 @@ function LogCard({
   item,
   type,
   today,
+  onDeleted,
 }: {
   item: LogItem;
   type: LogType | undefined;
   today: string;
+  onDeleted: () => void;
 }) {
   const [asking, setAsking] = useState(false);
   const del = useDeleteLog();
@@ -414,17 +426,21 @@ function LogCard({
           open
           title="이 기록을 지울까요?"
           confirmLabel="지우기"
+          busyLabel="지우는 중"
           busy={del.isPending}
           onCancel={() => {
             setAsking(false);
             del.reset();
           }}
           onConfirm={() => {
-            del.mutate(item.id, {
-              onSuccess: () => {
+            // 지우면 목록이 다시 그려져 이 카드가 사라지므로(mutate 의 콜백은 안 불린다) 약속(promise)으로 알린다
+            del
+              .mutateAsync(item.id)
+              .then(() => {
                 setAsking(false);
-              },
-            });
+                onDeleted();
+              })
+              .catch(() => undefined);
           }}
         >
           <p>
