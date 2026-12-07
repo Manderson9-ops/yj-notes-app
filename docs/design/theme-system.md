@@ -244,7 +244,7 @@ Material Design dark theme(표면 #121212 계열, 본문 15.8:1, 채도 낮은 �
 
 ## 7. 모션 목록 (T-MO1)
 
-관리자 모션 검토(M36 목록)에서 앱에 넣기로 한 17개. 모두 **한 번만** 재생하는 CSS `animation`(반복 횟수 1)이라 진지한 영역(`data-tone="serious"`)·선명하게 보기·줄이기 설정이 같은 규칙으로 끈다(끈 모양은 값이 끝난 그대로 보인다). Web Animations API·새 런타임 의존은 쓰지 않는다. 키프레임·클래스는 `src/styles/motion.css`, 테마 차이는 `themes/forest.css`·`themes/crayon.css` 에만 있다(화면 TSX 는 테마를 가르지 않는다). 기본 길이 `--dur`(기본 150ms, 숲 260ms, 크레용 220ms).
+관리자가 제안한 모션 19개를 반영하라는 지시(2026-12-08)에 따라, 앱 쪽 17행을 넣었다. 택일 묶음은 자리를 나눠 겹치지 않게 모두 넣었다(관리자 지시). 모두 **한 번만** 재생하는 CSS `animation`(반복 횟수 1)이라 진지한 영역(`data-tone="serious"`)·선명하게 보기·줄이기 설정이 같은 규칙으로 끈다(끈 모양은 값이 끝난 그대로 보인다). Web Animations API·새 런타임 의존은 쓰지 않는다. 키프레임·클래스는 `src/styles/motion.css`, 테마 차이는 `themes/forest.css`·`themes/crayon.css` 에만 있다(화면 TSX 는 테마를 가르지 않는다). 기본 길이 `--dur`(기본 150ms, 숲 260ms, 크레용 220ms).
 
 | ID | 어디서 | 기본 | 숲 | 크레용 | 줄이기 설정 |
 |---|---|---|---|---|---|
