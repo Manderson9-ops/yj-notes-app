@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import NotesBadge from "./NotesBadge";
@@ -42,9 +43,12 @@ describe("NotesBadge", () => {
   });
 
   it("화면의 개수 기준이 서버 overview 의 LIMIT 과 같다", () => {
-    const server = readFileSync("server/routes/overview.ts", "utf8");
+    const server = readFileSync(
+      resolve(import.meta.dirname, "../../server/routes/overview.ts"),
+      "utf8",
+    );
     const limit = /FROM note_day ORDER BY date DESC LIMIT (\d+)/.exec(server)?.[1];
-    const badge = readFileSync("src/components/NotesBadge.tsx", "utf8");
+    const badge = readFileSync(resolve(import.meta.dirname, "NotesBadge.tsx"), "utf8");
     const ui = /const OVERVIEW_NOTES = (\d+);/.exec(badge)?.[1];
     expect(limit).toBeDefined();
     expect(ui).toBe(limit);

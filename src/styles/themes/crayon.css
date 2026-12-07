@@ -590,6 +590,10 @@
 }
 
 /* 선명하게 보기는 장식을 끄므로 별 대신 멈춘 체크를 보인다 */
+:root[data-theme="crayon"][data-contrast="high"] .done-mark .decor-star {
+  display: none;
+}
+
 :root[data-theme="crayon"][data-contrast="high"] .done-mark .chip-check {
   display: inline;
 }

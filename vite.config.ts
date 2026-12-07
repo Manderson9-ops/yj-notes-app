@@ -27,6 +27,7 @@ export default defineConfig({
           groups: [
             {
               name: "small-shared",
+              includeDependenciesRecursively: false,
               test: /[\\/]src[\\/](components[\\/](Screen|Chip)\.tsx|features[\\/]library[\\/](ScrollRegion|VerifyBadge)\.tsx|lib[\\/]logs[\\/]keys\.ts|lib[\\/]logs[\\/]ids\.ts)$/,
             },
           ],

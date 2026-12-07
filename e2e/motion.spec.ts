@@ -142,3 +142,31 @@ test("크레용 + 선명하게 보기에서도 저장 끝 표시가 비어 있�
   expect(display).not.toBe("none");
   await expect(page.locator(".done-mark .chip-check")).toBeVisible();
 });
+
+// 하나만 고르는 칩 줄(M36-32): 기본 테마는 고른 칩의 ::before 면이 m-seg 로 한 번 미끄러지고, 크레용은 끝나면 클래스를 거둔다.
+for (const theme of ["basic", "crayon"] as const) {
+  test("칩 줄 미끄러짐 (" + theme + ")", async ({ page }) => {
+    await openPreview(page, theme);
+    const got = await page.evaluate(async () => {
+      const chip = [...document.querySelectorAll<HTMLElement>(".chip-row .chip")].find(
+        (c) => c.textContent === "전체",
+      );
+      if (!chip) return null;
+      chip.click();
+      await Promise.resolve();
+      await new Promise((r) => requestAnimationFrame(r));
+      const s = getComputedStyle(chip, "::before");
+      return {
+        sliding: chip.closest(".chip-row")?.classList.contains("is-sliding") ?? false,
+        name: s.animationName,
+        count: s.animationIterationCount,
+      };
+    });
+    if (theme === "basic") expect(got).toEqual({ sliding: true, name: "m-seg", count: "1" });
+    else {
+      await expect
+        .poll(() => page.evaluate(() => document.querySelectorAll(".chip-row.is-sliding").length))
+        .toBe(0);
+    }
+  });
+}

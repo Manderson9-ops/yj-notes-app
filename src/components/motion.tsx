@@ -123,10 +123,13 @@ export function Stepper({
   const nudge = (dir: 1 | -1) => {
     const next = value === null ? min : Math.min(max, Math.max(min, value + dir * step));
     onChange(next);
-    // 끝에 닿아 누른 단추가 잠기면 포커스가 사라지므로 반대쪽 단추로 옮긴다
-    if (next <= min) plus.current?.focus();
-    else if (next >= max) minus.current?.focus();
   };
+  // 끝에 닿아 누른 단추가 잠기면 포커스가 사라지므로, 값이 반영된 뒤 반대쪽 단추로 옮긴다
+  useEffect(() => {
+    const on = document.activeElement;
+    if (on === minus.current && minus.current?.disabled) plus.current?.focus();
+    else if (on === plus.current && plus.current?.disabled) minus.current?.focus();
+  });
   return (
     <div className="stepper" role="group" aria-label={MC.stepGroup}>
       <button
@@ -234,14 +237,16 @@ export function startSegSlide(): () => void {
       row.getBoundingClientRect();
       row.classList.add("is-sliding");
       // 움직임이 꺼진 경우(크레용·줄이기·선명하게 보기·진지한 영역)는 끝 이벤트가 없으니 바로 거둔다
-      const still = [getComputedStyle(row, "::before"), getComputedStyle(to)];
-      if (still.every((s) => s.animationName === "none")) row.classList.remove("is-sliding");
+      // (크레용은 ::before 를 숨겨 이름만 남으므로 display 도 본다)
+      const face = getComputedStyle(to, "::before");
+      const moves =
+        (face.display !== "none" && face.animationName !== "none") ||
+        getComputedStyle(to).animationName !== "none";
+      if (!moves) row.classList.remove("is-sliding");
     }
   });
   const end = (e: AnimationEvent) => {
-    if (e.animationName === "m-seg" || e.animationName === "m-fade") {
-      (e.target as Element).closest(".chip-row")?.classList.remove("is-sliding");
-    }
+    (e.target as Element).closest(".chip-row.is-sliding")?.classList.remove("is-sliding");
   };
   document.addEventListener("animationend", end);
   mo.observe(document.body, {

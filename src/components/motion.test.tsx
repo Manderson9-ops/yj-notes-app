@@ -82,6 +82,20 @@ describe("Stepper", () => {
   });
 });
 
+describe("Stepper 한 번에 끝에서 끝", () => {
+  it("값이 0 에서 5 로 바로 가도 포커스가 반대쪽 단추에 남는다", async () => {
+    const user = userEvent.setup();
+    function Jump() {
+      const [v, setV] = useState<number | null>(0);
+      return <Stepper value={v} min={0} max={5} step={5} fb="design.step" onChange={setV} />;
+    }
+    render(<Jump />);
+    await user.click(screen.getByRole("button", { name: "숫자 늘리기" }));
+    expect(screen.getByRole("button", { name: "숫자 늘리기" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "숫자 줄이기" })).toHaveFocus();
+  });
+});
+
 describe("ChangeNum", () => {
   it("처음 그릴 때는 움직임 클래스가 없고, 값이 바뀌면 붙는다", () => {
     const { rerender } = render(<ChangeNum value={3} />);

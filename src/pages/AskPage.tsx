@@ -70,12 +70,6 @@ export default function AskPage() {
   return (
     <Screen fb="ask">
       <h1>물어보기</h1>
-      <ResultLine
-        text={deleted}
-        onClear={() => {
-          setDeleted(null);
-        }}
-      />
       <p className="muted">
         <span>{COPY.intro1}</span> <span>{COPY.intro2}</span>
       </p>
@@ -154,6 +148,12 @@ export default function AskPage() {
 
       <section aria-labelledby="ask-recent">
         <h2 id="ask-recent">최근 질문</h2>
+        <ResultLine
+          text={deleted}
+          onClear={() => {
+            setDeleted(null);
+          }}
+        />
         {list.isPending ? (
           <Skeleton card />
         ) : list.isError ? (
