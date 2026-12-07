@@ -86,6 +86,7 @@ const NAMES: Readonly<Record<string, string>> = {
   "design.pin.stop": "그만 버튼 예시",
   "design.pin.whole": "화면 전체 버튼 예시",
   "design.record": "기록하기 버튼 예시",
+  "design.replay": "다시 보기 단추 예시",
   "design.search": "검색칸 예시",
   "design.step": "숫자 맞추기 예시",
   "doc.back": "자료로 돌아가기",

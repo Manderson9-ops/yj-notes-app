@@ -13,6 +13,7 @@ export function FeedbackNoticeBody({
   item,
   result,
   busy,
+  stillBusy = false,
   failed,
   onConfirm,
   onClose,
@@ -20,6 +21,8 @@ export function FeedbackNoticeBody({
   item: Pick<NoticeItem, "kind" | "body">;
   result: NoticeResult;
   busy: boolean;
+  /** 「아직 안 돼요」를 보내는 중이면 그 단추 글자만 바뀐다 */
+  stillBusy?: boolean;
   failed: boolean;
   onConfirm: (c: "ok" | "still") => void;
   onClose: () => void;
@@ -64,7 +67,7 @@ export function FeedbackNoticeBody({
                 onConfirm("still");
               }}
             >
-              {busy ? LABELS.stillBrokenBusy : LABELS.stillBroken}
+              {stillBusy ? LABELS.stillBrokenBusy : LABELS.stillBroken}
             </button>
           </>
         )}
@@ -104,6 +107,7 @@ export function FeedbackNoticeGate() {
         item={item}
         result={result}
         busy={confirm.isPending}
+        stillBusy={confirm.isPending && confirm.variables.confirm === "still"}
         failed={confirm.isError}
         onConfirm={(c) => {
           confirm.mutate(

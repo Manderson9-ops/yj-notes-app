@@ -54,12 +54,6 @@ export function LogsPage() {
   return (
     <Screen fb="logs">
       <h1>기록</h1>
-      <ResultLine
-        text={deleted}
-        onClear={() => {
-          setDeleted(null);
-        }}
-      />
       <Link className="btn-primary btn-lg" to="/logs/new" data-fb="logs.new">
         기록하기
       </Link>
@@ -143,6 +137,12 @@ export function LogsPage() {
 
       <section aria-labelledby="lg-recent">
         <h2 id="lg-recent">최근 기록</h2>
+        <ResultLine
+          text={deleted}
+          onClear={() => {
+            setDeleted(null);
+          }}
+        />
         {list.isPending && <Skeleton card />}
         {list.isError && (
           <Notice tone="warn">

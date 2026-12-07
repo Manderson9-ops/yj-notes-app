@@ -118,6 +118,7 @@ export const FEEDBACK_ANCHORS = {
     src: "src/features/feedback/FeedbackPreview.tsx",
   },
   "design.record": { label: "기록하기 버튼 예시", src: "src/pages/DesignPreview.tsx" },
+  "design.replay": { label: "다시 보기 단추 예시", src: "src/pages/DesignPreview.tsx" },
   "design.search": { label: "검색칸 예시", src: "src/pages/DesignPreview.tsx" },
   "design.step": { label: "숫자 맞추기 예시", src: "src/pages/DesignPreview.tsx" },
   "doc.back": { label: "자료로 돌아가기", src: "src/features/library/DocPage.tsx" },

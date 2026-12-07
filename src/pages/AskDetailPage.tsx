@@ -47,9 +47,13 @@ function lineOf(status: AskDetail["status"], reasking: boolean): string {
 
 function Progress({ status, reasking }: { status: AskDetail["status"]; reasking: boolean }) {
   const at = stepIndex(status);
-  // 이 화면을 연 뒤에 끝난 단계만 체크가 그려진다(T-MO1 M36-15). 처음부터 끝나 있던 단계는 그대로 보인다.
-  const [first] = useState(() => ({ at, done: status === "done" }));
-  const doneAt = (i: number) => i < first.at || first.done;
+  // 미완료에서 완료로 바뀐 단계만 체크가 그려진다(T-MO1 M36-15): 다시 답변으로 되돌아갔다 끝나도 다시 그려지고, 처음부터 끝나 있던 단계는 그대로 보인다.
+  const [prev, setPrev] = useState({ at, status, fresh: [] as number[] });
+  if (prev.at !== at || prev.status !== status) {
+    const was = (i: number) => i < prev.at || prev.status === "done";
+    const fresh = STEPS.flatMap((_, i) => ((i < at || status === "done") && !was(i) ? [i] : []));
+    setPrev({ at, status, fresh });
+  }
   return (
     <>
       <ol className="ask-progress" aria-label="진행 단계">
@@ -57,7 +61,7 @@ function Progress({ status, reasking }: { status: AskDetail["status"]; reasking:
           <li
             key={label}
             data-state={i < at || status === "done" ? "done" : i === at ? "now" : "next"}
-            data-draw={(i < at || status === "done") && !doneAt(i) ? "1" : undefined}
+            data-draw={prev.fresh.includes(i) ? "1" : undefined}
             aria-current={i === at && status !== "done" ? "step" : undefined}
           >
             {i < at || status === "done" ? (

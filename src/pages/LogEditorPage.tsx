@@ -5,7 +5,7 @@ import { Chip } from "../components/Chip";
 import { LogTypeIcon } from "../components/LogTypeIcon";
 import { Notice } from "../components/Notice";
 import { Screen } from "../components/Screen";
-import { Skeleton, Stepper } from "../components/motion";
+import { Skeleton, Stepper, stepOf } from "../components/motion";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { CheckIcon } from "../components/icons";
 import { ApiError, api } from "../lib/api";
@@ -519,14 +519,6 @@ function presetsOf(f: Extract<LogField, { type: "int" }>): number[] {
   if (f.presets) return f.presets;
   if (f.max - f.min <= 10) return Array.from({ length: f.max - f.min + 1 }, (_, i) => f.min + i);
   return [f.min];
-}
-
-/** 직접 입력 − / + 가 한 번에 움직이는 크기: 미리 정한 칩 사이의 가장 작은 간격(정의된 간격 칸이 없다). 칩이 없으면 1. */
-function stepOf(presets: readonly number[]): number {
-  const s = [...presets].sort((a, b) => a - b);
-  let gap = Infinity;
-  for (let i = 1; i < s.length; i++) gap = Math.min(gap, (s[i] ?? 0) - (s[i - 1] ?? 0));
-  return Number.isFinite(gap) && gap > 0 ? gap : 1;
 }
 
 function Question({

@@ -28,9 +28,6 @@ import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
 const CHOICES = ["많이", "보통", "조금", "안 먹음", "잘 모름"] as const;
 const PERIODS = ["최근 1달", "최근 3달", "전체"] as const;
 
-const pvIntro = "한 번만 움직여요. 모두 예시예요.";
-const pvReplay = "다시 보기";
-
 const noop = () => undefined;
 
 export function DesignPreview() {
@@ -250,17 +247,16 @@ export function DesignPreview() {
 
       <section aria-labelledby="pv-motion">
         <h2 id="pv-motion">상태 표시</h2>
-        <p className="muted">{pvIntro}</p>
         <div className="actions">
           <button
             type="button"
             className="btn"
-            data-fb="design.btn.sub"
+            data-fb="design.replay"
             onClick={() => {
               setReplay((n) => n + 1);
             }}
           >
-            {pvReplay}
+            다시 보기
           </button>
         </div>
         <div key={replay}>

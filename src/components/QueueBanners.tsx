@@ -16,22 +16,15 @@ export function OfflineTail() {
 /** 연결돼 있고 보내지 않은 기록이 있을 때만 보이는 배너. */
 export function SendingBanner() {
   const { pending } = useQueueCounts();
-  // 이번에 보내기 시작한 때의 가장 큰 건수를 기억한다(T-MO1 M36-13): 막대는 보낸 건수 ÷ 그 건수만큼 찬다. 다 보내면 처음으로.
-  const [seen, setSeen] = useState({ total: pending, pending, from: 0 });
-  if (pending !== seen.pending) {
-    setSeen(
-      pending === 0
-        ? { total: 0, pending: 0, from: 0 }
-        : {
-            total: Math.max(seen.total, pending),
-            pending,
-            from: seen.total > 0 ? (seen.total - seen.pending) / seen.total : 0,
-          },
-    );
-  }
+  // 이번에 보내기 시작한 때의 가장 큰 건수를 기억한다(T-MO1 M36-13): 막대는 보낸 건수 ÷ 그 건수만큼 찬다. 하나씩 보내므로 한 칸 전 위치에서 시작한다. 다 보내면 처음으로.
+  const [peak, setPeak] = useState(pending);
+  if (pending === 0 ? peak !== 0 : pending > peak) setPeak(pending);
   if (pending === 0) return null;
-  const total = Math.max(seen.total, pending);
-  const bar = { "--from": seen.from, "--to": (total - pending) / total } as CSSProperties;
+  const total = Math.max(peak, pending);
+  const bar = {
+    "--from": Math.max(0, (total - pending - 1) / total),
+    "--to": (total - pending) / total,
+  } as CSSProperties;
   return (
     <div className="offline-banner" role="status">
       보내지 않은 기록 <ChangeNum value={pending} />

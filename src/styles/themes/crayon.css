@@ -555,6 +555,13 @@
   animation-name: m-fade;
 }
 
+/* 체크 칸(svg)에는 길이·횟수가 따로 없어서 여기서 정한다 */
+:root[data-theme="crayon"] .ask-progress > li[data-draw] .chip-check {
+  animation-duration: var(--dur);
+  animation-timing-function: var(--ease);
+  animation-iteration-count: 1;
+}
+
 /* 체크 선 그리기는 쓰지 않는다(진행 단계는 페이드, 칩은 누름 튐이 이미 있다) */
 :root[data-theme="crayon"]
   :is(
@@ -580,6 +587,11 @@
 :root[data-theme="crayon"] .done-mark .decor-star .decor {
   width: 100%;
   height: 100%;
+}
+
+/* 선명하게 보기는 장식을 끄므로 별 대신 멈춘 체크를 보인다 */
+:root[data-theme="crayon"][data-contrast="high"] .done-mark .chip-check {
+  display: inline;
 }
 
 /* 라디오 점: 누름이라 튐 1회(220ms) */

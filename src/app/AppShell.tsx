@@ -14,7 +14,7 @@ import { OfflineBanner } from "../components/OfflineBanner";
 import { QuietBoundary } from "../components/QuietBoundary";
 import type { Picked } from "../features/feedback/context";
 import { COPY } from "../lib/feedback/copy";
-import { startSegSlide } from "../lib/segSlide";
+import { startSegSlide } from "../components/motion";
 
 // 짚기 모드·시트는 처음 누를 때 내려받는다(첫 화면 크기를 지킨다. zod·등록표 이름 맵은 첫 화면 번들 밖: entry-graph.test.ts).
 const FeedbackSheet = lazy(() =>

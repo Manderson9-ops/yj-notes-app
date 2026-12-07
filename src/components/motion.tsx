@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FbId } from "../../shared/feedback-anchors";
 import * as MC from "../lib/motionCopy";
 import { Notice } from "./Notice";
@@ -92,6 +92,14 @@ export function ResultLine({ text, onClear }: { text: string | null; onClear: ()
  * 숫자 − / + 단추(T-MO1, M36-36): 정해 둔 간격만큼 늘고 줄며, 범위 끝에서는 단추가 잠긴다. 값이 바뀌면 숫자가 한 번 나타난다.
  * value 가 null 이면 아직 고르지 않은 것이다(+ 를 누르면 가장 작은 값에서 시작).
  */
+/** − / + 한 번에 움직이는 크기: 미리 정한 칩 사이의 가장 작은 간격(질문 정의에 간격 칸이 없다). 칩이 없으면 1. */
+export function stepOf(presets: readonly number[]): number {
+  const s = [...presets].sort((a, b) => a - b);
+  let gap = Infinity;
+  for (let i = 1; i < s.length; i++) gap = Math.min(gap, (s[i] ?? 0) - (s[i - 1] ?? 0));
+  return Number.isFinite(gap) && gap > 0 ? gap : 1;
+}
+
 export function Stepper({
   value,
   min,
@@ -110,12 +118,19 @@ export function Stepper({
   fb: FbId;
   onChange: (next: number) => void;
 }) {
+  const minus = useRef<HTMLButtonElement>(null);
+  const plus = useRef<HTMLButtonElement>(null);
   const nudge = (dir: 1 | -1) => {
-    onChange(value === null ? min : Math.min(max, Math.max(min, value + dir * step)));
+    const next = value === null ? min : Math.min(max, Math.max(min, value + dir * step));
+    onChange(next);
+    // 끝에 닿아 누른 단추가 잠기면 포커스가 사라지므로 반대쪽 단추로 옮긴다
+    if (next <= min) plus.current?.focus();
+    else if (next >= max) minus.current?.focus();
   };
   return (
     <div className="stepper" role="group" aria-label={MC.stepGroup}>
       <button
+        ref={minus}
         type="button"
         className="btn"
         data-fb={fb}
@@ -131,6 +146,7 @@ export function Stepper({
         {value === null ? "–" : <ChangeNum kind="fade" value={`${String(value)}${unit}`} />}
       </output>
       <button
+        ref={plus}
         type="button"
         className="btn"
         data-fb={fb}
@@ -185,4 +201,57 @@ export function useSeen(): string | null {
     read,
     () => null,
   );
+}
+
+/**
+ * 하나만 고르는 칩 줄의 강조 면 미끄러짐(T-MO1, M36-32). 칩의 선택 표시(aria-pressed·aria-checked)가 바뀌면
+ * 앞 칩에서 새 칩까지의 거리를 CSS 변수로 줄에 적고 `is-sliding` 클래스를 켠다. 움직임 자체는 CSS 애니메이션이라
+ * 줄이기 설정·선명하게 보기·진지한 영역이 그대로 끈다. 칩이 둘 미만이거나 여러 줄로 접힌 줄에는 넣지 않는다.
+ */
+export function startSegSlide(): () => void {
+  const mo = new MutationObserver((records) => {
+    const rows = new Map<HTMLElement, { from?: HTMLElement; to?: HTMLElement }>();
+    for (const r of records) {
+      const chip = r.target as HTMLElement;
+      const row = chip.closest<HTMLElement>(".chip-row");
+      if (!row || !chip.classList.contains("chip")) continue;
+      const now = chip.getAttribute(r.attributeName ?? "") === "true";
+      if (now === (r.oldValue === "true")) continue;
+      const entry = rows.get(row) ?? {};
+      if (now) entry.to = chip;
+      else entry.from = chip;
+      rows.set(row, entry);
+    }
+    for (const [row, { from, to }] of rows) {
+      const chips = Array.from(row.querySelectorAll<HTMLElement>(":scope > .chip"));
+      const first = chips[0];
+      if (!from || !to || !first || chips.length < 2) continue;
+      if (chips.some((c) => c.offsetTop !== first.offsetTop)) continue;
+      row.style.setProperty("--seg-dx", `${String(from.offsetLeft - to.offsetLeft)}px`);
+      row.style.setProperty("--seg-sx", String(from.offsetWidth / Math.max(1, to.offsetWidth)));
+      row.classList.remove("is-sliding");
+      // 같은 줄에서 다시 골라도 처음부터 재생되게 레이아웃을 한 번 읽어 클래스 제거를 반영한다
+      row.getBoundingClientRect();
+      row.classList.add("is-sliding");
+      // 움직임이 꺼진 경우(크레용·줄이기·선명하게 보기·진지한 영역)는 끝 이벤트가 없으니 바로 거둔다
+      const still = [getComputedStyle(row, "::before"), getComputedStyle(to)];
+      if (still.every((s) => s.animationName === "none")) row.classList.remove("is-sliding");
+    }
+  });
+  const end = (e: AnimationEvent) => {
+    if (e.animationName === "m-seg" || e.animationName === "m-fade") {
+      (e.target as Element).closest(".chip-row")?.classList.remove("is-sliding");
+    }
+  };
+  document.addEventListener("animationend", end);
+  mo.observe(document.body, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["aria-pressed", "aria-checked"],
+    attributeOldValue: true,
+  });
+  return () => {
+    document.removeEventListener("animationend", end);
+    mo.disconnect();
+  };
 }

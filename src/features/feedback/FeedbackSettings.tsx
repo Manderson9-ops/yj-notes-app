@@ -72,7 +72,11 @@ export function FeedbackSettings() {
         <FeedbackRows
           items={list.data}
           busy={confirm.isPending}
-          busyId={confirm.variables?.id}
+          stillId={
+            confirm.isPending && confirm.variables.confirm === "still"
+              ? confirm.variables.id
+              : undefined
+          }
           onConfirm={(id, c) => {
             setAgain(false);
             confirm.mutate(
