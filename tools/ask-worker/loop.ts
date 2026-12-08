@@ -184,6 +184,7 @@ export async function handleOne(
         redFlag: q.redFlag,
         answer: result.answer,
         expansion: result.expansion,
+        dbRows: result.dbRows,
       });
     } catch {
       log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다

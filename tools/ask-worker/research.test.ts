@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,6 +31,7 @@ import { allowedUrl, fetchPage, parseAllowlist, type HttpFetch } from "./researc
 import {
   buildResearchDigest,
   buildResearchSection,
+  GAP_KINDS,
   readRecords,
   researchedRecently,
   startedToday,
@@ -40,13 +42,15 @@ import {
 import {
   checkTopic,
   cleanWeb,
+  evidenceRows,
   extractParagraphs,
   pageTitle,
   matchQuote,
   researchRef,
   summaryPasses,
 } from "./research-text.ts";
-import { makeResearcher, researchDirAllowed } from "./worker.ts";
+import { buildPack } from "./pack.ts";
+import { makeFixture, makeResearcher, researchDirAllowed, SYNTHETIC_QUESTION } from "./worker.ts";
 
 afterAll(removeFakeClaudes);
 
@@ -78,7 +82,7 @@ const rec = (over: Partial<ResearchRecord> = {}): ResearchRecord => ({
   id: "r1",
   createdAt: "2020-03-05T01:00:00.000Z",
   domain: "sleep",
-  gap: "g",
+  gap: "어떤 대처가 효과가 있는가",
   topic: "잠들기 어려움",
   queries: ["비밀검색어"],
   sources: [
@@ -105,14 +109,15 @@ describe("조건 판정", () => {
   const expansion = { domains: ["sleep"], topic: "잠들기 어려움" };
   it("일반 권고·근거 0개만, 위급·행동 아님·확장 실패는 제외", () => {
     const answer = goodAnswer();
-    expect(researchJobOf({ redFlag: false, answer, expansion }, DENY)).toEqual({
+    expect(researchJobOf({ redFlag: false, answer, expansion }, DENY)).toMatchObject({
       domain: "sleep",
       topic: "잠들기 어려움",
+      kind: "어떤 대처가 효과가 있는가",
     });
     const grounded = goodAnswer({ tryNow: [{ action: "정해요", basis: "SYN-IV-01" }] });
-    expect(researchJobOf({ redFlag: false, answer: grounded, expansion }, DENY)).toBeNull();
+    expect(researchJobOf({ redFlag: false, answer: grounded, expansion }, DENY)?.kind).toBeNull();
     const empty = { ...grounded, evidence: [] };
-    expect(researchJobOf({ redFlag: false, answer: empty, expansion }, DENY)).not.toBeNull();
+    expect(researchJobOf({ redFlag: false, answer: empty, expansion }, DENY)?.kind).not.toBeNull();
     expect(researchJobOf({ redFlag: true, answer, expansion }, DENY)).toBeNull();
     const not = { ...answer, kind: "not_behavior" as const };
     expect(researchJobOf({ redFlag: false, answer: not, expansion }, DENY)).toBeNull();
@@ -139,8 +144,8 @@ describe("조건 판정", () => {
     expect(checkTopic("밤에 자주 깨요", [])).toBe("");
   });
   it("검색 재료는 영역·빈칸 문구·주제뿐", () => {
-    expect(searchMaterial({ domain: "sleep", topic: "" })).toBe(
-      "주제 영역: sleep\n찾는 것: 어떤 대처가 효과가 있는가",
+    expect(searchMaterial({ domain: "sleep", topic: "", kind: "이 나이에 흔한가" })).toBe(
+      "주제 영역: sleep\n찾는 것: 이 나이에 흔한가",
     );
   });
 });
@@ -256,7 +261,7 @@ describe("본문·대조·요약·ref", () => {
 describe("저장·상한·요약 파일·묶음 구역", () => {
   const now = new Date("2020-03-06T01:00:00.000Z");
   it("30일 규칙과 하루 상한", () => {
-    const key = topicKey("sleep", "잠들기  어려움");
+    const key = topicKey("sleep", "잠들기  어려움", "어떤 대처가 효과가 있는가");
     expect(researchedRecently([rec()], key, now)).toBe(true);
     expect(researchedRecently([rec({ result: "empty", sources: [] })], key, now)).toBe(true);
     expect(researchedRecently([rec({ result: "error" })], key, now)).toBe(false);
@@ -344,7 +349,7 @@ function setup(
       killTree: true,
     }),
     model: "opus",
-    prompts: { search: prompt, pick: prompt, review: prompt },
+    prompts: { judge: prompt, search: prompt, pick: prompt, review: prompt },
     fetch,
     timeoutMs: 20_000,
     dailyMax: 5,
@@ -354,7 +359,7 @@ function setup(
   };
   return { fake, deps, dir, logs, fetch };
 }
-const JOB = { domain: "sleep", topic: "잠들기 어려움" };
+const JOB = { domain: "sleep", topic: "잠들기 어려움", kind: "어떤 대처가 효과가 있는가" } as const;
 const signal = new AbortController().signal;
 
 describe("다섯 걸음", () => {
@@ -422,7 +427,9 @@ describe("다섯 걸음", () => {
     const { record, exitKind } = await runResearch(s.deps, JOB, signal);
     expect(exitKind).toBeUndefined();
     expect(record).toMatchObject({ result: "empty", dropped: ["claude"] });
-    expect(researchedRecently([record], topicKey(JOB.domain, JOB.topic), new Date())).toBe(true);
+    expect(
+      researchedRecently([record], topicKey(JOB.domain, JOB.topic, JOB.kind), new Date()),
+    ).toBe(true);
   });
   it("제한 시간: 딸린 프로세스까지 남지 않고 timeout 으로 적힌다", async () => {
     const s = setup(["hang_tree"], { timeoutMs: 3_000 });
@@ -456,6 +463,138 @@ describe("다섯 걸음", () => {
     b.offer({ redFlag: false, answer, expansion });
     expect((await b.runOne(signal)).ran).toBe(false);
     expect(s.fake.seen()).toHaveLength(1);
+  });
+});
+
+describe("빈칸 판정", () => {
+  const MARK = "합성표지문장은밖으로나가지않아요";
+  const expansion = { domains: ["sleep"], topic: "잠들기 어려움" };
+  const ROWS = ["SYN-IV-01: 실천 대상 합성 / 방법 합성"];
+  const answer = goodAnswer({
+    tryNow: [{ action: "정해요", basis: "SYN-IV-01" }],
+    limits: MARK,
+  });
+  const judge = (gap: boolean, kind = "얼마나 잦으면 문제인가") => json({ gap, kind });
+  const offer = (r: Researcher) => {
+    r.offer({ redFlag: false, answer, expansion, dbRows: ROWS });
+  };
+
+  it("gap=true 면 그 종류로 찾고, 한계 줄은 판정 호출 밖 어디에도 없다", async () => {
+    const s = setup([judge(true), search([URL_A]), pick([QUOTE]), json({ pass: true })]);
+    const r = createResearcher(s.deps);
+    offer(r);
+    expect((await r.runOne(signal)).ran).toBe(true);
+    const [j, ...rest] = s.fake.seen();
+    expect(j?.args[j.args.indexOf("--tools") + 1]).toBe("");
+    expect(j?.args).not.toContain("--allowedTools");
+    expect(j?.env).toEqual({
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    });
+    expect(j?.stdin).toContain(MARK);
+    expect(j?.stdin).toContain(ROWS[0]);
+    expect(rest).toHaveLength(3);
+    expect(rest[0]?.stdin).toContain("찾는 것: 얼마나 잦으면 문제인가");
+    expect(JSON.stringify(rest)).not.toContain(MARK);
+    const [record] = readRecords(s.dir);
+    expect(record?.gap).toBe("얼마나 잦으면 문제인가");
+    expect(JSON.stringify([record, s.logs])).not.toContain(MARK);
+    expect(readFileSync(s.deps.digestPath, "utf8")).not.toContain(MARK);
+    const line = s.logs.find((l) => l.fields?.step === "judge");
+    expect(Object.keys(line?.fields ?? {}).sort()).toEqual(["code", "ms", "step"]);
+  });
+  it("빈칸 아님·목록 밖·형식 오류·호출 실패는 조사하지 않고 코드만 남긴다", async () => {
+    for (const [step, code] of [
+      [judge(false), "no_gap"],
+      [judge(true, "다른 물음"), "judge_invalid"],
+      [json({ gap: "yes" }), "judge_invalid"],
+      ["stderr:Something unexpected happened", "judge_failed"],
+    ] as const) {
+      const s = setup([step]);
+      const r = createResearcher(s.deps);
+      offer(r);
+      expect(await r.runOne(signal)).toEqual({ ran: true, authFailed: false });
+      expect(s.fake.seen()).toHaveLength(1);
+      expect(readdirSync(s.dir)).toEqual([]);
+      expect(s.logs.map((l) => l.fields?.code)).toEqual([code]);
+    }
+  });
+  it("로그인 만료는 알리고, 사용량 한도면 그날 판정도 멈춘다", async () => {
+    const auth = setup(["stderr:Invalid API key · Please run /login"]);
+    const a = createResearcher(auth.deps);
+    offer(a);
+    expect((await a.runOne(signal)).authFailed).toBe(true);
+    const limit = setup(["stderr:Claude AI usage limit reached|1763600000"]);
+    const b = createResearcher(limit.deps);
+    offer(b);
+    await b.runOne(signal);
+    offer(b);
+    expect((await b.runOne(signal)).ran).toBe(false);
+    expect(limit.fake.seen()).toHaveLength(1);
+  });
+  it("30일 규칙은 종류까지 같을 때만 걸린다", async () => {
+    const s = setup([
+      judge(true),
+      search([]),
+      judge(true),
+      judge(true, "이 나이에 흔한가"),
+      search([]),
+    ]);
+    const r = createResearcher(s.deps);
+    for (let i = 0; i < 3; i++) {
+      offer(r);
+      await r.runOne(signal);
+    }
+    expect(s.fake.seen()).toHaveLength(5);
+    expect(
+      readRecords(s.dir)
+        .map((x) => x.gap)
+        .sort(),
+    ).toEqual(["얼마나 잦으면 문제인가", "이 나이에 흔한가"].sort());
+  });
+  it("하루 상한이거나 다섯 종류를 모두 조사한 주제면 판정도 부르지 않는다", async () => {
+    const capped = setup([], { dailyMax: 0 });
+    const a = createResearcher(capped.deps);
+    offer(a);
+    expect((await a.runOne(signal)).ran).toBe(false);
+    expect(capped.fake.seen()).toHaveLength(0);
+    const full = setup([]);
+    GAP_KINDS.forEach((gap, i) => {
+      writeRecord(
+        full.dir,
+        rec({
+          id: `k${String(i)}`,
+          gap,
+          createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+        }),
+      );
+    });
+    const b = createResearcher(full.deps);
+    offer(b);
+    expect((await b.runOne(signal)).ran).toBe(false);
+    expect(full.fake.seen()).toHaveLength(0);
+  });
+  it("합성 자료의 실제 묶음에서 근거 DB 행만 뽑는다", async () => {
+    const fx = makeFixture(process.env.PYTHON_BIN ?? "python");
+    try {
+      const { pack } = await buildPack(
+        {
+          pythonBin: process.env.PYTHON_BIN ?? "python",
+          dataDir: fx.dataDir,
+          ingestRoot: fx.ingestRoot,
+          cacheDir: join(fx.root, "cache"),
+        },
+        SYNTHETIC_QUESTION,
+      );
+      const rows = evidenceRows(pack);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row).toMatch(/^(INT|SYN-(IV|NM|CL))-[\w-]+: (실천|월령 규준|연구 주장)/);
+        expect(row).not.toMatch(/ \/ (한계|금기|말할 수 없는 것) |note:|checkup:/);
+      }
+    } finally {
+      rmSync(fx.root, { recursive: true, force: true });
+    }
   });
 });
 

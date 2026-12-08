@@ -41,6 +41,33 @@ export function checkTopic(topic: string, denylist: readonly string[] | null): s
   return bad || hasForbiddenWord(t) ? "" : t;
 }
 
+// ── 판정에 넘길 근거 DB 행 ──────────────────────────────────
+
+const EVIDENCE_HEAD = "## B-2. 행동 근거 DB";
+const EVIDENCE_LINE = /^- \[ref: ([^\]]+)\] (.*)$/;
+const CAVEATS = / \/ (?:한계|금기|말할 수 없는 것) /;
+const TITLE_PART = 100;
+
+/** 근거 묶음(context.py)의 근거 DB 구역에서만 `ref: 짧은 제목` 을 뽑는다. 가족 기록·가이드 구역은 읽지 않는다. */
+export function evidenceRows(pack: string): string[] {
+  const lines = pack.split("\n");
+  const head = lines.findIndex((l) => l.startsWith(EVIDENCE_HEAD));
+  if (head < 0) return [];
+  const rows: string[] = [];
+  for (const line of lines.slice(head + 1)) {
+    if (line.startsWith("## ")) break;
+    const m = EVIDENCE_LINE.exec(line);
+    if (!m) continue;
+    const [, ref = "", text = ""] = m;
+    const title = (text.split(CAVEATS)[0] ?? "")
+      .split(" / ")
+      .map((p) => p.slice(0, TITLE_PART))
+      .join(" / ");
+    rows.push(`${ref}: ${title}`);
+  }
+  return rows;
+}
+
 // ── 본문 뽑기 ───────────────────────────────────────────────
 
 const NAMED: Record<string, string> = {
