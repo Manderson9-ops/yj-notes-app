@@ -3,7 +3,12 @@
 // 모델 호출 전에 코드로 먼저 걸러 검토 한 판을 아낀다.
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { checkLevelTemplate, checkSpecialist, LEVEL_TEMPLATES } from "../../shared/ask-levels.ts";
-import { FollowupSchema, GENERAL_BASIS, type Followup } from "../../shared/ask-schema.ts";
+import {
+  ASK_LIMITS,
+  FollowupSchema,
+  GENERAL_BASIS,
+  type Followup,
+} from "../../shared/ask-schema.ts";
 import {
   answerSchema,
   ISSUE_CATEGORIES,
@@ -44,6 +49,27 @@ export interface PackInfo {
   family?: FamilyInfo | undefined;
   /** 다시 답변이면 이유 선택지와 이전 답의 해 볼 것. */
   reask?: ReaskInfo | undefined;
+  /** 「새로 찾은 자료(사람 확인 전)」 구역의 ref(구역을 붙였을 때만). */
+  research?: string[] | undefined;
+}
+
+export const UNCHECKED_PREFIX = "확인 전 자료:";
+
+/** 확인 전 자료는 해 볼 것의 근거가 되지 않고(「일반 권고」), 인용한 point 에는 확인 전임을 드러낸다. */
+export function markResearch(answer: Answer, research: readonly string[] | undefined): Answer {
+  if (!research || research.length === 0) return answer;
+  const unchecked = new Set(research);
+  return {
+    ...answer,
+    evidence: answer.evidence.map((e) =>
+      unchecked.has(e.ref.trim()) && !e.point.startsWith(UNCHECKED_PREFIX)
+        ? { ...e, point: `${UNCHECKED_PREFIX} ${e.point}`.slice(0, ASK_LIMITS.point) }
+        : e,
+    ),
+    tryNow: answer.tryNow.map((t) =>
+      unchecked.has(t.basis.trim()) ? { ...t, basis: GENERAL_BASIS } : t,
+    ),
+  };
 }
 
 export interface Severity {
@@ -127,7 +153,8 @@ const LOG_HEDGE =
 export const DINNER_FACT = "저녁 식사 기록표를 쓰고 있어요";
 const MONTH_MS = 30.4375 * 24 * 3600 * 1000;
 /** summary·levelReason 의 질환·병 낱말(위급 질문 제외). 병원은 해당하지 않는다. */
-const ILLNESS = /질환|(?:^|[^가-힣])병(?:이|을|에|은|는|도|일|인|으로|명|증|리|세|$|[^가-힣])/;
+export const ILLNESS =
+  /질환|(?:^|[^가-힣])병(?:이|을|에|은|는|도|일|인|으로|명|증|리|세|$|[^가-힣])/;
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** 119 안내에 처치를 미루는 말(구체 처치 동사가 없을 때만 문제). */
 const DEFER_119 = /119[^.。\n]*안내(?:에|를)\s*따/;
@@ -299,11 +326,14 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   // 축 꼬리표는 지우고, levelTitle 은 정규 문구로 고정하며, 해 볼 것이 틀의 최대 개수를 넘으면 앞쪽만 남긴다.
   const stripped = stripAxisTags(parsed.data);
   const maxTry = LEVEL_TEMPLATES[stripped.level]?.tryNow[1] ?? stripped.tryNow.length;
-  const answer: Answer = {
-    ...stripped,
-    levelTitle: stripped.kind === "not_behavior" ? "" : levelTitle(stripped.level),
-    tryNow: stripped.tryNow.slice(0, maxTry),
-  };
+  const answer: Answer = markResearch(
+    {
+      ...stripped,
+      levelTitle: stripped.kind === "not_behavior" ? "" : levelTitle(stripped.level),
+      tryNow: stripped.tryNow.slice(0, maxTry),
+    },
+    info.research,
+  );
   const strings = collectStrings(answer);
   const refs = new Set(info.refs);
 

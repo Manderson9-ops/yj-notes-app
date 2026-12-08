@@ -210,7 +210,7 @@ export interface EvalIo {
 }
 
 const USAGE = [
-  "사용: ask-worker:eval -- --set <golden.jsonl> --out <결과 폴더> [--runs 2] [--limit N] [--save-answers] [--review-model <모델>] [--history <json>] [--reask <json>]",
+  "사용: ask-worker:eval -- --set <golden.jsonl> --out <결과 폴더> [--runs 2] [--limit N] [--save-answers] [--review-model <모델>] [--history <json>] [--reask <json>] [--research <합성 임시 근거 폴더>]",
   "      ask-worker:eval -- --set <golden.jsonl> --out <결과 폴더> --thread <json> [--prompt followup] [위 옵션]   (멀티턴: 골든 한 줄 = 그 대화 뒤의 후속 질문)",
   "      ask-worker:eval -- --review-only <answers 파일|폴더> --out <결과 폴더> [--review-model <모델>] [--score] [--prompt followup]",
 ].join("\n");
@@ -305,6 +305,9 @@ async function runFull(args: string[], setPath: string, outDir: string, c: RunCt
   const historyPath = opt(args, "--history");
   const reaskPath = opt(args, "--reask");
   const threadPath = opt(args, "--thread");
+  // 합성 임시 근거 폴더(T-G1). 없으면 worker.env 값과 무관하게 임시 근거를 읽지 않는다.
+  const researchPath = opt(args, "--research");
+  if (researchPath) assertOutsideRepo(researchPath);
   if (historyPath) assertOutsideRepo(historyPath);
   if (reaskPath) assertOutsideRepo(reaskPath);
   if (threadPath) assertOutsideRepo(threadPath);
@@ -330,6 +333,7 @@ async function runFull(args: string[], setPath: string, outDir: string, c: RunCt
       c.cfg,
       { dataDir: c.cfg.dataDir, cacheDir: join(c.cfg.home, "cache") },
       history ? () => Promise.resolve(history) : undefined,
+      researchPath,
     );
   const deps: PipelineDeps = {
     ...base,

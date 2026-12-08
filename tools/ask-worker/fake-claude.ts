@@ -5,8 +5,11 @@
 //   "is_error:<문구>"      종료 코드 0, 오류 봉투 {is_error:true, result:<문구>}
 //   "exit_envelope:<문구>" 종료 코드 1, stdout 에 오류 봉투(stderr 없음)
 //   "hang"                끝나지 않음(시간 초과 시험)
+//   "json:<JSON>"         성공 봉투(structured_output = 그 JSON)
+//   "stream:<JSON>"       stream-json 출력: {queries:[…], output:…} 를 WebSearch 도구 호출 줄과 result 줄로
+//   "hang_tree"           손자 프로세스를 띄우고 둘 다 끝나지 않음(손자 pid 는 childPid() 로 읽는다)
 //   "early_exit"          stdin 을 기다리지 않고 곧바로 종료 코드 1(실제 CLI 는 3초 안에 stdin 이 없으면 이렇게 끝난다)
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,6 +28,10 @@ export interface FakeClaude {
   setPlan: (steps: string[]) => void;
   /** 지금까지 실행된 단계(호출 순서). */
   calls: () => string[];
+  /** 호출별 인자·표준 입력·환경변수(순서대로). */
+  seen: () => { args: string[]; stdin: string; env: Record<string, string> }[];
+  /** hang_tree 가 띄운 손자 pid(아직 없으면 0). */
+  childPid: () => number;
 }
 
 export function makeFakeClaude(): FakeClaude {
@@ -32,11 +39,15 @@ export function makeFakeClaude(): FakeClaude {
   const plan = join(home, "plan.json");
   const calls = join(home, "calls.json");
   const script = join(home, "fake.mjs");
+  const seen = join(home, "seen.json");
+  const pid = join(home, "child.pid");
+  writeFileSync(seen, "[]");
   writeFileSync(plan, "[]");
   writeFileSync(calls, "[]");
   writeFileSync(
     script,
-    `import { readFileSync, writeFileSync } from "node:fs";
+    `import { spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 const plan = JSON.parse(readFileSync(${JSON.stringify(plan)}, "utf8"));
 const step = plan.shift() ?? "ok";
 writeFileSync(${JSON.stringify(plan)}, JSON.stringify(plan));
@@ -47,9 +58,29 @@ const i = step.indexOf(":");
 const kind = i < 0 ? step : step.slice(0, i);
 const text = i < 0 ? "" : step.slice(i + 1);
 if (kind === "early_exit") process.exit(1);
-process.stdin.resume();
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => { input += d; });
+const line = (v) => JSON.stringify(v) + "\\n";
 process.stdin.on("end", () => {
-  if (kind === "ok") {
+  const seen = JSON.parse(readFileSync(${JSON.stringify(seen)}, "utf8"));
+  seen.push({ args: process.argv.slice(2), stdin: input, env: process.env });
+  writeFileSync(${JSON.stringify(seen)}, JSON.stringify(seen));
+  if (kind === "json") {
+    process.stdout.write(line({ structured_output: JSON.parse(text) }), () => process.exit(0));
+  } else if (kind === "stream") {
+    const s = JSON.parse(text);
+    const uses = (s.queries ?? []).map((query) =>
+      line({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query } }] } }));
+    process.stdout.write(uses.join(""), () => {
+      if (s.output === undefined) setInterval(() => {}, 1000);
+      else process.stdout.write(line({ type: "result", structured_output: s.output }), () => process.exit(0));
+    });
+  } else if (kind === "hang_tree") {
+    const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    writeFileSync(${JSON.stringify(pid)}, String(c.pid));
+    setInterval(() => {}, 1000);
+  } else if (kind === "ok") {
     process.stdout.write(JSON.stringify({ structured_output: { ok: true }, modelUsage: { "fake-model": {} } }) + "\\n", () => process.exit(0));
   } else if (kind === "stderr") {
     process.stderr.write(text, () => process.exit(1));
@@ -70,7 +101,15 @@ process.stdin.on("end", () => {
     setPlan: (steps) => {
       writeFileSync(plan, JSON.stringify(steps));
       writeFileSync(calls, "[]");
+      writeFileSync(seen, "[]");
     },
+    seen: () =>
+      JSON.parse(readFileSync(seen, "utf8")) as {
+        args: string[];
+        stdin: string;
+        env: Record<string, string>;
+      }[],
+    childPid: () => (existsSync(pid) ? Number(readFileSync(pid, "utf8")) : 0),
     calls: () => JSON.parse(readFileSync(calls, "utf8")) as string[],
   };
 }

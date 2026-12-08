@@ -16,6 +16,7 @@ import type { CheckIssue } from "./checks.ts";
 import { PackError } from "./pack.ts";
 import type { FollowupResult } from "./followup.ts";
 import { PipelineError, type PipelineHooks, type PipelineResult } from "./pipeline.ts";
+import type { Researcher } from "./research.ts";
 
 export type Processor = (
   q: ClaimedQuestion,
@@ -54,6 +55,8 @@ export interface LoopDeps {
   probeRetryMs?: number;
   /** 일시정지 중 시험 간격(기본 10분). */
   authRetryMs?: number;
+  /** 근거 빈칸 조사(ASK_RESEARCH=1 일 때만). 답 게시 뒤 대기줄에 넣고, claim 이 빈손일 때 한 건씩 돈다. */
+  research?: Researcher;
 }
 
 export const PROBE_RETRY_MS = 60_000;
@@ -176,6 +179,15 @@ export async function handleOne(
       ms: Date.now() - started,
       packTokens: result.packTokens,
     });
+    try {
+      deps.research?.offer({
+        redFlag: q.redFlag,
+        answer: result.answer,
+        expansion: result.expansion,
+      });
+    } catch {
+      log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
+    }
   } catch (e) {
     const code = signal.aborted ? "worker_stopped" : failCodeOf(e);
     netError = e instanceof NetworkError;
@@ -459,7 +471,11 @@ export async function runLoop(deps: LoopDeps, signal: AbortSignal): Promise<void
       continue;
     }
     errors = 0;
-    if (!r.claimed) await deps.sleep(deps.pollMs, signal);
+    if (r.claimed) continue;
+    // 기다리는 질문이 없을 때만 조사 한 건. 끝나면 쉬지 않고 바로 claim 한다(그 사이 온 질문 먼저).
+    const research = await deps.research?.runOne(signal);
+    if (research?.authFailed && deps.probe) await authPause(deps, deps.probe, signal);
+    else if (!research?.ran) await deps.sleep(deps.pollMs, signal);
   }
   deps.log("loop_stop");
 }

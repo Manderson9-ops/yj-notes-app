@@ -48,6 +48,10 @@ export interface ClaudeRequest {
   prompt: string;
   systemPromptFile: string;
   schemaJson: string;
+  /** 근거 빈칸 조사의 찾기 호출만: 도구를 WebSearch 하나로 켠다(그 밖의 호출은 도구 없음). */
+  webSearch?: boolean;
+  /** webSearch 일 때 모델이 검색 도구에 넘긴 검색어(시간 초과로 끝나도 그때까지 것은 불린다). */
+  onQuery?: (query: string) => void;
 }
 
 export interface ClaudeResult {
@@ -63,7 +67,14 @@ export interface RunnerOptions {
   home: string; // ~/.yj-ask
   timeoutMs: number;
   argsPrefix?: string[]; // 시험용(node 로 가짜 claude 스크립트를 돌릴 때)
+  /** 자식 환경(기본 childEnv). */
+  env?: () => NodeJS.ProcessEnv;
+  /** 끝낼 때 딸린 프로세스까지 끝낸다(조사 호출). */
+  killTree?: boolean;
 }
+
+/** 조사 호출 인자의 검색 횟수 상한(--max-turns). */
+export const SEARCH_MAX_TURNS = 6;
 
 const STRIP_ENV = [
   "ANTHROPIC_API_KEY",
@@ -79,7 +90,10 @@ export function claudeArgs(emptyMcp: string, req: ClaudeRequest): string[] {
     "--model",
     req.model ?? "opus",
     "--tools",
-    "",
+    req.webSearch ? "WebSearch" : "",
+    ...(req.webSearch
+      ? ["--allowedTools", "WebSearch", "--max-turns", String(SEARCH_MAX_TURNS), "--verbose"]
+      : []),
     "--strict-mcp-config",
     "--mcp-config",
     emptyMcp,
@@ -87,7 +101,7 @@ export function claudeArgs(emptyMcp: string, req: ClaudeRequest): string[] {
     "",
     "--no-session-persistence",
     "--output-format",
-    "json",
+    req.webSearch ? "stream-json" : "json",
     "--json-schema",
     req.schemaJson,
     "--system-prompt-file",
@@ -147,6 +161,69 @@ export function childEnv(): NodeJS.ProcessEnv {
   ) as NodeJS.ProcessEnv;
 }
 
+const RESEARCH_STRIP_ENV = ["DATA_DIR", "YJ_CHILD_BIRTH_DATE", "CHILD_BIRTH_DATE", "APP_ORIGIN"];
+
+/** 조사 호출 환경: 답 호출에서 뺀 것에 자료 경로·생년월일·앱 주소를 더 빼고, CLAUDE.md·auto memory 를 끈다. */
+export function researchEnv(): NodeJS.ProcessEnv {
+  const base = Object.entries(childEnv()).filter(([k]) => !RESEARCH_STRIP_ENV.includes(k));
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+  return {
+    ...Object.fromEntries(base),
+    CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  } as NodeJS.ProcessEnv;
+}
+
+/** stream-json 한 줄에서 WebSearch 도구에 넘긴 검색어. */
+export function searchQueries(line: string): string[] {
+  try {
+    const e = JSON.parse(line) as { message?: { content?: unknown } };
+    const content = e.message?.content;
+    if (!Array.isArray(content)) return [];
+    return content.flatMap((c: unknown) => {
+      const t = c as { type?: unknown; name?: unknown; input?: { query?: unknown } };
+      return t.type === "tool_use" && t.name === "WebSearch" && typeof t.input?.query === "string"
+        ? [t.input.query]
+        : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** stream-json 출력의 result 줄(없으면 빈 문자열). 이 줄은 json 출력의 봉투와 같은 모양이다. */
+export function streamResultLine(stdout: string): string {
+  const lines = stdout.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i] ?? "";
+    try {
+      if ((JSON.parse(l) as { type?: unknown }).type === "result") return l;
+    } catch {
+      // JSON 이 아닌 줄은 건너뛴다
+    }
+  }
+  return "";
+}
+
+/** 딸린 프로세스까지 끝낸다. Windows 는 taskkill /T, 그 밖은 프로세스 그룹. */
+function killProcessTree(child: ChildProcessWithoutNullStreams): void {
+  if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], {
+      shell: false,
+      windowsHide: true,
+      timeout: 15_000,
+    });
+  } else {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // 이미 끝난 그룹
+    }
+  }
+  child.kill();
+}
+
 /** 분류용 stderr 는 앞 16KB 만 메모리에 둔다(저장·기록하지 않는다). */
 const STDERR_KEEP = 16_000;
 
@@ -156,7 +233,7 @@ export function createClaudeRunner(o: RunnerOptions): ClaudeRunner {
   return async (req, signal) => {
     mkdirSync(work, { recursive: true });
     writeFileSync(emptyMcp, '{"mcpServers":{}}\n');
-    const env = childEnv();
+    const env = (o.env ?? childEnv)();
     /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
     const started = performance.now();
     return await new Promise<ClaudeResult>((resolveRun, reject) => {
@@ -165,14 +242,21 @@ export function createClaudeRunner(o: RunnerOptions): ClaudeRunner {
         env,
         shell: false,
         windowsHide: true,
+        detached: o.killTree === true && process.platform !== "win32",
         stdio: ["pipe", "pipe", "pipe"],
       }) as unknown as ChildProcessWithoutNullStreams;
       /* eslint-enable @typescript-eslint/no-unnecessary-type-assertion */
       const out: Buffer[] = [];
       let size = 0;
       let done = false;
+      const kill = () => {
+        if (o.killTree) killProcessTree(child);
+        else child.kill();
+      };
+      let pending = "";
+      const utf8 = new TextDecoder();
       const onAbort = () => {
-        child.kill();
+        kill();
         finish(() => {
           reject(new ClaudeError("aborted"));
         });
@@ -185,7 +269,7 @@ export function createClaudeRunner(o: RunnerOptions): ClaudeRunner {
         fn();
       }
       const timer = setTimeout(() => {
-        child.kill();
+        kill();
         finish(() => {
           reject(new ClaudeError("timeout"));
         });
@@ -195,11 +279,19 @@ export function createClaudeRunner(o: RunnerOptions): ClaudeRunner {
       child.stdout.on("data", (b: Buffer) => {
         size += b.length;
         if (size > 4_000_000) {
-          child.kill();
+          kill();
           finish(() => {
             reject(new ClaudeError("output_too_large"));
           });
-        } else out.push(b);
+        } else {
+          out.push(b);
+          if (req.webSearch && req.onQuery) {
+            pending += utf8.decode(b, { stream: true });
+            const lines = pending.split("\n");
+            pending = lines.pop() ?? "";
+            for (const line of lines) for (const q of searchQueries(line)) req.onQuery(q);
+          }
+        }
       });
       // 내용은 실패 종류 분류에만 쓰고 버린다(질문·답이 섞일 수 있음)
       const err: Buffer[] = [];
@@ -216,7 +308,8 @@ export function createClaudeRunner(o: RunnerOptions): ClaudeRunner {
       child.stdin.on("error", () => undefined);
       child.on("close", (code) => {
         finish(() => {
-          const stdout = Buffer.concat(out).toString("utf8");
+          const raw = Buffer.concat(out).toString("utf8");
+          const stdout = req.webSearch ? streamResultLine(raw) : raw;
           const errText = Buffer.concat(err).toString("utf8");
           if (code !== 0) {
             reject(

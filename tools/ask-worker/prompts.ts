@@ -18,6 +18,10 @@ export const FOLLOWUP_REVIEW_PROMPT_FILE = join(HERE, "prompts", "review-followu
 export const FOLLOWUP_SCHEMA_FILE = join(HERE, "followup.schema.json");
 /** 시작·해제 시험 호출용(질문 자료 없음, T-Q4a). */
 export const PROBE_PROMPT_FILE = join(HERE, "prompts", "probe.md");
+/** 근거 빈칸 조사(T-G1)의 찾기·고르기·검토 지시. 찾기는 허용 목록 기관 이름을 붙여 쓴다. */
+export const RESEARCH_SEARCH_PROMPT_FILE = join(HERE, "prompts", "research-search.md");
+export const RESEARCH_PICK_PROMPT_FILE = join(HERE, "prompts", "research-pick.md");
+export const RESEARCH_REVIEW_PROMPT_FILE = join(HERE, "prompts", "research-review.md");
 export const ANSWER_SCHEMA_FILE = join(HERE, "answer.schema.json");
 
 export const loadAnswerSchemaJson = (): string =>
