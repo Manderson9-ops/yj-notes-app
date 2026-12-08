@@ -28,6 +28,7 @@ import {
 import type { HistoryItem } from "../../shared/ask-schema.ts";
 import type { Expansion, ExpandResult } from "./expand.ts";
 import type { ResearchSection } from "./research-store.ts";
+import { evidenceRows } from "./research-text.ts";
 import { generatePrompt, reviewPrompt, rewritePrompt, type PromptQuestion } from "./prompts.ts";
 
 export const MAX_REWRITES = 1;
@@ -115,6 +116,8 @@ export interface PipelineResult {
   packTokens: number;
   /** 질문 확장이 성공했을 때의 주제(근거 빈칸 조사가 쓴다). */
   expansion?: { domains: string[]; topic: string };
+  /** 근거 묶음의 근거 DB 행(빈칸 판정이 쓴다). 서버로 보내지 않는다. */
+  dbRows?: string[];
 }
 
 const REVIEW_SCHEMA_JSON = JSON.stringify(REVIEW_JSON_SCHEMA);
@@ -372,7 +375,9 @@ export async function answerQuestion(
       rewritten: rewrites > 0,
       timings,
       packTokens: info.tokens,
-      ...(e ? { expansion: { domains: e.domains, topic: e.topic } } : {}),
+      ...(e
+        ? { expansion: { domains: e.domains, topic: e.topic }, dbRows: evidenceRows(info.pack) }
+        : {}),
     };
   }
 }

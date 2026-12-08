@@ -7,7 +7,17 @@ import { cleanWeb, QUOTE_MAX, researchRef } from "./research-text.ts";
 export const RESEARCH_DIR = "research";
 export const RESEARCH_DIGEST_FILE = "research-digest.json";
 export const REPEAT_DAYS = 30;
-export const GAP_KIND = "어떤 대처가 효과가 있는가";
+/** 빈칸 종류(고정 목록). 판정이 고른 이 값만 검색어에 쓰인다. */
+export const GAP_KINDS = [
+  "어떤 대처가 효과가 있는가",
+  "이 나이에 흔한가",
+  "언제 전문가에게 가야 하나",
+  "얼마나 잦으면 문제인가",
+  "오래 이어지면 어떤 영향이 있나",
+] as const;
+export type GapKind = (typeof GAP_KINDS)[number];
+/** 「일반 권고」로 걸린 조사의 종류(판정 없이). */
+export const GAP_KIND: GapKind = GAP_KINDS[0];
 
 export const DROP_CODES = [
   "not_allowed",
@@ -87,15 +97,15 @@ export function localDay(d: Date): string {
   return `${String(d.getFullYear())}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-export const topicKey = (domain: string, topic: string): string =>
-  `${domain}|${topic.toLowerCase().replace(/\s+/g, " ").trim()}`;
+export const topicKey = (domain: string, topic: string, gap: string): string =>
+  `${domain}|${topic.toLowerCase().replace(/\s+/g, " ").trim()}|${gap}`;
 
 export function startedToday(records: readonly ResearchRecord[], now: Date): number {
   const today = localDay(now);
   return records.filter((r) => localDay(new Date(r.createdAt)) === today).length;
 }
 
-/** 30일 안에 같은 주제를 조사했는가. 못 돈 것(error)과 중간에 꺼진 것(running)은 넣지 않는다. */
+/** 30일 안에 같은 주제·같은 빈칸 종류를 조사했는가. 못 돈 것(error)과 중간에 꺼진 것(running)은 넣지 않는다. */
 export function researchedRecently(
   records: readonly ResearchRecord[],
   key: string,
@@ -106,7 +116,7 @@ export function researchedRecently(
     (r) =>
       r.result !== "error" &&
       r.result !== "running" &&
-      topicKey(r.domain, r.topic) === key &&
+      topicKey(r.domain, r.topic, r.gap) === key &&
       Date.parse(r.createdAt) >= since,
   );
 }
