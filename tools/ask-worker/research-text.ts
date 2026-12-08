@@ -81,16 +81,20 @@ const VOID = new Set("area base br col embed hr img input link meta source track
 /** 길이를 바꾸지 않는 소문자화(영문 태그 이름 찾기용). */
 const lowerAscii = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
+const RAW = /<!--|<(script|style|noscript|template|svg|title)(?![\w:-])/g;
+const RAW_BUT_TITLE = /<!--|<(script|style|noscript|template|svg)(?![\w:-])/g;
+
 /** 주석과 글이 아닌 요소를 버린다. 닫히지 않았으면 나머지를 버린다. */
-function dropRaw(src: string): string {
+function dropRaw(src: string, open = RAW): string {
   const lower = lowerAscii(src);
-  const open = /<!--|<(script|style|noscript|template|svg|title)(?![\w:-])/g;
+  open.lastIndex = 0;
   let out = "";
   let pos = 0;
   for (let m = open.exec(lower); m; m = open.exec(lower)) {
     out += `${src.slice(pos, m.index)} `;
     const close = m[1] ? `</${m[1]}` : "-->";
-    const at = lower.indexOf(close, m.index + m[0].length);
+    // `<!-->` 도 닫힌 주석이다
+    const at = lower.indexOf(close, m.index + (m[1] ? m[0].length : 2));
     const end = at < 0 ? -1 : m[1] ? lower.indexOf(">", at) : at + close.length - 1;
     if (end < 0) return out;
     pos = end + 1;
@@ -99,9 +103,10 @@ function dropRaw(src: string): string {
   return out + src.slice(pos);
 }
 
-export function pageTitle(html: string): string {
+export function pageTitle(source: string): string {
+  const html = dropRaw(source, RAW_BUT_TITLE); // 주석·svg 안의 title 은 문서 제목이 아니다
   const lower = lowerAscii(html);
-  const at = lower.indexOf("<title");
+  const at = lower.search(/<title(?![\w:-])/);
   const from = at < 0 ? -1 : lower.indexOf(">", at);
   const to = from < 0 ? -1 : lower.indexOf("</title", from);
   if (to < 0) return "";
@@ -130,15 +135,21 @@ function* tags(src: string): Generator<Tag> {
       continue;
     }
     let k = head.lastIndex;
+    let prev = "";
     for (; k < src.length; k++) {
-      const c = src[k];
+      const c = src.charAt(k);
       if (c === ">" || c === "<") break;
-      if (c === '"' || c === "'") {
-        k = src.indexOf(c, k + 1);
-        if (k < 0) return;
+      if (prev === "=" && (c === '"' || c === "'")) {
+        const close = src.indexOf(c, k + 1);
+        k = close < 0 ? src.length : close;
       }
+      if (!/\s/.test(c)) prev = c;
     }
-    if (k >= src.length) return;
+    if (k >= src.length) {
+      // 끝까지 닫히지 않은 태그·따옴표: 브라우저처럼 나머지를 보이지 않는 것으로 버린다
+      yield { start: i, end: src.length, closing: false, name: "", attrs: "" };
+      return;
+    }
     if (src[k] === "<") {
       i = k; // 닫히지 않은 `<` 는 글로 둔다
       continue;
@@ -197,19 +208,22 @@ export const QUOTE_MAX = 400;
 
 /** 공백·따옴표·줄표의 모양만 맞춘다. map[i] = 맞춘 글 i번째 글자의 원문 위치. */
 function fold(s: string): { text: string; map: number[] } {
-  let text = "";
+  // 한 글자씩 이어 붙인 문자열을 매번 살피면 긴 문단에서 제곱으로 느려진다
+  const parts: string[] = [];
   const map: number[] = [];
+  let spaced = false;
   for (let i = 0; i < s.length; i++) {
     let c = s.charAt(i);
     if (/\s/.test(c)) c = " ";
     else if (/[\u2018\u2019\u201a\u2032]/.test(c)) c = "'";
     else if (/[\u201c\u201d\u201e\u2033]/.test(c)) c = '"';
     else if (/[\u2010-\u2015\u2212]/.test(c)) c = "-";
-    if (c === " " && text.endsWith(" ")) continue;
-    text += c;
+    if (c === " " && spaced) continue;
+    spaced = c === " ";
+    parts.push(c);
     map.push(i);
   }
-  return { text, map };
+  return { text: parts.join(""), map };
 }
 
 /** 고른 문장이 한 문단 안에 그대로 있으면 **원문 구간**을, 아니면 null. */

@@ -555,6 +555,21 @@ describe("악성 입력", () => {
     cleanWeb("a".repeat(n), 200);
     expect(performance.now() - started).toBeLessThan(8_000);
   });
+  it("긴 문단의 글자 대조도 금방 끝난다", () => {
+    const long = "calm evening routine for children. ".repeat(60_000); // 약 2MB 한 문단
+    const started = performance.now();
+    for (let i = 0; i < 3; i++) matchQuote("this sentence is not in the page at all", [long]);
+    expect(performance.now() - started).toBeLessThan(8_000);
+  });
+  it("닫히지 않은 따옴표·빈 주석·svg 제목", () => {
+    const secret = "<div hidden>SECRET</div>";
+    expect(extractParagraphs(`<p>a</p><a title="x>${secret}<p>b</p>`)).toEqual(["a"]);
+    expect(extractParagraphs(`<a 'x>${secret}</a><p>more '</p>`).join(" ")).not.toContain("SECRET");
+    expect(extractParagraphs("<!-->visible<p>para</p>")).toEqual(["visible", "para"]);
+    expect(
+      pageTitle("<svg><title>icon</title></svg><titlebar>x</titlebar><title>Real</title>"),
+    ).toBe("Real");
+  });
   it("표지는 지운 조각이 붙어도 다시 생기지 않는다", () => {
     for (const s of ["<<>>><웹 본문 끝>>>>>>", "가족_질문_끝>><<<>", "[[ref:ref: INT-1]"])
       expect(cleanWeb(s, 200)).not.toMatch(/<<|>>|\[/);

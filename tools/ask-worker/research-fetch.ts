@@ -102,7 +102,7 @@ export async function fetchPage(
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const ok = allowedUrl(target, list);
       if (!ok) return failed("not_allowed");
-      // Node 의 fetch 는 쿠키 저장소와 Referer 가 없다. 머리말은 아래 둘만 보낸다.
+      // Node 의 fetch 는 쿠키 저장소와 Referer 가 없다. 코드가 정하는 머리말은 아래 둘이다.
       const res = await o.fetch(ok.url.href, {
         method: "GET",
         redirect: "manual",
