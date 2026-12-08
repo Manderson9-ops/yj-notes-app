@@ -1,0 +1,312 @@
+// 근거 빈칸 조사(T-G1)의 글 처리: 주제 문구 검사, 본문 뽑기, 글자 대조, 요약 검사, 화면에 보일 ref. 전부 순수 함수.
+import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
+import { ILLNESS } from "./checks.ts";
+import { clean } from "./family.ts";
+
+// ── 주제 문구 검사(docs/04 §3-3) ─────────────────────────────
+
+const DATE = /\d{4}\s*[-./년]\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}\/\d{1,2}/;
+const LONG_NUMBER = /\d{4,}/;
+const DISEASE =
+  /천식|아토피|폐렴|장염|중이염|뇌전증|간질|증후군|당뇨|심장병|백혈병|수두|독감|코로나|수족구|결막염|비염|틱|autism|asperger|epilepsy/i;
+const ORG = /어린이집|유치원|학교|학원|병원|의원|센터|[가-힣]{1,8}반(?![가-힣])/;
+// 이름이 붙었는지는 가리지 않는다: 호칭 낱말이 있으면 문구를 버린다(놓치는 쪽보다 버리는 쪽).
+const PERSON =
+  /친구|선생|원장|누나|언니|오빠|동생|(?<![가-힣])형(?![가-힣])|[가-힣]{2}형(?![가-힣])|[가-힣]씨(?![가-힣])/;
+
+/** 실명 목록 파일 내용 → 낱말(소문자, 공백 제거). 빈 줄·`#` 줄은 뺀다. */
+export function parseDenylist(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !l.startsWith("#"))
+    .map((l) => l.toLowerCase().replace(/\s+/g, ""));
+}
+
+/**
+ * 검색에 실어도 되는 주제 문구면 정리한 값, 아니면 빈 문자열.
+ * 실명 목록이 없거나 비었으면 항상 빈 문자열(fail closed).
+ */
+export function checkTopic(topic: string, denylist: readonly string[] | null): string {
+  if (!denylist || denylist.length === 0) return "";
+  const t = topic
+    .normalize("NFKC")
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (t === "" || t.length > 40) return "";
+  const packed = t.toLowerCase().replace(/\s+/g, "");
+  if (denylist.some((w) => packed.includes(w))) return "";
+  const bad = [DATE, LONG_NUMBER, DISEASE, ILLNESS, ORG, PERSON].some((re) => re.test(t));
+  return bad || hasForbiddenWord(t) ? "" : t;
+}
+
+// ── 본문 뽑기 ───────────────────────────────────────────────
+
+const NAMED: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  rsquo: "\u2019",
+  lsquo: "\u2018",
+  rdquo: "\u201d",
+  ldquo: "\u201c",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  hellip: "\u2026",
+};
+
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+    if (e.startsWith("#")) {
+      const n = e[1]?.toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : " ";
+    }
+    return NAMED[e.toLowerCase()] ?? m;
+  });
+}
+
+const BLOCK = new Set(
+  "address article aside blockquote body br caption dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section summary table tbody td tfoot th thead title tr ul".split(
+    " ",
+  ),
+);
+const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
+
+// 아래 처리는 모두 입력 길이에 비례한다. 되짚는 정규식은 악성 페이지에서 워커를 몇 분씩 멈춘다(동기 처리라 제한 시간도 못 끊는다).
+
+/** 길이를 바꾸지 않는 소문자화(영문 태그 이름 찾기용). */
+const lowerAscii = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+const RAW = /<!--|<(script|style|noscript|template|svg|title)(?![\w:-])/g;
+const RAW_BUT_TITLE = /<!--|<(script|style|noscript|template|svg)(?![\w:-])/g;
+
+/** 주석과 글이 아닌 요소를 버린다. 닫히지 않았으면 나머지를 버린다. */
+function dropRaw(src: string, open = RAW): string {
+  const lower = lowerAscii(src);
+  open.lastIndex = 0;
+  let out = "";
+  let pos = 0;
+  for (let m = open.exec(lower); m; m = open.exec(lower)) {
+    out += `${src.slice(pos, m.index)} `;
+    const close = m[1] ? `</${m[1]}` : "-->";
+    // `<!-->` 도 닫힌 주석이다
+    const at = lower.indexOf(close, m.index + (m[1] ? m[0].length : 2));
+    const end = at < 0 ? -1 : m[1] ? lower.indexOf(">", at) : at + close.length - 1;
+    if (end < 0) return out;
+    pos = end + 1;
+    open.lastIndex = pos;
+  }
+  return out + src.slice(pos);
+}
+
+export function pageTitle(source: string): string {
+  const html = dropRaw(source, RAW_BUT_TITLE); // 주석·svg 안의 title 은 문서 제목이 아니다
+  const lower = lowerAscii(html);
+  const at = lower.search(/<title(?![\w:-])/);
+  const from = at < 0 ? -1 : lower.indexOf(">", at);
+  const to = from < 0 ? -1 : lower.indexOf("</title", from);
+  if (to < 0) return "";
+  return decodeEntities(html.slice(from + 1, Math.min(to, from + 500)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+interface Tag {
+  start: number;
+  end: number;
+  closing: boolean;
+  name: string;
+  attrs: string;
+}
+
+/** 태그를 앞에서부터 한 번만 훑는다. 따옴표 안의 `>` 는 태그 끝이 아니다. */
+function* tags(src: string): Generator<Tag> {
+  const head = /<(\/?)([a-zA-Z][\w:-]*)/y;
+  let i = src.indexOf("<");
+  while (i >= 0) {
+    head.lastIndex = i;
+    const m = head.exec(src);
+    if (!m) {
+      i = src.indexOf("<", i + 1);
+      continue;
+    }
+    let k = head.lastIndex;
+    let prev = "";
+    for (; k < src.length; k++) {
+      const c = src.charAt(k);
+      if (c === ">" || c === "<") break;
+      if (prev === "=" && (c === '"' || c === "'")) {
+        const close = src.indexOf(c, k + 1);
+        k = close < 0 ? src.length : close;
+      }
+      if (!/\s/.test(c)) prev = c;
+    }
+    if (k >= src.length) {
+      // 끝까지 닫히지 않은 태그·따옴표: 브라우저처럼 나머지를 보이지 않는 것으로 버린다
+      yield { start: i, end: src.length, closing: false, name: "", attrs: "" };
+      return;
+    }
+    if (src[k] === "<") {
+      i = k; // 닫히지 않은 `<` 는 글로 둔다
+      continue;
+    }
+    yield {
+      start: i,
+      end: k + 1,
+      closing: m[1] === "/",
+      name: (m[2] ?? "").toLowerCase(),
+      attrs: src.slice(head.lastIndex, k),
+    };
+    i = src.indexOf("<", k + 1);
+  }
+}
+
+function isHidden(attrs: string): boolean {
+  if (/aria-hidden\s*=\s*["']?true/i.test(attrs)) return true;
+  return /(?:^|\s)hidden(?=\s|=|\/|$)/i.test(attrs.replace(/"[^"]*"|'[^']*'/g, '""'));
+}
+
+/** 보이는 글을 블록 태그에서 문단으로 나눈다. 스크립트·주석·숨긴 요소는 버린다. */
+export function extractParagraphs(html: string): string[] {
+  const src = dropRaw(html);
+  const out: string[] = [];
+  let buf = "";
+  let skip: { name: string; depth: number } | null = null;
+  let last = 0;
+  const flush = () => {
+    const p = decodeEntities(buf).replace(/\s+/g, " ").trim();
+    if (p !== "") out.push(p);
+    buf = "";
+  };
+  for (const t of tags(src)) {
+    if (!skip) buf += src.slice(last, t.start);
+    last = t.end;
+    const selfClosed = VOID.has(t.name) || t.attrs.trimEnd().endsWith("/");
+    if (skip) {
+      if (t.name === skip.name && !selfClosed) {
+        skip.depth += t.closing ? -1 : 1;
+        if (skip.depth === 0) skip = null;
+      }
+      continue;
+    }
+    if (BLOCK.has(t.name)) flush();
+    if (!t.closing && !selfClosed && isHidden(t.attrs)) skip = { name: t.name, depth: 1 };
+  }
+  if (!skip) buf += src.slice(last);
+  flush();
+  return out;
+}
+
+// ── 글자 대조 ───────────────────────────────────────────────
+
+export const QUOTE_MIN = 20;
+export const QUOTE_MAX = 400;
+
+/** 공백·따옴표·줄표의 모양만 맞춘다. map[i] = 맞춘 글 i번째 글자의 원문 위치. */
+function fold(s: string): { text: string; map: number[] } {
+  // 한 글자씩 이어 붙인 문자열을 매번 살피면 긴 문단에서 제곱으로 느려진다
+  const parts: string[] = [];
+  const map: number[] = [];
+  let spaced = false;
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charAt(i);
+    if (/\s/.test(c)) c = " ";
+    else if (/[\u2018\u2019\u201a\u2032]/.test(c)) c = "'";
+    else if (/[\u201c\u201d\u201e\u2033]/.test(c)) c = '"';
+    else if (/[\u2010-\u2015\u2212]/.test(c)) c = "-";
+    if (c === " " && spaced) continue;
+    spaced = c === " ";
+    parts.push(c);
+    map.push(i);
+  }
+  return { text: parts.join(""), map };
+}
+
+// 문장 경계. 조각을 받으면 앞의 부정어가 빠져 뜻이 뒤집힐 수 있다.
+const SENTENCE_BEFORE = /[.!?]["')\]]*\s["'([]*$/;
+const OPENERS_ONLY = /^["'([]*$/;
+const SENTENCE_AFTER = /^[.!?]*["')\]]*(?=\s|$)/;
+const SENTENCE_END = /[.!?]["')\]]*$/;
+const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|approx|Dr|Mr|Mrs|St)\.["')\]]*\s?["'([]*$/i;
+// 경계로 보지 않는 앞 낱말: 안에 마침표가 있는 꼴(U.S., p.m.)과 대문자 한 글자(이름 머리글자)
+const DOTTED_OR_INITIAL = /(?:\p{L}\.\p{L}[\p{L}.]*|(?<![\p{L}\p{N}])\p{Lu})\.["')\]]*\s["'([]*$/u;
+const AROUND = 16;
+
+/** text 의 [at, end) 가 문장 처음에서 시작해 문장 끝에서 끝나면 끝 부호까지의 위치, 아니면 -1. */
+function sentenceEnd(text: string, at: number, end: number): number {
+  const head = text.slice(Math.max(0, at - AROUND), at);
+  const starts =
+    (at <= AROUND && OPENERS_ONLY.test(head)) ||
+    (SENTENCE_BEFORE.test(head) && !ABBREVIATION.test(head) && !DOTTED_OR_INITIAL.test(head));
+  if (!starts) return -1;
+  const tail = SENTENCE_AFTER.exec(text.slice(end, end + AROUND));
+  if (!tail) return -1;
+  const stop = end + tail[0].length;
+  if (stop === text.length) return stop;
+  // 뒤가 소문자·숫자로 이어지면 그 마침표는 줄임말이다(`6 mo. only if …`)
+  if (/^\s*[\p{Ll}\p{N}]/u.test(text.slice(stop, stop + AROUND))) return -1;
+  const last = text.slice(Math.max(0, stop - AROUND), stop);
+  return SENTENCE_END.test(last) && !ABBREVIATION.test(last) ? stop : -1;
+}
+
+/** 고른 글이 한 문단의 온전한 문장(하나 또는 이어진 여럿)이면 **원문 구간**을, 아니면 null. */
+export function matchQuote(candidate: string, paragraphs: readonly string[]): string | null {
+  if (candidate.length > QUOTE_MAX * 4) return null;
+  const needle = fold(candidate.trim())
+    .text.replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (needle.length < QUOTE_MIN || needle.length > QUOTE_MAX) return null;
+  if (/^[a-z]/.test(needle)) return null; // 소문자로 시작하면 문장 중간이다
+  for (const p of paragraphs) {
+    const hay = fold(p);
+    for (
+      let at = hay.text.indexOf(needle);
+      at >= 0;
+      at = hay.text.indexOf(needle, at + needle.length)
+    ) {
+      const stop = sentenceEnd(hay.text, at, at + needle.length);
+      if (stop < 0) continue;
+      const from = hay.map[at] ?? 0;
+      const span = p.slice(from, (hay.map[stop - 1] ?? from) + 1);
+      if (span.length <= QUOTE_MAX) return span;
+    }
+  }
+  return null;
+}
+
+const numbers = (s: string): string[] =>
+  (s.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ""));
+
+/** 요약의 숫자가 모두 인용에 있고 판정 어휘가 없으면 true. */
+export function summaryPasses(summary: string, quotes: readonly string[]): boolean {
+  if (summary.trim() === "" || hasForbiddenWord(summary)) return false;
+  const have = new Set(numbers(quotes.join(" ")));
+  return numbers(summary).every((n) => have.has(n));
+}
+
+// ── 화면에 보일 ref ─────────────────────────────────────────
+
+const EN_JUDGMENT = /disorder|delay|autis|abnormal|disabilit|deficit|impair/i;
+const invisible = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+
+const MARKS: Record<string, string> = { "<": "‹", ">": "›", "[": "(", "]": ")" };
+
+/**
+ * 웹 글을 묶음에 넣기 전 정리: 길이를 먼저 자르고, 표지에 쓰는 글자는 모양이 다른 글자로 바꾼다
+ * (지우면 남은 조각이 붙어 표지가 다시 생긴다). 한 줄, 제어·방향 문자 제거.
+ */
+export function cleanWeb(s: string, max: number): string {
+  const safe = invisible(s.slice(0, max * 2)).replace(/[<>[\]]/g, (c) => MARKS[c] ?? c);
+  return clean(safe, max);
+}
+
+/** 「기관 · 제목」(≤120자). 제목이 비었거나 판정 어휘가 있으면 「안내문 N」. */
+export function researchRef(org: string, title: string, n: number): string {
+  const t = cleanWeb(title, 90);
+  const usable = t !== "" && !hasForbiddenWord(t) && !EN_JUDGMENT.test(t) && !/\d\s*건/.test(t);
+  return `${cleanWeb(org, 40)} · ${usable ? t : `안내문 ${String(n)}`}`.slice(0, 120).trim();
+}

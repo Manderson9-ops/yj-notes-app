@@ -27,6 +27,7 @@ import {
 } from "./family.ts";
 import type { HistoryItem } from "../../shared/ask-schema.ts";
 import type { Expansion, ExpandResult } from "./expand.ts";
+import type { ResearchSection } from "./research-store.ts";
 import { generatePrompt, reviewPrompt, rewritePrompt, type PromptQuestion } from "./prompts.ts";
 
 export const MAX_REWRITES = 1;
@@ -53,6 +54,8 @@ export interface PipelineDeps {
   expand?: (q: PromptQuestion, signal?: AbortSignal) => Promise<ExpandResult>;
   /** 가족 의견(최근 끝난 질문·표·메모). 없거나 실패하면 가족 결과 없이 계속한다. */
   getHistory?: () => Promise<HistoryItem[]>;
+  /** 임시 근거 구역(ASK_RESEARCH_USE=1 일 때만 넘긴다). 후속 짧은 답은 쓰지 않는다. */
+  researchSection?: (q: { domains: readonly string[]; topic: string }) => ResearchSection | null;
   /** prompts/emergency.md 본문. 있으면 위급 질문에 맞는 절을 묶음에 붙인다. */
   emergencyMd?: string;
   systemPromptFile: string;
@@ -110,6 +113,8 @@ export interface PipelineResult {
   rewritten: boolean;
   timings: Record<string, number>;
   packTokens: number;
+  /** 질문 확장이 성공했을 때의 주제(근거 빈칸 조사가 쓴다). */
+  expansion?: { domains: string[]; topic: string };
 }
 
 const REVIEW_SCHEMA_JSON = JSON.stringify(REVIEW_JSON_SCHEMA);
@@ -298,6 +303,19 @@ export async function answerQuestion(
   }
   const threadSection = buildThreadSection(q.thread);
   if (threadSection !== "") promptPack = `${promptPack}\n\n${threadSection}`;
+  // 새로 찾은 자료(사람 확인 전): 위급이 아닐 때만, 기록·근거 구역과 섞지 않고 맨 끝에. 날짜 대조(info.pack)에는 넣지 않는다.
+  if (deps.researchSection && e && !q.redFlag) {
+    let found: ResearchSection | null = null;
+    try {
+      found = deps.researchSection({ domains: e.domains, topic: e.topic });
+    } catch {
+      found = null; // 임시 근거를 못 읽어도 답은 만든다
+    }
+    if (found) {
+      promptPack = `${promptPack}\n\n${found.text}`;
+      info = { ...info, refs: [...info.refs, ...found.refs], research: found.refs };
+    }
+  }
 
   const first = checkAnswer(
     await generate("generate", generatePrompt(promptPack, pq)),
@@ -354,6 +372,7 @@ export async function answerQuestion(
       rewritten: rewrites > 0,
       timings,
       packTokens: info.tokens,
+      ...(e ? { expansion: { domains: e.domains, topic: e.topic } } : {}),
     };
   }
 }

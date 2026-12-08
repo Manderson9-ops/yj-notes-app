@@ -14,6 +14,7 @@
 | `tools/ask-worker/answer.schema.json` | 답변 JSON 스키마(draft 2020-12). 앱의 `shared/ask-schema.ts` 와 같은 내용 |
 | `tools/ask-worker/checks.ts` | 결정적 검사(스키마·금지어·redFlag→10·ref/날짜 실재) |
 | `tools/ask-worker/scheduler.ts` | 작업 스케줄러 등록/삭제/상태 |
+| `tools/ask-worker/research*.ts`, `prompts/research-*.md` | 근거 빈칸 조사(§9): 흐름·받아오기·글 처리·저장 |
 | `tools/ask-worker/eval.ts` | 골든 세트 평가(멀티턴 `--thread`·`--prompt followup` 포함) |
 | `tools/ask-worker/followup.ts` | 후속 짧은 답 파이프라인(T-Q5)·카드 갱신 입력 만들기 |
 | `tools/ask-worker/prompts/followup.md`·`review-followup.md` | 짧은 답 작성 규칙·검토 점검표(감점 범주는 첫 질문과 같은 8종) |
@@ -278,19 +279,19 @@ zerotothree.org | ZERO TO THREE
 ### 9-3. 도는 자리와 제한
 
 - 같은 워커 프로세스의 쉬는 차례에 돈다: claim 이 빈손일 때 대기줄에서 **한 건**을 꺼내 하고, 끝나면 바로 다시 claim 한다. 조사 중 온 질문은 그 한 건이 끝난 뒤 먼저 처리된다.
-- 대기줄은 메모리에만 있다(최대 5건, 넘치면 새 것을 버린다). 워커를 다시 시작하면 사라진다. `--once`·`--dry-run` 은 조사하지 않는다.
+- 대기줄은 메모리에만 있다(최대 5건, 넘치면 새 것을 버린다). 하루 상한·30일 규칙·그날의 사용량 한도에 걸린 대기 건은 버린다(다음 날로 넘기지 않는다). 워커를 다시 시작하면 사라진다. `--once`·`--dry-run` 은 조사하지 않는다.
 - 조사 중에도 60초마다 `ping` 을 보내 앱이 「집 PC 꺼짐」으로 보이지 않게 한다.
 - 제한 시간을 넘기면 claude 프로세스를 **딸린 프로세스까지** 끝내고(Windows 는 `taskkill /T /F`) `timeout` 으로 적는다. 호출은 셸 없이 직접 띄운다.
 - claude 가 `auth` 로 실패하면 지금의 로그인 만료 일시정지로 들어간다(§4, `ASK_AUTH_PAUSE`). `usage_limit`·`overloaded` 면 그날은 더 조사하지 않는다(답에 쓸 한도를 남긴다).
 - **하루 상한**: 그날 시작한 조사 수(결과와 무관)가 `ASK_RESEARCH_DAILY_MAX` 이면 더 하지 않는다. 조사 한 건은 호출 최대 5번(찾기 1 + 출처 2개 × 고르기·검토)이다.
-- **30일 재조사 금지**: 열쇠는 「주제 영역 + 주제 문구(공백 정리·소문자, 검사에 걸렸으면 빈 값)」. 빈손(`찾아봤지만 없음`)과 시간 초과도 넣는다. 로그인 만료·사용량 한도·과부하·네트워크로 못 돈 것은 넣지 않는다.
+- **30일 재조사 금지**: 열쇠는 「주제 영역 + 주제 문구(공백 정리·소문자, 검사에 걸렸으면 빈 값)」. 빈손(`찾아봤지만 없음`)과 시간 초과도 넣는다. 로그인 만료·사용량 한도·과부하·네트워크(받아오기 연결 실패)로 못 돈 것은 넣지 않는다(워커 종료로 끊긴 것도). 그 밖의 `claude` 실패(턴 초과, 출력 모양 틀림 등)는 버린 이유 `claude` 와 함께 `empty` 로 적어 30일 규칙에 넣는다(매일 되풀이해 하루 상한을 쓰지 않게).
 
 ### 9-4. 호출 인자
 
 | 호출 | 답 호출과 다른 점 |
 |---|---|
 | 답·검토·확장(지금) | 바뀌지 않는다(`--tools ""`) |
-| 찾기 | `--tools "WebSearch" --allowedTools "WebSearch"`, `--output-format stream-json --verbose`(검색어를 도구 호출 입력에서 읽는다), `--max-turns 4`(검색 횟수 상한), `--model $ASK_RESEARCH_MODEL` |
+| 찾기 | `--tools "WebSearch" --allowedTools "WebSearch"`, `--output-format stream-json --verbose`(검색어를 도구 호출 입력에서 읽는다), `--max-turns 6`(검색 횟수 상한), `--model $ASK_RESEARCH_MODEL` |
 | 고르기·검토 | `--tools ""`, `--model $ASK_RESEARCH_MODEL` |
 
 그 밖의 플래그(MCP 없음, 설정 없음, 세션 저장 없음, 스키마)는 답 호출과 같다. 세 호출의 환경은 `04` §3-3.
@@ -308,6 +309,7 @@ zerotothree.org | ZERO TO THREE
 | `result` | `running` `found` `empty`(찾아봤지만 없음) `timeout` `error` |
 | `dropped` | 이유 코드: `not_allowed` `fetch_failed` `too_short` `off_topic` `quote_mismatch` `summary_check` `summary_review` `timeout` `claude` |
 | `ms` | 걸음별 걸린 시간 |
+| `firstQuoteMs` | 시작부터 첫 인용이 대조를 통과하기까지(없으면 null) |
 | `hidden` | 선택. 사람이 `true` 로 적으면 묶음에서 뺀다 |
 
 `running` 으로 남은 기록(중간에 꺼짐)은 하루 상한에는 세고 30일 규칙에는 넣지 않는다. 읽을 수 없는(깨진) 기록 파일은 묶음에서 뺀다.

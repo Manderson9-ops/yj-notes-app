@@ -76,6 +76,13 @@ export interface WorkerConfig {
   authPause: boolean;
   /** 워커 로그 보관 일수(기본 14, ASK_LOG_KEEP_DAYS). */
   logKeepDays: number;
+  /** 근거 빈칸 조사(T-G1, docs/12 §9-1). 두 켬 값은 정확히 "1" 일 때만 참. */
+  research: boolean;
+  researchUse: boolean;
+  researchDailyMax: number;
+  researchTimeoutMs: number;
+  researchModel: string;
+  researchAllowlist: string;
   home: string;
 }
 
@@ -101,6 +108,12 @@ export function isModelName(v: string): boolean {
 function num(v: string | undefined, d: number, min: number, max: number): number {
   const n = Number(v);
   return v !== undefined && v !== "" && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
+}
+
+/** 비었으면 기본 경로. */
+function pathOr(v: string | undefined, d: string): string {
+  const t = (v ?? "").trim();
+  return t === "" ? d : t;
 }
 
 export function normalizeOrigin(raw: string): string {
@@ -153,6 +166,12 @@ export function loadConfig(opts: LoadOptions = {}): WorkerConfig {
     followupReviewModel: model(f.ASK_FOLLOWUP_REVIEW_MODEL, "sonnet"),
     authPause: (f.ASK_AUTH_PAUSE ?? "1").trim() !== "0",
     logKeepDays: num(f.ASK_LOG_KEEP_DAYS, 14, 1, 3650),
+    research: (f.ASK_RESEARCH ?? "").trim() === "1",
+    researchUse: (f.ASK_RESEARCH_USE ?? "").trim() === "1",
+    researchDailyMax: Math.floor(num(f.ASK_RESEARCH_DAILY_MAX, 5, 0, 20)),
+    researchTimeoutMs: num(f.ASK_RESEARCH_TIMEOUT_MS, 180_000, 60_000, 300_000),
+    researchModel: model(f.ASK_RESEARCH_MODEL, "opus"),
+    researchAllowlist: pathOr(f.ASK_RESEARCH_ALLOWLIST, join(home, "research-allowlist.txt")),
     home,
   };
 }

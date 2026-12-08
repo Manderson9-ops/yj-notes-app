@@ -45,6 +45,12 @@ const cfg: WorkerConfig = {
   followupReviewModel: "sonnet",
   authPause: true,
   logKeepDays: 14,
+  research: false,
+  researchUse: false,
+  researchDailyMax: 5,
+  researchTimeoutMs: 180_000,
+  researchModel: "opus",
+  researchAllowlist: "",
   home: root,
 };
 const io = { cfg, claudeVersion: "9.9.9 (Claude Code)", now: () => STAMP };

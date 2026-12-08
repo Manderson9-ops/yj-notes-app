@@ -2,15 +2,17 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { AskClient, ClaimedQuestion } from "./client.ts";
 import { createClaudeRunner, createProbe, withExitRetry } from "./claude.ts";
 import { loadConfig } from "./config.ts";
-import { KIND_TEXT, makeFakeClaude, type FakeClaude } from "./fake-claude.ts";
+import { KIND_TEXT, makeFakeClaude, type FakeClaude, removeFakeClaudes } from "./fake-claude.ts";
 import { goodAnswer } from "./fixtures.ts";
 import { abortableSleep, AUTH_RETRY_MS, PROBE_RETRY_MS, runLoop, type LoopDeps } from "./loop.ts";
 import type { PipelineResult } from "./pipeline.ts";
 import { makeProbe } from "./worker.ts";
+
+afterAll(removeFakeClaudes);
 
 const q = (id: number): ClaimedQuestion => ({
   id,

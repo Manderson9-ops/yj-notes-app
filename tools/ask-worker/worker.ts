@@ -3,7 +3,7 @@
 //   node tools/ask-worker/worker.ts --once          (한 건만 claim 해 처리하고 종료)
 //   node tools/ask-worker/worker.ts --once --dry-run  (claim 안 함. 합성 질문 + 합성 픽스처로 파이프라인 시험)
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,11 +16,21 @@ import {
   createClaudeRunner,
   createProbe,
   PROBE_TIMEOUT_MS,
+  researchEnv,
   withExitRetry,
   type ClaudeRunner,
   type Probe,
 } from "./claude.ts";
-import { askHome, loadConfig, type WorkerConfig } from "./config.ts";
+import { askHome, isInside, loadConfig, REPO_ROOT, type WorkerConfig } from "./config.ts";
+import { createResearcher, loadDenylist, searchSystemPrompt, type Researcher } from "./research.ts";
+import { parseAllowlist, type HttpFetch } from "./research-fetch.ts";
+import {
+  buildResearchSection,
+  readRecords,
+  RESEARCH_DIGEST_FILE,
+  RESEARCH_DIR,
+} from "./research-store.ts";
+import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import { createLogger, pruneLogs } from "./logger.ts";
 import { acquireLock } from "./lock.ts";
@@ -35,6 +45,9 @@ import {
   FOLLOWUP_SCHEMA_FILE,
   FOLLOWUP_SYSTEM_PROMPT_FILE,
   PROBE_PROMPT_FILE,
+  RESEARCH_PICK_PROMPT_FILE,
+  RESEARCH_REVIEW_PROMPT_FILE,
+  RESEARCH_SEARCH_PROMPT_FILE,
   REVIEW_PROMPT_FILE,
   SYSTEM_PROMPT_FILE,
 } from "./prompts.ts";
@@ -77,11 +90,73 @@ export function effortEnvPresent(env: NodeJS.ProcessEnv = process.env): boolean 
   return (env.CLAUDE_CODE_EFFORT_LEVEL ?? "") !== "";
 }
 
+/** 임시 근거 폴더는 저장소와 DATA_DIR(봉인된 근거 DB) 밖이어야 한다. */
+export function researchDirAllowed(dir: string, dataDir: string): boolean {
+  return !isInside(dir, REPO_ROOT) && (dataDir === "" || !isInside(dir, dataDir));
+}
+
+/** 조사원(ASK_RESEARCH=1 일 때만). 허용 목록이 없거나 경로가 어긋나면 undefined 와 research_off. */
+export function makeResearcher(
+  cfg: WorkerConfig,
+  o: { log: Logger; ping: () => Promise<void>; fetch?: HttpFetch },
+): Researcher | undefined {
+  if (!cfg.research) return undefined;
+  const dir = join(cfg.home, RESEARCH_DIR);
+  const off = (code: string): void => {
+    o.log("research_off", { code });
+  };
+  if (!researchDirAllowed(dir, cfg.dataDir) || isInside(cfg.researchAllowlist, REPO_ROOT)) {
+    off("bad_path");
+    return undefined;
+  }
+  let listText: string;
+  try {
+    listText = readFileSync(cfg.researchAllowlist, "utf8");
+  } catch {
+    off("no_allowlist");
+    return undefined;
+  }
+  const allow = parseAllowlist(listText);
+  if (allow.allow.length === 0) {
+    off("empty_allowlist");
+    return undefined;
+  }
+  const work = join(cfg.home, "work");
+  mkdirSync(work, { recursive: true });
+  const search = join(work, "research-search-system.md");
+  writeFileSync(
+    search,
+    searchSystemPrompt(readFileSync(RESEARCH_SEARCH_PROMPT_FILE, "utf8"), allow),
+  );
+  return createResearcher({
+    dir,
+    digestPath: join(cfg.home, RESEARCH_DIGEST_FILE),
+    allow,
+    runClaude: createClaudeRunner({
+      bin: cfg.claudeBin,
+      home: cfg.home,
+      timeoutMs: cfg.researchTimeoutMs,
+      env: researchEnv,
+      killTree: true,
+    }),
+    model: cfg.researchModel,
+    prompts: { search, pick: RESEARCH_PICK_PROMPT_FILE, review: RESEARCH_REVIEW_PROMPT_FILE },
+    fetch: o.fetch ?? ((url, init) => fetch(url, init)),
+    timeoutMs: cfg.researchTimeoutMs,
+    dailyMax: cfg.researchDailyMax,
+    denylist: () => loadDenylist(join(cfg.dataDir, ".guard", "denylist.txt")),
+    log: o.log,
+    ping: o.ping,
+  });
+}
+
 export function makePipelineDeps(
   cfg: WorkerConfig,
   pack: { dataDir: string; ingestRoot?: string; cacheDir: string },
   /** 가족 의견 가져오기(없으면 가족 결과 없이 답한다). */
   getHistory?: () => Promise<HistoryItem[]>,
+  /** 임시 근거 폴더(있으면 묶음에 「새로 찾은 자료」 구역을 붙인다). */
+  researchDir?: string,
 ): PipelineDeps {
   const runClaude = makeClaudeRunner(cfg);
   // 질문 확장은 짧은 제한 시간의 빠른 모델 호출(실패해도 확장 없이 계속한다)
@@ -93,6 +168,12 @@ export function makePipelineDeps(
   return {
     runClaude,
     ...(getHistory ? { getHistory } : {}),
+    ...(researchDir && researchDirAllowed(researchDir, pack.dataDir)
+      ? {
+          researchSection: (q: { domains: readonly string[]; topic: string }) =>
+            buildResearchSection(readRecords(researchDir), q),
+        }
+      : {}),
     expand: (q, signal) =>
       expandQuery(
         {
@@ -174,6 +255,7 @@ async function dryRun(args: string[]): Promise<number> {
     cfg,
     { dataDir: fx.dataDir, ingestRoot: fx.ingestRoot, cacheDir },
     history ? () => Promise.resolve(history) : undefined,
+    opt(args, "--research"), // 합성 임시 근거 폴더(없으면 읽지 않는다)
   );
   console.log("dry-run: 합성 질문 + 합성 픽스처 (네트워크·claim 없음)");
   let res;
@@ -235,7 +317,12 @@ export async function main(args: string[]): Promise<number> {
       cfg,
       { dataDir: cfg.dataDir, cacheDir: join(home, "cache") },
       () => history.get(),
+      cfg.researchUse ? join(home, RESEARCH_DIR) : undefined,
     );
+    // --once 는 한 건만 처리하고 끝나므로 조사하지 않는다
+    const research = flag(args, "--once")
+      ? undefined
+      : makeResearcher(cfg, { log, ping: () => client.ping() });
     const probe = makeProbe(cfg);
     const loopDeps: LoopDeps = {
       client,
@@ -254,6 +341,7 @@ export async function main(args: string[]): Promise<number> {
       sleep: abortableSleep,
       pollMs: cfg.pollMs,
       ...(probe ? { probe } : {}),
+      ...(research ? { research } : {}),
     };
     if (flag(args, "--once")) {
       // 루프와 같이 시험 호출이 성공한 뒤에만 claim 한다(로그인 만료면 질문의 시도를 쓰지 않는다)

@@ -1,6 +1,6 @@
 // T-Q4a: 미리 띄우기 벤치 — 채택 판정 규칙과 가짜 claude 로 짧게 한 번 돌린 결과 모양.
-import { describe, expect, it } from "vitest";
-import { makeFakeClaude } from "./fake-claude.ts";
+import { afterAll, describe, expect, it } from "vitest";
+import { makeFakeClaude, removeFakeClaudes } from "./fake-claude.ts";
 import {
   decide,
   median,
@@ -9,6 +9,8 @@ import {
   type Pair,
   type TimedRun,
 } from "./prespawn-bench.ts";
+
+afterAll(removeFakeClaudes);
 
 const t = (mode: "immediate" | "delayed", ms: number, code: number | null = 0): TimedRun => ({
   mode,
