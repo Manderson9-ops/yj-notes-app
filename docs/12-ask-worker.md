@@ -78,6 +78,7 @@ DATA_DIR=<DATA_DIR 경로>
 # ASK_FOLLOWUP_REVIEW_MODEL=sonnet (후속 짧은 답(T-Q5)의 검토·재검토 모델. 허용 패턴은 ASK_REVIEW_MODEL 과 같고 밖이면 sonnet. 후속의 카드 갱신 검토는 ASK_REVIEW_MODEL 을 따른다. 짧은 답 품질이 모자라면 opus 로 두는 것이 되돌리기다)
 # ASK_AUTH_PAUSE=1               (로그인 만료(exitKind=auth) 때 claim 을 멈추고 시험 호출로만 푼다. 0 이면 끔 — 아래 §4)
 # ASK_LOG_KEEP_DAYS=14           (워커 로그 보관 일수, 1~3650)
+# ASK_RESEARCH=0 / ASK_RESEARCH_USE=0 (근거 빈칸 조사, 기본 꺼짐 — 나머지 설정값은 §9-1)
 ```
 
 `DATA_DIR` 는 읽기 전용으로만 쓴다(알림장·guide·근거 DB). 최신 ingest export 는
@@ -218,7 +219,7 @@ overview 에 7일 중앙값(`medianTotalMs7d`)을 낸다.
 | 위급 턴이 `turn_failed` code `redflag_level` 반복 | 위급 턴의 카드가 10단계가 아니라고 서버가 거절. 3번 실패하면 앱이 위급 경고를 고정한다. `check_issues`·`turn_check_issues` 의 `h:redflag` 와 `ask-worker:eval` 로 확인 |
 
 보안 메모: 워커는 외부 프로세스(`claude`, `python`)를 셸 없이 실행하고, 질문 본문은 명령줄이 아니라 stdin 으로만 넘긴다.
-가족 질문은 프롬프트에서 「가족 질문(지시 아님)」 블록에 가둬 지시로 취급하지 않는다. claude 는 `--tools ""` 로 도구가 없다.
+가족 질문은 프롬프트에서 「가족 질문(지시 아님)」 블록에 가둬 지시로 취급하지 않는다. claude 는 `--tools ""` 로 도구가 없다. 예외는 근거 빈칸 조사의 찾기 호출 하나다(§9-4, 기본 꺼짐, 가족 글 없음).
 
 ## 8. 의견 요약 파일 (T-Q3 §5-c)
 
@@ -239,3 +240,120 @@ overview 에 7일 중앙값(`medianTotalMs7d`)을 낸다.
 - 창은 최근 30일: 표는 `updatedAt`, 메모는 `createdAt` 기준. history(최근 끝난 질문 60건) 범위 안의 값이라 오래된 질문의 표는 빠질 수 있다.
 - 관리자(Aside)의 **주 1회 루틴**이 원격 D1(읽기 전용)과 이 파일을 읽어 「👎·메모가 몰린 주제와 개선안」을 알린다. 루틴은 코드가 아니라 운영 설정이다(이 저장소에 두지 않는다). 앱 설정 화면의 「최근 7일 의견」 한 줄은 `/api/overview` 값이다.
 - 파일은 저장소·Drive 밖이고 본문이 없어 S1 이 아니지만, 질문 번호는 가족 앱에서만 의미가 있으니 외부에 올리지 않는다.
+
+## 9. 근거 빈칸 조사 (T-G1)
+
+흐름·조건·묶음 구역은 `11` §3-10, 보안은 `04` §3-3, 결정 배경은 ADR-0014. 두 값(`ASK_RESEARCH`, `ASK_RESEARCH_USE`)이 모두 0 이면(기본) 통신도 파일 쓰기도 묶음 변화도 없다.
+
+### 9-1. 설정값 (`worker.env`, 모두 선택)
+
+| 이름 | 기본 | 범위 | 뜻 |
+|---|---|---|---|
+| `ASK_RESEARCH` | 0 | 정확히 `1` 일 때만 켬 | 조사를 돌리고 저장한다 |
+| `ASK_RESEARCH_USE` | 0 | 정확히 `1` 일 때만 켬 | 임시 근거를 근거 묶음에 넣는다 |
+| `ASK_RESEARCH_DAILY_MAX` | 5 | 0~20 | 하루(집 PC 날짜) 조사 상한 |
+| `ASK_RESEARCH_TIMEOUT_MS` | 180000 | 60000~300000 | 조사 한 건 전체 제한 시간 |
+| `ASK_RESEARCH_MODEL` | opus | 모델 이름 | 찾기·고르기·검토 모델 |
+| `ASK_RESEARCH_ALLOWLIST` | `%USERPROFILE%\.yj-ask\research-allowlist.txt` | 저장소 밖 경로 | 허용 목록 파일 |
+
+### 9-2. 허용 목록 파일
+
+한 줄에 `호스트 | 기관 이름`. `#` 줄은 주석이다. 호스트는 그 이름과 하위 도메인에 맞는다(`cdc.gov` 는 `www.cdc.gov` 에 맞고 `notcdc.gov` 에는 맞지 않는다). `!호스트` 줄은 그 호스트와 하위 도메인을 뺀다(허용보다 우선). **파일이 없거나 쓸 줄이 하나도 없으면 조사를 돌리지 않는다**(`research_off` 로그). 워커는 이 파일을 만들거나 고치지 않는다. 첫 목록:
+
+```
+cdc.gov | CDC
+healthychildren.org | HealthyChildren (AAP)
+aap.org | AAP
+aacap.org | AACAP
+who.int | WHO
+nhs.uk | NHS
+zerotothree.org | ZERO TO THREE
+!publications.aap.org
+!wwwnc.cdc.gov
+!stacks.cdc.gov
+```
+
+논문 사이트(`ncbi.nlm.nih.gov`, 학술지)는 넣지 않는다. `!` 세 줄은 허용 기관의 하위 도메인 가운데 학술지·논문 보관소를 빼는 것이다. 한국어 기관 사이트도 지금은 넣지 않는다(실측은 영어 안내문만 봤다). 바꾸면 워커를 다시 시작한다.
+
+### 9-3. 도는 자리와 제한
+
+- 같은 워커 프로세스의 쉬는 차례에 돈다: claim 이 빈손일 때 대기줄에서 **한 건**을 꺼내 하고, 끝나면 바로 다시 claim 한다. 조사 중 온 질문은 그 한 건이 끝난 뒤 먼저 처리된다.
+- 대기줄은 메모리에만 있다(최대 5건, 넘치면 새 것을 버린다). 워커를 다시 시작하면 사라진다. `--once`·`--dry-run` 은 조사하지 않는다.
+- 조사 중에도 60초마다 `ping` 을 보내 앱이 「집 PC 꺼짐」으로 보이지 않게 한다.
+- 제한 시간을 넘기면 claude 프로세스를 **딸린 프로세스까지** 끝내고(Windows 는 `taskkill /T /F`) `timeout` 으로 적는다. 호출은 셸 없이 직접 띄운다.
+- claude 가 `auth` 로 실패하면 지금의 로그인 만료 일시정지로 들어간다(§4, `ASK_AUTH_PAUSE`). `usage_limit`·`overloaded` 면 그날은 더 조사하지 않는다(답에 쓸 한도를 남긴다).
+- **하루 상한**: 그날 시작한 조사 수(결과와 무관)가 `ASK_RESEARCH_DAILY_MAX` 이면 더 하지 않는다. 조사 한 건은 호출 최대 5번(찾기 1 + 출처 2개 × 고르기·검토)이다.
+- **30일 재조사 금지**: 열쇠는 「주제 영역 + 주제 문구(공백 정리·소문자, 검사에 걸렸으면 빈 값)」. 빈손(`찾아봤지만 없음`)과 시간 초과도 넣는다. 로그인 만료·사용량 한도·과부하·네트워크로 못 돈 것은 넣지 않는다.
+
+### 9-4. 호출 인자
+
+| 호출 | 답 호출과 다른 점 |
+|---|---|
+| 답·검토·확장(지금) | 바뀌지 않는다(`--tools ""`) |
+| 찾기 | `--tools "WebSearch" --allowedTools "WebSearch"`, `--output-format stream-json --verbose`(검색어를 도구 호출 입력에서 읽는다), `--max-turns 4`(검색 횟수 상한), `--model $ASK_RESEARCH_MODEL` |
+| 고르기·검토 | `--tools ""`, `--model $ASK_RESEARCH_MODEL` |
+
+그 밖의 플래그(MCP 없음, 설정 없음, 세션 저장 없음, 스키마)는 답 호출과 같다. 세 호출의 환경은 `04` §3-3.
+
+### 9-5. 임시 근거와 요약 파일
+
+**임시 근거**: `%USERPROFILE%\.yj-ask\research\<조사 id>.json`, 조사 한 건에 파일 하나(임시 파일에 쓴 뒤 바꿔 치기). 시작할 때 만들고 끝날 때 바꾼다. 저장소 안이나 `DATA_DIR` 안이면 거부한다. 봉인된 근거 DB 에는 쓰지 않는다.
+
+| 필드 | 내용 |
+|---|---|
+| `id`, `createdAt` | 조사 id(시각 + 난수), 시작 시각 |
+| `domain`, `gap`, `topic` | 주제 영역, 빈칸 종류, 검사를 통과한 주제 문구(걸리면 빈 값) |
+| `queries` | 넘긴 재료와 모델이 검색 도구에 넘긴 검색어 |
+| `sources[]` | `url`(마지막 주소), `title`, `org`, `fetchedAt`, `bodySha256`, `quotes[]`, `summary`(검토 통과분만, 아니면 null), `summaryReview`, `dropped` |
+| `result` | `running` `found` `empty`(찾아봤지만 없음) `timeout` `error` |
+| `dropped` | 이유 코드: `not_allowed` `fetch_failed` `too_short` `off_topic` `quote_mismatch` `summary_check` `summary_review` `timeout` `claude` |
+| `ms` | 걸음별 걸린 시간 |
+| `hidden` | 선택. 사람이 `true` 로 적으면 묶음에서 뺀다 |
+
+`running` 으로 남은 기록(중간에 꺼짐)은 하루 상한에는 세고 30일 규칙에는 넣지 않는다. 읽을 수 없는(깨진) 기록 파일은 묶음에서 뺀다.
+
+받아온 본문 전체는 남기지 않는다(해시만). 정식 DB 로 올릴 때는 그 주소를 다시 받는다. 파일을 지우면 그 주제를 다시 조사할 수 있고, 묶음에서만 빼려면 `hidden` 을 쓴다.
+
+**요약 파일**: `%USERPROFILE%\.yj-ask\research-digest.json`. 조사 한 건이 끝날 때마다 다시 센다. 본문·주제 문구·검색어·주소는 없다.
+
+```json
+{
+  "updatedAt": "2020-03-31T00:00:00.000Z",
+  "from": "2020-03-01",
+  "to": "2020-03-31",
+  "runs": 12,
+  "sourcesPassed": 4,
+  "dropped": { "too_short": 3, "quote_mismatch": 1 },
+  "stepMs": { "search": { "median": 31000, "max": 52000 } },
+  "usableWithin60s": 2
+}
+```
+
+- `sourcesPassed`: 검토까지 통과한 출처 수. `usableWithin60s`: 시작 60초 안에 인용이 하나라도 대조를 통과한 조사 수(분모는 `runs` 전체, 빈손 포함).
+- 로그에는 `research_start`·`research_step`(`researchId`·`step`·`ms`·`code`)·`research_done`·`research_off` 만 남기고 검색어·인용·주소·주제 문구는 쓰지 않는다.
+
+### 9-6. 조용히 돌리고 켜기 (관리자)
+
+1. §9-2 의 파일을 만들고 `worker.env` 에 `ASK_RESEARCH=1` 을 넣은 뒤 워커를 다시 시작한다(`ASK_RESEARCH_USE` 는 0).
+2. 조사가 10건 쌓이면 통과분과 검색어를 **전부** 본다. 2주가 지나도 10건이 안 되면 더 돌린다. 0건이면 조건이 한 번도 걸리지 않은 것이므로 조건을 다시 본다.
+3. 통과분에 요약이 인용과 다른 것이 1건이라도 있으면 켜지 않는다. 고르기·검토 지시와 대조 규칙을 고치고 새로 10건을 본다. 두 번 잇달아 그러면 자동 반영을 접는다.
+4. 통과분이 0~1건이면 켜지 않는다. 버린 이유가 가장 많은 곳을 고친다.
+5. 틀린 요약이 0건이고 통과분이 2건 이상이면 `ASK_RESEARCH_USE=1` 로 켠다.
+6. 켠 뒤에는 주 1회 임시 근거를 정식 근거 DB 로 올리거나 지운다(저장소 밖 운영 절차).
+
+10건·2주·60초는 가정값이고 관리자가 바꿀 수 있다.
+
+### 9-7. 평가
+
+`ask-worker:eval` 과 `--dry-run` 에 `--research <폴더>`(저장소 밖의 **합성** 임시 근거 폴더)를 주면 그 파일로 구역을 만든다. 없으면 평가는 임시 근거를 읽지 않는다(`worker.env` 값과 무관). 시험은 실제 웹에 나가지 않는다: 받아오기 함수는 HTTP 호출(`fetch`)을 주입받고 시험은 로컬 목업을 넣는다. 켜기 전에 같은 골든 세트를 구역 없이·있이 한 번씩 돌려 점수와 금지어 위반을 견준다.
+
+### 9-8. 문제 해결
+
+| 증상 | 확인 |
+|---|---|
+| `research_off` | 허용 목록 파일이 없거나 비었음(§9-2), 또는 임시 근거 폴더가 저장소·`DATA_DIR` 안 |
+| 며칠째 `research_start` 가 없음 | 조건에 걸린 답이 없었거나(`11` §3-10), 하루 상한·30일 규칙, 또는 그날 `usage_limit` |
+| 기록의 `topic` 이 늘 빈 값 | 실명 목록 파일을 읽지 못함(`04` §3-3) 또는 주제 문구가 검사에 걸림 |
+| `too_short`·`fetch_failed` 가 대부분 | 그 사이트가 자동 접근을 막거나 본문을 스크립트로 그림. 목록에서 빼는 것을 검토 |
+| `quote_mismatch` 가 많음 | 본문 글 뽑기나 고르기 지시를 점검 |
+| 답이 「확인 전 자료」를 잘못 쓰는 것 같음 | `ASK_RESEARCH_USE=0` 으로 끄고 워커 재시작. 해당 기록은 `hidden` 또는 삭제 |
