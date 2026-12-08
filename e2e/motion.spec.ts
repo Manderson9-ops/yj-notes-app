@@ -143,30 +143,39 @@ test("크레용 + 선명하게 보기에서도 저장 끝 표시가 비어 있�
   await expect(page.locator(".done-mark .chip-check")).toBeVisible();
 });
 
-// 하나만 고르는 칩 줄(M36-32): 기본 테마는 고른 칩의 ::before 면이 m-seg 로 한 번 미끄러지고, 크레용은 끝나면 클래스를 거둔다.
+// 하나만 고르는 칩 줄(M36-32): 실제 포인터 클릭으로 골라, 클래스가 붙었다가(기록) 끝나면 거둬지는지 둘 다 본다.
+// 기본 테마는 고른 칩의 ::before 면이 m-seg 로, 크레용은 칩의 crayon-pop 이 끝날 때 거둔다.
 for (const theme of ["basic", "crayon"] as const) {
   test("칩 줄 미끄러짐 (" + theme + ")", async ({ page }) => {
     await openPreview(page, theme);
-    const got = await page.evaluate(async () => {
-      const chip = [...document.querySelectorAll<HTMLElement>(".chip-row .chip")].find(
-        (c) => c.textContent === "전체",
-      );
-      if (!chip) return null;
-      chip.click();
-      await Promise.resolve();
-      await new Promise((r) => requestAnimationFrame(r));
-      const s = getComputedStyle(chip, "::before");
-      return {
-        sliding: chip.closest(".chip-row")?.classList.contains("is-sliding") ?? false,
-        name: s.animationName,
-        count: s.animationIterationCount,
-      };
+    await page.evaluate(() => {
+      const w = window as unknown as { __slid: string[] };
+      w.__slid = [];
+      // 붙였다 바로 거둔 경우도 놓치지 않게 이전 값(oldValue)까지 본다
+      new MutationObserver((rs) => {
+        for (const r of rs) {
+          const el = r.target as HTMLElement;
+          if (el.classList.contains("is-sliding") || r.oldValue?.includes("is-sliding")) {
+            const chip = el.querySelector<HTMLElement>(".chip[aria-pressed='true']");
+            w.__slid.push(chip ? getComputedStyle(chip, "::before").animationName : "?");
+          }
+        }
+      }).observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class"],
+        attributeOldValue: true,
+      });
     });
-    if (theme === "basic") expect(got).toEqual({ sliding: true, name: "m-seg", count: "1" });
-    else {
-      await expect
-        .poll(() => page.evaluate(() => document.querySelectorAll(".chip-row.is-sliding").length))
-        .toBe(0);
+    await page.getByRole("button", { name: "전체", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __slid: string[] }).__slid.length))
+      .toBeGreaterThan(0);
+    if (theme === "basic") {
+      expect(await page.evaluate(() => (window as unknown as { __slid: string[] }).__slid[0])).toBe(
+        "m-seg",
+      );
     }
+    await expect(page.locator(".chip-row.is-sliding")).toHaveCount(0);
   });
 }

@@ -105,7 +105,8 @@
 }
 
 :root[data-contrast="high"] *,
-:root[data-contrast="high"] *::before {
+:root[data-contrast="high"] *::before,
+:root[data-contrast="high"] *::after {
   animation: none !important;
 }
 

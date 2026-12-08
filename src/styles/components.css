@@ -621,7 +621,8 @@ a.card::after {
 }
 
 [data-tone="serious"] *,
-[data-tone="serious"] *::before {
+[data-tone="serious"] *::before,
+[data-tone="serious"] *::after {
   animation: none !important;
 }
 

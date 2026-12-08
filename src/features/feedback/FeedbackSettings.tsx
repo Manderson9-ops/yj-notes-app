@@ -69,26 +69,28 @@ export function FeedbackSettings() {
       ) : list.data.length === 0 ? (
         <p className="meta">{COPY.empty}</p>
       ) : (
-        <FeedbackRows
-          items={list.data}
-          busy={confirm.isPending}
-          stillId={
-            confirm.isPending && confirm.variables.confirm === "still"
-              ? confirm.variables.id
-              : undefined
-          }
-          onConfirm={(id, c) => {
-            setAgain(false);
-            confirm.mutate(
-              { id, confirm: c },
-              {
-                onSuccess: () => {
-                  if (c === "still") setAgain(true);
+        <div className="reveal">
+          <FeedbackRows
+            items={list.data}
+            busy={confirm.isPending}
+            stillId={
+              confirm.isPending && confirm.variables.confirm === "still"
+                ? confirm.variables.id
+                : undefined
+            }
+            onConfirm={(id, c) => {
+              setAgain(false);
+              confirm.mutate(
+                { id, confirm: c },
+                {
+                  onSuccess: () => {
+                    if (c === "still") setAgain(true);
+                  },
                 },
-              },
-            );
-          }}
-        />
+              );
+            }}
+          />
+        </div>
       )}
       <div role="status" data-testid="feedback-again">
         {again && (

@@ -592,6 +592,13 @@ function IntQuestion({
   const [text, setText] = useState(isCustomValue ? String(value) : "");
   const [error, setError] = useState("");
   const [shaking, setShaking] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // 움직임이 꺼진 설정이면 끝 이벤트가 오지 않으니, 흔들림이 시작되지 않았을 때 바로 거둔다
+  useEffect(() => {
+    if (shaking && input.current && getComputedStyle(input.current).animationName === "none") {
+      setShaking(false);
+    }
+  }, [shaking]);
   const unit = field.unit ?? "";
   const step = stepOf(presets);
   // 지금 맞춰 둔 값: 직접 입력 칸의 정수, 없으면 이미 고른 값(T-MO1 M36-36)
@@ -659,6 +666,7 @@ function IntQuestion({
           <label htmlFor="q-int">직접 입력{unit !== "" ? ` (${unit})` : ""}</label>
           <input
             id="q-int"
+            ref={input}
             className={shaking ? "field is-shaking" : "field"}
             onAnimationEnd={() => {
               setShaking(false);
