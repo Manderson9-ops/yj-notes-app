@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -48,8 +49,22 @@ export interface FakeClaude {
   childPid: () => number;
 }
 
+const homes: string[] = [];
+
+/** 이 시험 파일이 만든 가짜 claude 폴더를 지운다(afterAll). */
+export function removeFakeClaudes(): void {
+  for (const home of homes.splice(0)) {
+    try {
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // Windows 에서 막 종료한 프로세스가 아직 잡고 있으면 임시 폴더가 남는다(적힌 값에 비밀 없음)
+    }
+  }
+}
+
 export function makeFakeClaude(): FakeClaude {
   const home = mkdtempSync(join(tmpdir(), "yj-fake-claude-"));
+  homes.push(home);
   const plan = join(home, "plan.json");
   const calls = join(home, "calls.json");
   const script = join(home, "fake.mjs");
@@ -79,7 +94,13 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => { input += d; });
 const line = (v) => JSON.stringify(v) + "\\n";
 process.stdin.on("end", () => {
-  const record = { args: process.argv.slice(2), stdin: input, env: process.env };
+  // 환경은 시험이 대조하는 열쇠만 적는다. 값은 우리가 켜는 두 개만, 나머지는 있음만 표시한다.
+  const env = {};
+  for (const k of ["ASK_WORKER_TOKEN", "DATA_DIR", "YJ_CHILD_BIRTH_DATE", "CHILD_BIRTH_DATE", "APP_ORIGIN"])
+    if (process.env[k] !== undefined) env[k] = "present";
+  for (const k of ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"])
+    if (process.env[k] !== undefined) env[k] = process.env[k];
+  const record = { args: process.argv.slice(2), stdin: input, env };
   writeFileSync(join(${JSON.stringify(seen)}, process.hrtime.bigint() + "-" + process.pid + ".json"), JSON.stringify(record));
   if (kind === "json") {
     process.stdout.write(line({ structured_output: JSON.parse(text) }), () => process.exit(0));

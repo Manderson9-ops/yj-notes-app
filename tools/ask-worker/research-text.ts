@@ -226,21 +226,50 @@ function fold(s: string): { text: string; map: number[] } {
   return { text: parts.join(""), map };
 }
 
-/** 고른 문장이 한 문단 안에 그대로 있으면 **원문 구간**을, 아니면 null. */
+// 문장 경계. 조각을 받으면 앞의 부정어가 빠져 뜻이 뒤집힐 수 있다.
+const SENTENCE_BEFORE = /[.!?]["')\]]*\s["'([]*$/;
+const OPENERS_ONLY = /^["'([]*$/;
+const SENTENCE_AFTER = /^[.!?]*["')\]]*(?=\s|$)/;
+const SENTENCE_END = /[.!?]["')\]]*$/;
+const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|approx|Dr|Mr|Mrs|St)\.["')\]]*\s?["'([]*$/i;
+const AROUND = 16;
+
+/** text 의 [at, end) 가 문장 처음에서 시작해 문장 끝에서 끝나면 끝 부호까지의 위치, 아니면 -1. */
+function sentenceEnd(text: string, at: number, end: number): number {
+  const head = text.slice(Math.max(0, at - AROUND), at);
+  const starts =
+    (at <= AROUND && OPENERS_ONLY.test(head)) ||
+    (SENTENCE_BEFORE.test(head) && !ABBREVIATION.test(head));
+  if (!starts) return -1;
+  const tail = SENTENCE_AFTER.exec(text.slice(end, end + AROUND));
+  if (!tail) return -1;
+  const stop = end + tail[0].length;
+  if (stop === text.length) return stop;
+  const last = text.slice(Math.max(0, stop - AROUND), stop);
+  return SENTENCE_END.test(last) && !ABBREVIATION.test(last) ? stop : -1;
+}
+
+/** 고른 글이 한 문단의 온전한 문장(하나 또는 이어진 여럿)이면 **원문 구간**을, 아니면 null. */
 export function matchQuote(candidate: string, paragraphs: readonly string[]): string | null {
   if (candidate.length > QUOTE_MAX * 4) return null;
   const needle = fold(candidate.trim())
     .text.replace(/^["']+|["']+$/g, "")
     .trim();
   if (needle.length < QUOTE_MIN || needle.length > QUOTE_MAX) return null;
+  if (/^[a-z]/.test(needle)) return null; // 소문자로 시작하면 문장 중간이다
   for (const p of paragraphs) {
     const hay = fold(p);
-    const at = hay.text.indexOf(needle);
-    if (at < 0) continue;
-    const from = hay.map[at] ?? 0;
-    const to = (hay.map[at + needle.length - 1] ?? from) + 1;
-    const span = p.slice(from, to);
-    return span.length > QUOTE_MAX ? null : span;
+    for (
+      let at = hay.text.indexOf(needle);
+      at >= 0;
+      at = hay.text.indexOf(needle, at + needle.length)
+    ) {
+      const stop = sentenceEnd(hay.text, at, at + needle.length);
+      if (stop < 0) continue;
+      const from = hay.map[at] ?? 0;
+      const span = p.slice(from, (hay.map[stop - 1] ?? from) + 1);
+      if (span.length <= QUOTE_MAX) return span;
+    }
   }
   return null;
 }
@@ -258,7 +287,7 @@ export function summaryPasses(summary: string, quotes: readonly string[]): boole
 // ── 화면에 보일 ref ─────────────────────────────────────────
 
 const EN_JUDGMENT = /disorder|delay|autis|abnormal|disabilit|deficit|impair/i;
-const invisible = (s: string): string => s.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+const invisible = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 
 const MARKS: Record<string, string> = { "<": "‹", ">": "›", "[": "(", "]": ")" };
 

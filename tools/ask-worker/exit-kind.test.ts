@@ -1,6 +1,6 @@
 // T-Q4a: 실패 종류 exitKind — 정규식 분류, 가짜 claude 로 세 경로(stderr·is_error 봉투·비정상 종료의 stdout 봉투) × 4종,
 // auth 면 재실행하지 않는 withExitRetry, 시험 호출(시간 상한 → other).
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   classifyExit,
   ClaudeError,
@@ -10,7 +10,9 @@ import {
   withExitRetry,
   type ExitKind,
 } from "./claude.ts";
-import { KIND_TEXT, makeFakeClaude } from "./fake-claude.ts";
+import { KIND_TEXT, makeFakeClaude, removeFakeClaudes } from "./fake-claude.ts";
+
+afterAll(removeFakeClaudes);
 
 const KINDS: ExitKind[] = ["usage_limit", "auth", "overloaded", "other"];
 const req = { prompt: "합성", systemPromptFile: "s.md", schemaJson: "{}" };

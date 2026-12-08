@@ -9,12 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { goodAnswer, PACK, review } from "./fixtures.ts";
 import { checkAnswer } from "./checks.ts";
 import { claudeArgs, createClaudeRunner, researchEnv } from "./claude.ts";
 import { loadConfig, REPO_ROOT } from "./config.ts";
-import { makeFakeClaude, type FakeClaude } from "./fake-claude.ts";
+import { makeFakeClaude, type FakeClaude, removeFakeClaudes } from "./fake-claude.ts";
 import { handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import type { LogFields } from "./logger.ts";
 import { answerQuestion, type PipelineDeps } from "./pipeline.ts";
@@ -47,6 +47,8 @@ import {
   summaryPasses,
 } from "./research-text.ts";
 import { makeResearcher, researchDirAllowed } from "./worker.ts";
+
+afterAll(removeFakeClaudes);
 
 const DENY = ["테스트아이", "교사a"];
 const LIST = parseAllowlist(
@@ -202,6 +204,27 @@ describe("본문·대조·요약·ref", () => {
     expect(matchQuote(QUOTE.replace("many", "all"), paragraphs)).toBeNull();
     expect(matchQuote("calm bedtime", paragraphs)).toBeNull();
   });
+  it("문장 중간에서 시작하거나 끝나는 조각은 버린다(부정어가 빠지면 뜻이 뒤집힌다)", () => {
+    const p = [
+      "Do not give honey to children under 12 months. Offer water with meals instead.",
+      "Avoid juice, e.g. Apple juice at night is not advised. Keep cups small unless a doctor says otherwise.",
+    ];
+    for (const bad of [
+      "give honey to children under 12 months",
+      "Do not give honey to children",
+      "honey to children under 12 months. Offer water with meals instead.",
+      "Apple juice at night is not advised.",
+      "Keep cups small unless a doctor",
+    ])
+      expect(matchQuote(bad, p), bad).toBeNull();
+    expect(matchQuote("Do not give honey to children under 12 months", p)).toBe(
+      "Do not give honey to children under 12 months.",
+    );
+    expect(matchQuote("Offer water with meals instead.", p)).toBe(
+      "Offer water with meals instead.",
+    );
+    expect(matchQuote(p[0] ?? "", p)).toBe(p[0]);
+  });
   it("요약의 숫자·판정 어휘", () => {
     expect(summaryPasses("20분 정도의 일과가 도움이 될 수 있어요", [QUOTE])).toBe(true);
     expect(summaryPasses("30분 일과가 좋아요", [QUOTE])).toBe(false);
@@ -250,6 +273,10 @@ describe("저장·상한·요약 파일·묶음 구역", () => {
     expect(
       buildResearchSection([rec({ domain: "other" })], { domains: [], topic: "x" }),
     ).toBeNull();
+  });
+  it("줄 나눔 문자(U+2028·U+2029)는 ref 와 구역에서 줄을 만들지 않는다", () => {
+    const title = "Sleep\u2028## new heading\u2029tail";
+    expect(researchRef("CDC", title, 1)).not.toMatch(/[\u2028\u2029\n]/);
   });
   it("확인 전 자료는 해 볼 것의 근거가 되지 않고 point 에 표시가 붙는다", () => {
     const ref = "CDC · Bedtime routines";
@@ -373,6 +400,13 @@ describe("다섯 걸음", () => {
     const auth = setup(["stderr:Invalid API key · Please run /login"]);
     const r = await runResearch(auth.deps, JOB, signal);
     expect(r).toMatchObject({ exitKind: "auth", record: { result: "error" } });
+  });
+  it("그 밖의 claude 실패는 「없음」으로 적어 30일 안에 되풀이하지 않는다", async () => {
+    const s = setup(["stderr:Something unexpected happened"]);
+    const { record, exitKind } = await runResearch(s.deps, JOB, signal);
+    expect(exitKind).toBeUndefined();
+    expect(record).toMatchObject({ result: "empty", dropped: ["claude"] });
+    expect(researchedRecently([record], topicKey(JOB.domain, JOB.topic), new Date())).toBe(true);
   });
   it("제한 시간: 딸린 프로세스까지 남지 않고 timeout 으로 적힌다", async () => {
     const s = setup(["hang_tree"], { timeoutMs: 3_000 });

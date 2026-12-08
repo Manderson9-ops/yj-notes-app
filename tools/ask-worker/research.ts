@@ -234,8 +234,8 @@ export async function runResearch(
     if (ctrl.signal.aborted) throw e;
     const kind = e instanceof ClaudeError ? e.exitKind : undefined;
     drop("claude", source);
-    broken = true;
     if (stops(kind)) {
+      broken = true;
       exitKind = kind;
       throw e;
     }
@@ -343,7 +343,8 @@ export async function runResearch(
     for (const c of targets.slice(0, MAX_SOURCES)) await handle(c);
   } catch {
     // 시간 초과·종료·멈춰야 하는 claude 실패. 그때까지 모은 것은 남긴다.
-    if (!deadline.hit) broken = true;
+    // 워커 종료와 위의 claude 실패만 「못 돈 것」이다. 그 밖은 30일 규칙에 넣어 매일 되풀이하지 않는다.
+    if (signal.aborted) broken = true;
   } finally {
     clearTimeout(timer);
     if (beat) clearInterval(beat);
