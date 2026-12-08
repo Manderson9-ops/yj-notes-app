@@ -78,7 +78,7 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
   // T-S1: 자동 업데이트가 안 됐으면 경고 하나로 알린다. 적재 실패 안내와 겹치면 이 배너 하나만 보인다.
   const syncNotice = syncNeedsNotice(data.sync);
   const lastNote = syncLastNote(data.sync, data.range?.to ?? null);
-  // 이 기기에서 아직 열지 않은 새 알림장이면 첫 카드에 점(표시가 없는 기기는 점 없음: src/lib/seen.ts)
+  // 이 기기에서 아직 열지 않은 새 알림장이면 첫 카드에 점(표시가 없는 기기는 점 없음: src/components/motion.tsx 의 markSeen)
   const seen = useSeen();
   const newest = data.recentNotes[0]?.date;
   const unread = seen !== null && newest !== undefined && newest > seen;

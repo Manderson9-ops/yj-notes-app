@@ -28,7 +28,7 @@ export default defineConfig({
             {
               name: "small-shared",
               includeDependenciesRecursively: false,
-              test: /[\\/]src[\\/](components[\\/](Screen|Chip)\.tsx|features[\\/]library[\\/](ScrollRegion|VerifyBadge)\.tsx|lib[\\/]logs[\\/]keys\.ts|lib[\\/]logs[\\/]ids\.ts)$/,
+              test: /[\\/]src[\\/](components[\\/](Screen|Chip|Notice|motion|ChipRadioGroup|notesIcons)\.tsx|lib[\\/](motionCopy|dateFormat)\.ts|features[\\/]feedback[\\/]context\.ts|features[\\/]library[\\/](ScrollRegion|VerifyBadge)\.tsx|lib[\\/]logs[\\/]keys\.ts|lib[\\/]logs[\\/]ids\.ts)$/,
             },
           ],
         },

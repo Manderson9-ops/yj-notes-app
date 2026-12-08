@@ -66,7 +66,12 @@ function ReadBar() {
     update();
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
+    // 목차를 펼치거나 이미지가 늦게 올라와 문서 높이가 바뀌어도 맞춘다
+    const body = document.querySelector(".doc-body");
+    const ro = body ? new ResizeObserver(onScroll) : null;
+    if (body) ro?.observe(body);
     return () => {
+      ro?.disconnect();
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       cancelAnimationFrame(frame);
