@@ -9,7 +9,15 @@
 //   "stream:<JSON>"       stream-json 출력: {queries:[…], output:…} 를 WebSearch 도구 호출 줄과 result 줄로
 //   "hang_tree"           손자 프로세스를 띄우고 둘 다 끝나지 않음(손자 pid 는 childPid() 로 읽는다)
 //   "early_exit"          stdin 을 기다리지 않고 곧바로 종료 코드 1(실제 CLI 는 3초 안에 stdin 이 없으면 이렇게 끝난다)
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,6 +29,12 @@ export const KIND_TEXT = {
   other: "Something unexpected happened",
 } as const;
 
+export interface Seen {
+  args: string[];
+  stdin: string;
+  env: Record<string, string>;
+}
+
 export interface FakeClaude {
   home: string;
   bin: string;
@@ -29,7 +43,7 @@ export interface FakeClaude {
   /** 지금까지 실행된 단계(호출 순서). */
   calls: () => string[];
   /** 호출별 인자·표준 입력·환경변수(순서대로). */
-  seen: () => { args: string[]; stdin: string; env: Record<string, string> }[];
+  seen: () => Seen[];
   /** hang_tree 가 띄운 손자 pid(아직 없으면 0). */
   childPid: () => number;
 }
@@ -39,15 +53,17 @@ export function makeFakeClaude(): FakeClaude {
   const plan = join(home, "plan.json");
   const calls = join(home, "calls.json");
   const script = join(home, "fake.mjs");
-  const seen = join(home, "seen.json");
+  // 호출마다 파일 하나: 동시에 뜬 프로세스가 같은 파일을 읽고 쓰면 깨진 JSON 을 읽고 죽는다
+  const seen = join(home, "seen");
+  mkdirSync(seen);
   const pid = join(home, "child.pid");
-  writeFileSync(seen, "[]");
   writeFileSync(plan, "[]");
   writeFileSync(calls, "[]");
   writeFileSync(
     script,
     `import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 const plan = JSON.parse(readFileSync(${JSON.stringify(plan)}, "utf8"));
 const step = plan.shift() ?? "ok";
 writeFileSync(${JSON.stringify(plan)}, JSON.stringify(plan));
@@ -63,9 +79,8 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => { input += d; });
 const line = (v) => JSON.stringify(v) + "\\n";
 process.stdin.on("end", () => {
-  const seen = JSON.parse(readFileSync(${JSON.stringify(seen)}, "utf8"));
-  seen.push({ args: process.argv.slice(2), stdin: input, env: process.env });
-  writeFileSync(${JSON.stringify(seen)}, JSON.stringify(seen));
+  const record = { args: process.argv.slice(2), stdin: input, env: process.env };
+  writeFileSync(join(${JSON.stringify(seen)}, process.hrtime.bigint() + "-" + process.pid + ".json"), JSON.stringify(record));
   if (kind === "json") {
     process.stdout.write(line({ structured_output: JSON.parse(text) }), () => process.exit(0));
   } else if (kind === "stream") {
@@ -101,14 +116,12 @@ process.stdin.on("end", () => {
     setPlan: (steps) => {
       writeFileSync(plan, JSON.stringify(steps));
       writeFileSync(calls, "[]");
-      writeFileSync(seen, "[]");
+      for (const f of readdirSync(seen)) unlinkSync(join(seen, f));
     },
     seen: () =>
-      JSON.parse(readFileSync(seen, "utf8")) as {
-        args: string[];
-        stdin: string;
-        env: Record<string, string>;
-      }[],
+      readdirSync(seen)
+        .sort()
+        .map((f) => JSON.parse(readFileSync(join(seen, f), "utf8")) as Seen),
     childPid: () => (existsSync(pid) ? Number(readFileSync(pid, "utf8")) : 0),
     calls: () => JSON.parse(readFileSync(calls, "utf8")) as string[],
   };
