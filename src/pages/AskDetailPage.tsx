@@ -45,7 +45,7 @@ function lineOf(status: AskDetail["status"], reasking: boolean): string {
   return `${COPY.reaskLine1} ${COPY.reaskLine2}`;
 }
 
-function Progress({ status, reasking }: { status: AskDetail["status"]; reasking: boolean }) {
+export function Progress({ status, reasking }: { status: AskDetail["status"]; reasking: boolean }) {
   const at = stepIndex(status);
   // 미완료에서 완료로 바뀐 단계만 체크가 그려진다(T-MO1 M36-15): 다시 답변으로 되돌아갔다 끝나도 다시 그려지고, 처음부터 끝나 있던 단계는 그대로 보인다.
   const [prev, setPrev] = useState({ at, status, fresh: [] as number[] });

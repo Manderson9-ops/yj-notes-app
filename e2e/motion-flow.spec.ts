@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // T-MO1b: 실제 화면의 상태 로직(지움 안내 줄·숫자 −/+·진행 단계 체크)을 가짜 API(dev-mock, 합성 자료)로 끝까지 본다.
 test.describe.configure({ timeout: 90_000 });
@@ -7,6 +7,22 @@ async function login(page: Page) {
   await page.goto("/");
   for (const d of "0000") await page.getByRole("button", { name: d, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "홈" })).toBeVisible();
+}
+
+/** 안내 줄이 절 제목 바로 아래, 목록(카드·빈 안내) 위에 있다. */
+async function expectAboveList(section: Locator, text: string) {
+  const got = await section.evaluate((sec, t) => {
+    const kids = [...sec.children];
+    const i = kids.findIndex((k) => k.textContent.includes(t));
+    const line = kids[i];
+    const next = kids[i + 1];
+    return {
+      i,
+      above:
+        line && next ? line.getBoundingClientRect().top < next.getBoundingClientRect().top : false,
+    };
+  }, text);
+  expect(got).toEqual({ i: 1, above: true });
 }
 
 const btn = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -37,10 +53,7 @@ test("기록을 지우면 목록 위에 안내 줄이 뜨고, 다음 누름에 �
   const recent = page.locator('section[aria-labelledby="lg-recent"]');
   const line = recent.getByText("기록을 지웠어요", { exact: true });
   await expect(line).toBeVisible();
-  // 목록 제목 아래, 목록(카드·빈 안내) 위에 있다
-  const box = await line.boundingBox();
-  const head = await page.locator("#lg-recent").boundingBox();
-  expect(box && head && box.y > head.y).toBe(true);
+  await expectAboveList(recent, "기록을 지웠어요");
   await page.getByRole("heading", { level: 1 }).click();
   await expect(line).toBeHidden();
 });
@@ -52,6 +65,7 @@ test("질문을 지우면 질문 목록 위에 안내 줄이 뜬다", async ({ p
   await page.getByRole("dialog").getByRole("button", { name: "지우기" }).click();
   const recent = page.locator('section[aria-labelledby="ask-recent"]');
   await expect(recent.getByText("질문을 지웠어요", { exact: true })).toBeVisible();
+  await expectAboveList(recent, "질문을 지웠어요");
   await page.getByRole("heading", { level: 1 }).click();
   await expect(recent.getByText("질문을 지웠어요", { exact: true })).toBeHidden();
 });
@@ -80,7 +94,9 @@ test("숫자 질문의 −/+ 는 입력칸만 바꾸고 「다음」에서 그 �
   await expect(page.getByText(new RegExp(String(first) + "\\s*분"))).toBeVisible();
 });
 
-test("진행 단계 체크는 미완료에서 완료로 바뀐 때만 그려진다", async ({ page }) => {
+test("진행 중 화면에서 단계가 끝나 가면 체크가 그려진다(바뀐 때만 그리는지는 단위 시험이 본다)", async ({
+  page,
+}) => {
   await login(page);
   await page.addInitScript(() => {
     localStorage.setItem("yj.recorder", "엄마");
@@ -96,9 +112,6 @@ test("진행 단계 체크는 미완료에서 완료로 바뀐 때만 그려진�
     timeout: 30_000,
   });
   await expect(page.getByRole("article", { name: "답변" })).toBeVisible({ timeout: 30_000 });
-  await page.reload();
-  await expect(page.getByRole("article", { name: "답변" })).toBeVisible();
-  await expect(page.locator(".ask-progress > li[data-draw]")).toHaveCount(0);
 });
 
 test("새 알림장 배지가 뜨면 아래 탭 「알림장」 이름 뒤에 「새 알림장 n개」가 붙는다", async ({
@@ -115,3 +128,27 @@ test("새 알림장 배지가 뜨면 아래 탭 「알림장」 이름 뒤에 �
   await tab.click();
   await expect(page.getByRole("heading", { level: 1, name: "알림장" })).toBeVisible();
 });
+
+for (const mode of ["reduce", "high"] as const) {
+  test(
+    "움직임이 꺼진 설정(" + mode + ")에서 틀린 숫자를 넣어도 흔들림 클래스가 남지 않는다",
+    async ({ page }) => {
+      if (mode === "reduce") await page.emulateMedia({ reducedMotion: "reduce" });
+      await login(page);
+      if (mode === "high") {
+        await page.evaluate(() => {
+          document.documentElement.dataset.contrast = "high";
+        });
+      }
+      await page.goto("/logs/new");
+      await btn(page, "저녁 식사").click();
+      await btn(page, "O").click();
+      await btn(page, "달래서 옴").click();
+      await page.getByRole("button", { name: "숫자 늘리기" }).click();
+      await page.getByLabel(/^직접 입력/).fill("999");
+      await btn(page, "다음").click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(page.locator(".field.is-shaking")).toHaveCount(0);
+    },
+  );
+}

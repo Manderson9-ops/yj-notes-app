@@ -24,6 +24,7 @@ export function startSegSlide(): () => void {
     for (const [row, { from, to }] of rows) {
       const chips = Array.from(row.querySelectorAll<HTMLElement>(":scope > .chip"));
       const first = chips[0];
+      if (from && !to) row.classList.remove("is-sliding"); // 선택만 풀린 줄은 미끄러질 곳이 없다
       if (!from || !to || !first || chips.length < 2) continue;
       if (chips.some((c) => c.offsetTop !== first.offsetTop)) continue;
       row.style.setProperty("--seg-dx", `${String(from.offsetLeft - to.offsetLeft)}px`);
