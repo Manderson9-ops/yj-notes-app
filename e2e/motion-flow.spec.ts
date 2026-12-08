@@ -104,10 +104,9 @@ test("진행 중 화면에서 단계가 끝나 가면 체크가 그려진다(바
   await page.goto("/ask");
   await page.getByLabel("궁금한 것").fill("합성 질문: 낮잠 전에 인형을 꼭 안아요");
   await btn(page, "보내기").click();
-  // 처음 그린 화면에서는 어느 단계도 그려지지 않고, 단계가 끝나 가면서 그려진다
+  // 단계가 끝나 가면서 체크가 그려진다(「바뀐 때만」은 AskProgress.test.tsx 가 본다. 목업이 빠르면 첫 확인 전에 그려질 수 있어 0개 단언은 두지 않는다).
   const steps = page.locator(".ask-progress > li");
   await expect(steps.first()).toBeVisible();
-  await expect(page.locator(".ask-progress > li[data-draw]")).toHaveCount(0);
   await expect(page.locator(".ask-progress > li[data-draw]").first()).toBeAttached({
     timeout: 30_000,
   });
@@ -134,13 +133,15 @@ for (const mode of ["reduce", "high"] as const) {
     "움직임이 꺼진 설정(" + mode + ")에서 틀린 숫자를 넣어도 흔들림 클래스가 남지 않는다",
     async ({ page }) => {
       if (mode === "reduce") await page.emulateMedia({ reducedMotion: "reduce" });
-      await login(page);
       if (mode === "high") {
-        await page.evaluate(() => {
-          document.documentElement.dataset.contrast = "high";
+        // 화면을 새로 열면 initContrast() 가 기기 저장값만 읽으므로, 속성이 아니라 저장값을 넣는다.
+        await page.addInitScript(() => {
+          localStorage.setItem("yj.contrast", "high");
         });
       }
+      await login(page);
       await page.goto("/logs/new");
+      if (mode === "high") await expect(page.locator("html")).toHaveAttribute("data-contrast", "high");
       await btn(page, "저녁 식사").click();
       await btn(page, "O").click();
       await btn(page, "달래서 옴").click();
