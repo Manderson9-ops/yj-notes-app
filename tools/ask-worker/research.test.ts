@@ -225,6 +225,22 @@ describe("본문·대조·요약·ref", () => {
     );
     expect(matchQuote(p[0] ?? "", p)).toBe(p[0]);
   });
+  it("목록에 없는 줄임말에서도 조각을 만들지 않는다", () => {
+    const mo = "Give water to infants under 6 mo. only if a doctor tells you to.";
+    expect(matchQuote("Give water to infants under 6 mo.", [mo])).toBeNull();
+    const us = "Only the U.S. Food and Drug Administration says honey is safe after 12 months.";
+    expect(
+      matchQuote("Food and Drug Administration says honey is safe after 12 months.", [us]),
+    ).toBeNull();
+    const initial = "Ask Dr J. Smith about the evening routine for toddlers.";
+    expect(matchQuote("Smith about the evening routine for toddlers.", [initial])).toBeNull();
+    const pm = "We go to bed at 8 p.m. every night.";
+    expect(matchQuote(pm, [pm])).toBe(pm);
+    const two = "Offer water. Do not offer juice at night.";
+    expect(matchQuote("Do not offer juice at night.", [two])).toBe("Do not offer juice at night.");
+    const short = "Please do not rush it. Keep the same order every evening.";
+    expect(matchQuote("Keep the same order every evening.", [short])).not.toBeNull();
+  });
   it("요약의 숫자·판정 어휘", () => {
     expect(summaryPasses("20분 정도의 일과가 도움이 될 수 있어요", [QUOTE])).toBe(true);
     expect(summaryPasses("30분 일과가 좋아요", [QUOTE])).toBe(false);
@@ -394,7 +410,7 @@ describe("다섯 걸음", () => {
     const none = setup([search([])]);
     expect((await runResearch(none.deps, JOB, signal)).record.result).toBe("empty");
   });
-  it("네트워크·claude 실패는 error, auth·usage_limit 는 알린다", async () => {
+  it("네트워크 실패와 로그인 만료는 error, auth·usage_limit 는 알린다", async () => {
     const offline = setup([search([URL_A])], {}, {});
     expect((await runResearch(offline.deps, JOB, signal)).record.result).toBe("error");
     const auth = setup(["stderr:Invalid API key · Please run /login"]);

@@ -232,6 +232,8 @@ const OPENERS_ONLY = /^["'([]*$/;
 const SENTENCE_AFTER = /^[.!?]*["')\]]*(?=\s|$)/;
 const SENTENCE_END = /[.!?]["')\]]*$/;
 const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|approx|Dr|Mr|Mrs|St)\.["')\]]*\s?["'([]*$/i;
+// 경계로 보지 않는 앞 낱말: 안에 마침표가 있는 꼴(U.S., p.m.)과 대문자 한 글자(이름 머리글자)
+const DOTTED_OR_INITIAL = /(?:\p{L}\.\p{L}[\p{L}.]*|(?<![\p{L}\p{N}])\p{Lu})\.["')\]]*\s["'([]*$/u;
 const AROUND = 16;
 
 /** text 의 [at, end) 가 문장 처음에서 시작해 문장 끝에서 끝나면 끝 부호까지의 위치, 아니면 -1. */
@@ -239,12 +241,14 @@ function sentenceEnd(text: string, at: number, end: number): number {
   const head = text.slice(Math.max(0, at - AROUND), at);
   const starts =
     (at <= AROUND && OPENERS_ONLY.test(head)) ||
-    (SENTENCE_BEFORE.test(head) && !ABBREVIATION.test(head));
+    (SENTENCE_BEFORE.test(head) && !ABBREVIATION.test(head) && !DOTTED_OR_INITIAL.test(head));
   if (!starts) return -1;
   const tail = SENTENCE_AFTER.exec(text.slice(end, end + AROUND));
   if (!tail) return -1;
   const stop = end + tail[0].length;
   if (stop === text.length) return stop;
+  // 뒤가 소문자·숫자로 이어지면 그 마침표는 줄임말이다(`6 mo. only if …`)
+  if (/^\s*[\p{Ll}\p{N}]/u.test(text.slice(stop, stop + AROUND))) return -1;
   const last = text.slice(Math.max(0, stop - AROUND), stop);
   return SENTENCE_END.test(last) && !ABBREVIATION.test(last) ? stop : -1;
 }
