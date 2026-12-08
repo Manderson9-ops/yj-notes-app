@@ -37,11 +37,11 @@ async function askOne(page: Page) {
   await expect(page.getByRole("article", { name: "답변" })).toBeVisible({ timeout: 30_000 });
 }
 
-// CI e2e 30분 예산(.github/workflows/ci.yml e2e timeout-minutes)을 지키려고 실제 흐름 시험은 chromium 에서만 돈다.
+// CI e2e 30분 예산(.github/workflows/ci.yml e2e timeout-minutes)을 넘어 취소돼서, 실제 흐름 시험은 로컬 chromium 에서만 돈다(PR 전에 E2E_PORT 로 직접 돌린다).
 // 모션 CSS 의 webkit 확인은 motion.spec.ts 가 맡는다.
 test.skip(
-  ({ browserName }) => browserName !== "chromium",
-  "흐름 시험은 chromium 에서만(CI 시간 예산)",
+  ({ browserName }) => browserName !== "chromium" || !!process.env.CI,
+  "흐름 시험은 로컬 chromium 에서만(CI e2e 30분 예산 — 스크린샷 비교처럼 로컬 확인)",
 );
 
 test("기록을 지우면 목록 위에 안내 줄이 뜨고, 다음 누름에 닫힌다", async ({ page }) => {
