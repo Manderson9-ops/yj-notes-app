@@ -37,6 +37,13 @@ async function askOne(page: Page) {
   await expect(page.getByRole("article", { name: "답변" })).toBeVisible({ timeout: 30_000 });
 }
 
+// CI e2e 30분 예산(.github/workflows/ci.yml e2e timeout-minutes)을 지키려고 실제 흐름 시험은 chromium 에서만 돈다.
+// 모션 CSS 의 webkit 확인은 motion.spec.ts 가 맡는다.
+test.skip(
+  ({ browserName }) => browserName !== "chromium",
+  "흐름 시험은 chromium 에서만(CI 시간 예산)",
+);
+
 test("기록을 지우면 목록 위에 안내 줄이 뜨고, 다음 누름에 닫힌다", async ({ page }) => {
   await login(page);
   await page.goto("/logs/new");
