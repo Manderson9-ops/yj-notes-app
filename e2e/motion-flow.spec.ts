@@ -141,7 +141,8 @@ for (const mode of ["reduce", "high"] as const) {
       }
       await login(page);
       await page.goto("/logs/new");
-      if (mode === "high") await expect(page.locator("html")).toHaveAttribute("data-contrast", "high");
+      if (mode === "high")
+        await expect(page.locator("html")).toHaveAttribute("data-contrast", "high");
       await btn(page, "저녁 식사").click();
       await btn(page, "O").click();
       await btn(page, "달래서 옴").click();
