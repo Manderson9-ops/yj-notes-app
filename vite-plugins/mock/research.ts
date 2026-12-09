@@ -23,7 +23,7 @@ function handle(req: IncomingMessage, ctx: MockContext): void {
   const mode = researchMode(req);
   if (ctx.subPath === "/me" && req.method === "GET") {
     ctx.send(200, {
-      deviceTag: DEVICE_TAG,
+      deviceTag: mode === "off" ? null : DEVICE_TAG,
       admin: mode === "admin",
       enabled: mode !== "off",
     });

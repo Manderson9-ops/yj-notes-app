@@ -65,62 +65,55 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
       )
       .bind(now, RESEARCH_MAX_ATTEMPTS)
       .run();
-    // 질문이 지워졌거나 위급 잠금이 된 가족 요청은 찾지 않고 비어 있음(empty)으로 닫는다.
-    await db
-      .prepare(
-        `UPDATE ask_research SET status = 'none', code = 'empty', lease_until = NULL, updated_at = ?1
-         WHERE ${PICKABLE} AND NOT ${QUESTION_OK}`,
-      )
-      .bind(now)
-      .run();
-
-    // 가장 오래된 한 건을 골라 같은 조건을 다시 건 UPDATE 로 원자적으로 집는다. 0행이면(그사이 다른 claim 이 집음) 한 번 더 한다.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const cand = await db
-        .prepare(`SELECT id FROM ask_research WHERE ${CLAIMABLE} ORDER BY created_at, id LIMIT 1`)
-        .bind(now, RESEARCH_MAX_ATTEMPTS)
-        .first<{ id: number }>();
-      if (!cand) return new Response(null, { status: 204 });
-      const claimed = await db
+    // 한 묶음(트랜잭션) 두 문장: ① 질문이 지워졌거나 위급 잠금이 된 가족 요청은 찾지 않고 gone 으로 닫고,
+    // ② 가장 오래된 한 건을 같은 조건을 다시 건 UPDATE 로 원자적으로 집는다(0행이면 집을 것이 없음).
+    const [, pick] = await db.batch([
+      db
+        .prepare(
+          `UPDATE ask_research SET status = 'none', code = 'gone', lease_until = NULL, updated_at = ?1
+           WHERE source = 'family' AND ${PICKABLE} AND NOT ${QUESTION_OK}`,
+        )
+        .bind(now),
+      db
         .prepare(
           `UPDATE ask_research
            SET status = 'working', lease_until = ?3, attempts = attempts + 1, updated_at = ?1
-           WHERE id = ?4 AND ${CLAIMABLE}
+           WHERE id = (SELECT id FROM ask_research WHERE ${CLAIMABLE} ORDER BY created_at, id LIMIT 1)
+             AND ${CLAIMABLE}
            RETURNING id, source, question_id, domain, source_url`,
         )
-        .bind(now, RESEARCH_MAX_ATTEMPTS, iso(nowMs + RESEARCH_LEASE_MS), cand.id)
-        .first<ClaimedRow>();
-      if (!claimed) continue;
+        .bind(now, RESEARCH_MAX_ATTEMPTS, iso(nowMs + RESEARCH_LEASE_MS)),
+    ]);
+    const claimed = pick?.results[0] as ClaimedRow | undefined;
+    if (!claimed) return new Response(null, { status: 204 });
 
-      if (claimed.source === "admin") {
-        return jsonResponse(
-          200,
-          { id: claimed.id, source: "admin", url: claimed.source_url, domain: claimed.domain },
-          NO_STORE,
-        );
-      }
-      const q = await db
-        .prepare("SELECT id, body FROM ask_question WHERE id = ?1 AND deleted_at IS NULL")
-        .bind(claimed.question_id)
-        .first<{ id: number; body: string }>();
-      if (!q) return new Response(null, { status: 204 });
-      const card = await db
-        .prepare("SELECT answer_json FROM ask_answer WHERE question_id = ?1")
-        .bind(q.id)
-        .first<{ answer_json: string }>();
-      const limits = parseCard(card?.answer_json ?? null)?.limits;
+    if (claimed.source === "admin") {
       return jsonResponse(
         200,
-        {
-          id: claimed.id,
-          source: "family",
-          question: { id: q.id, body: q.body },
-          ...(limits ? { limits } : {}),
-        },
+        { id: claimed.id, source: "admin", url: claimed.source_url, domain: claimed.domain },
         NO_STORE,
       );
     }
-    return new Response(null, { status: 204 });
+    const q = await db
+      .prepare("SELECT id, body FROM ask_question WHERE id = ?1 AND deleted_at IS NULL")
+      .bind(claimed.question_id)
+      .first<{ id: number; body: string }>();
+    if (!q) return new Response(null, { status: 204 });
+    const card = await db
+      .prepare("SELECT answer_json FROM ask_answer WHERE question_id = ?1")
+      .bind(q.id)
+      .first<{ answer_json: string }>();
+    const limits = parseCard(card?.answer_json ?? null)?.limits;
+    return jsonResponse(
+      200,
+      {
+        id: claimed.id,
+        source: "family",
+        question: { id: q.id, body: q.body },
+        ...(limits ? { limits } : {}),
+      },
+      NO_STORE,
+    );
   });
 
   routes.post("/api/worker/research/:id/progress", async (c) => {
@@ -140,7 +133,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
     const rawId = c.req.param("id");
     if (!ID.test(rawId)) return notFound();
     const parsed = ResearchFinishSchema.safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return invalid();
+    if (!parsed.success || parsed.data.code === "gone") return invalid();
     const body = parsed.data;
     // found 가 아니면 출처가 비어 있어야 하고, found 는 출처가 하나는 있어야 한다.
     if (body.code !== "found" && body.sources.length > 0) return invalid();
@@ -231,7 +224,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
     const rows = await db
       .prepare(
         `SELECT id, url, title, org, domain, gap_kind, quotes, decided_at FROM evidence_found
-         WHERE status = 'confirmed' AND moved_at IS NULL ORDER BY id LIMIT ?1`,
+         WHERE status = 'confirmed' AND moved_at IS NULL ORDER BY decided_at DESC, id DESC LIMIT ?1`,
       )
       .bind(RESEARCH_APPROVED_LIMIT)
       .all<{
@@ -264,7 +257,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
         decidedAt: r.decided_at,
       });
     }
-    // 크기 상한: 뒤쪽부터 뺀다(id 오름차순이라 오래 기다린 것이 먼저 남는다).
+    // 크기 상한: 뒤쪽부터 뺀다(결정 시각 내림차순이라 오래된 결정부터 빠지고 방금 확인한 자료가 남는다).
     while (
       items.length > 0 &&
       encoder.encode(JSON.stringify({ enabled: true, items })).byteLength >

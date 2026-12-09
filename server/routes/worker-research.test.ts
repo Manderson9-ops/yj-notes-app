@@ -216,7 +216,7 @@ describe("POST /worker/research/claim", () => {
     });
   });
 
-  it("질문이 지워졌거나 위급 잠금이면 찾지 않고 none/empty 로 닫고 다음 요청을 본다", async () => {
+  it("질문이 지워졌거나 위급 잠금이면 찾지 않고 none/gone 으로 닫고 다음 요청을 본다(한 번 호출로 둘 다)", async () => {
     on();
     const gone = await doneQuestion();
     const locked = await doneQuestion();
@@ -228,9 +228,35 @@ describe("POST /worker/research/claim", () => {
     sql("UPDATE ask_question SET red_lock = 1 WHERE id = ?", locked);
     const res = await w("POST", "/api/worker/research/claim");
     expect((await res.json<{ id: number }>()).id).toBe(c);
-    expect(research(a)).toMatchObject({ status: "none", code: "empty" });
-    expect(research(b)).toMatchObject({ status: "none", code: "empty" });
+    expect(research(a)).toMatchObject({ status: "none", code: "gone", lease_until: null });
+    expect(research(b)).toMatchObject({ status: "none", code: "gone" });
     expect(research(a)?.attempts).toBe(0);
+    expect(research(c)).toMatchObject({ status: "working", attempts: 1 });
+  });
+
+  it("지워진 질문의 대기 요청만 있으면 gone 으로 끝나고 집히지 않는다(204)", async () => {
+    on();
+    const qid = await doneQuestion();
+    const id = insertRequest({ qid });
+    sql("UPDATE ask_question SET deleted_at = ? WHERE id = ?", iso(h.clock.t), qid);
+    expect((await w("POST", "/api/worker/research/claim")).status).toBe(204);
+    expect(research(id)).toMatchObject({ status: "none", code: "gone", attempts: 0 });
+    expect((await w("POST", "/api/worker/research/claim")).status).toBe(204);
+  });
+
+  it("정상 요청은 집히고 gone 으로 바뀌지 않는다", async () => {
+    on();
+    const qid = await doneQuestion();
+    const id = insertRequest({ qid });
+    expect((await w("POST", "/api/worker/research/claim")).status).toBe(200);
+    expect(research(id)).toMatchObject({ status: "working", code: null, attempts: 1 });
+  });
+
+  it("관리자 주소 요청은 질문이 없어도 gone 으로 닫히지 않는다", async () => {
+    on();
+    const id = insertRequest();
+    expect((await w("POST", "/api/worker/research/claim")).status).toBe(200);
+    expect(research(id)?.status).toBe("working");
   });
 
   it("동시에 두 번 불러도 한 건은 한 쪽만 집는다", async () => {
@@ -389,6 +415,7 @@ describe("POST /worker/research/:id/finish", () => {
     expect((await finish(id, { code: "empty", sources: [source()] })).status).toBe(422);
     expect((await finish(id, foundBody([]))).status).toBe(422);
     expect((await finish(id, { code: "bogus", sources: [] })).status).toBe(422);
+    expect((await finish(id, { code: "gone", sources: [] })).status).toBe(422);
     expect((await finish(id, { code: "empty", sources: [], extra: 1 })).status).toBe(422);
     expect((await finish(id, foundBody([source(), source(), source()]))).status).toBe(422);
     expect((await finish(id, foundBody([source({ extra: 1 })]))).status).toBe(422);
@@ -558,9 +585,10 @@ describe("GET /worker/research/approved", () => {
     expect(await res.json()).toEqual({ enabled: false, items: [] });
   });
 
-  it("켜짐: confirmed 이고 moved_at 이 없는 것만 id 오름차순, 요약 없음, decidedAt 포함", async () => {
+  it("켜짐: confirmed 이고 moved_at 이 없는 것만 결정 시각 내림차순(같으면 id 내림차순), 요약 없음, decidedAt 포함", async () => {
     on();
     const a = insertEvidence("confirmed");
+    const tie = insertEvidence("confirmed");
     insertEvidence("unconfirmed");
     insertEvidence("discarded");
     insertEvidence("confirmed", { moved: "2030-02-01T00:00:00.000Z" });
@@ -572,26 +600,56 @@ describe("GET /worker/research/approved", () => {
     expect(text).not.toContain("summary");
     const body = approvedResponseSchema.parse(JSON.parse(text));
     expect(body.enabled).toBe(true);
-    expect(body.items.map((i) => i.id)).toEqual([a, b]);
+    expect(body.items.map((i) => i.id)).toEqual([tie, a, b]);
     expect(body.items[0]).toMatchObject({
       domain: "feeding",
       gapKind: GAP_KINDS[1],
       quotes: ["합성 인용"],
       decidedAt: "2030-01-02T00:00:00.000Z",
     });
-    expect(body.items[1]?.decidedAt).toBeNull();
+    expect(body.items[2]?.decidedAt).toBeNull();
   });
 
-  it("100건까지, 응답 200KB 상한(넘으면 뒤쪽부터 뺀다)", async () => {
+  const decidedAt = (i: number) => iso(Date.UTC(2030, 0, 2) + i * 1000);
+
+  it("결정 시각이 id 순서와 다르면 결정 시각이 최근인 것이 먼저", async () => {
     on();
-    for (let i = 0; i < 105; i++) insertEvidence("confirmed", { quote: "가".repeat(1900) });
+    const newest = insertEvidence("confirmed", { decided: decidedAt(9) });
+    const oldest = insertEvidence("confirmed", { decided: decidedAt(1) });
+    const middle = insertEvidence("confirmed", { decided: decidedAt(5) });
+    const body = await (
+      await w("GET", "/api/worker/research/approved")
+    ).json<{
+      items: { id: number }[];
+    }>();
+    expect(body.items.map((i) => i.id)).toEqual([newest, middle, oldest]);
+  });
+
+  it("101건이면 가장 오래된 결정이 빠지고 가장 최근 결정(id 가 가장 작아도)이 남는다", async () => {
+    on();
+    const latest = insertEvidence("confirmed", { decided: decidedAt(500) });
+    const dropped = insertEvidence("confirmed", { decided: decidedAt(0) });
+    for (let i = 1; i < 100; i++) insertEvidence("confirmed", { decided: decidedAt(i) });
+    const ids = (
+      await (await w("GET", "/api/worker/research/approved")).json<{ items: { id: number }[] }>()
+    ).items.map((i) => i.id);
+    expect(ids).toHaveLength(100);
+    expect(ids[0]).toBe(latest);
+    expect(ids).not.toContain(dropped);
+  });
+
+  it("100건까지, 응답 200KB 상한(넘으면 오래된 결정부터 뺀다)", async () => {
+    on();
+    for (let i = 0; i < 105; i++) {
+      insertEvidence("confirmed", { quote: "가".repeat(1900), decided: decidedAt(i) });
+    }
     const res = await w("GET", "/api/worker/research/approved");
     const text = await res.text();
     expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(200 * 1024);
     const ids = (JSON.parse(text) as { items: { id: number }[] }).items.map((i) => i.id);
     expect(ids.length).toBeGreaterThan(10);
     expect(ids.length).toBeLessThan(100);
-    expect(ids).toEqual(ids.map((_, i) => i + 1));
+    expect(ids).toEqual(ids.map((_, i) => 105 - i));
 
     sql("DELETE FROM evidence_found");
     for (let i = 0; i < 105; i++) insertEvidence("confirmed");

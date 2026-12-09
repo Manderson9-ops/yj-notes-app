@@ -50,6 +50,7 @@ export const NEED_LABELS: Record<NeedStatus, string> = {
 
 export const RESEARCH_STATUSES = ["waiting", "working", "done", "none"] as const;
 export type ResearchStatus = (typeof RESEARCH_STATUSES)[number];
+/** gone = 질문이 지워졌거나 위급 잠금이라 서버가 찾지 않고 닫음(찾아봤지만 없음인 empty 와 다르다). 워커 finish 입력으로는 받지 않는다. */
 export const RESEARCH_CODES = [
   "found",
   "recent",
@@ -58,6 +59,7 @@ export const RESEARCH_CODES = [
   "error",
   "paused",
   "not_allowed",
+  "gone",
 ] as const;
 export type ResearchCode = (typeof RESEARCH_CODES)[number];
 /** 끝난 요청 가운데 status='done' 이 되는 코드. */

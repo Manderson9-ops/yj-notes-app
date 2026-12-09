@@ -193,11 +193,14 @@ export async function researchBlock(
     .all<{ domain: TopicDomain; gap_kind: GapKind; status: NeedStatus }>();
   const found = await db
     .prepare(
-      `SELECT e.id, e.title, e.org, e.url, e.status FROM evidence_found e
+      `SELECT e.id, e.title, e.org, e.url, e.status,
+              e.research_id IN (SELECT r.id FROM ask_research r WHERE r.question_id = ?1) AS own
+       FROM evidence_found e
        WHERE e.status IN ${states}
-         AND (e.research_id IN (SELECT r.id FROM ask_research r WHERE r.question_id = ?1)
-              OR EXISTS (SELECT 1 FROM ask_need n WHERE n.question_id = ?1 AND n.domain = e.domain AND n.gap_kind = e.gap_kind))
-       ORDER BY e.fetched_at DESC, e.id DESC LIMIT ?2`,
+         AND (own
+              OR EXISTS (SELECT 1 FROM ask_need n WHERE n.question_id = ?1 AND n.domain <> 'other'
+                           AND n.domain = e.domain AND n.gap_kind = e.gap_kind))
+       ORDER BY own DESC, e.fetched_at DESC, e.id DESC LIMIT ?2`,
     )
     .bind(q.id, RESEARCH_BLOCK_FOUND_LIMIT)
     .all<{

@@ -421,6 +421,68 @@ describe("GET /api/ask/:id 의 research 필드", () => {
     expect(list[0]).toBe(match);
   });
 
+  it("주제 영역 other 인 확보할 자료는 넓혀 찾기에서 빠진다(자기 요청이 가져온 other 자료는 남는다)", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    const elsewhere = insertResearchRow(null);
+    sql(
+      "INSERT INTO ask_need (question_id, domain, gap_kind, status, first_at, changed_at) VALUES (?,?,?,?,?,?)",
+      qid,
+      "other",
+      GAP_KINDS[2],
+      "searching",
+      "2030-01-01T00:00:00.000Z",
+      "2030-01-01T00:00:00.000Z",
+    );
+    insertFound(elsewhere, { domain: "other", gap: GAP_KINDS[2] });
+    const ids = async () =>
+      ((await detail(qid)).research as { found: { id: number }[] }).found.map((f) => f.id);
+    expect(await ids()).toEqual([]);
+    const mine = insertFound(insertResearchRow(qid), { domain: "other", gap: GAP_KINDS[2] });
+    expect(await ids()).toEqual([mine]);
+  });
+
+  it("이 질문의 요청이 가져온 자료가 먼저, 남은 자리(10건까지)만 같은 (주제 영역, 빈칸 종류) 자료로 채운다", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    const elsewhere = insertResearchRow(null);
+    sql(
+      "INSERT INTO ask_need (question_id, domain, gap_kind, status, first_at, changed_at) VALUES (?,?,?,?,?,?)",
+      qid,
+      "sleep",
+      GAP_KINDS[2],
+      "searching",
+      "2030-01-01T00:00:00.000Z",
+      "2030-01-01T00:00:00.000Z",
+    );
+    const matched: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      matched.push(
+        insertFound(elsewhere, {
+          domain: "sleep",
+          gap: GAP_KINDS[2],
+          fetched: `2030-01-05T00:00:${String(10 + i)}.000Z`,
+        }),
+      );
+    }
+    const mine = insertFound(insertResearchRow(qid), {
+      domain: "feeding",
+      gap: GAP_KINDS[0],
+      fetched: "2030-01-01T00:00:00.000Z",
+    });
+    const mineMatch = insertFound(insertResearchRow(qid), {
+      domain: "sleep",
+      gap: GAP_KINDS[2],
+      fetched: "2030-01-01T00:00:01.000Z",
+    });
+    const list = ((await detail(qid)).research as { found: { id: number }[] }).found.map(
+      (f) => f.id,
+    );
+    expect(list).toHaveLength(10);
+    expect(list.slice(0, 2)).toEqual([mineMatch, mine]);
+    expect(list.slice(2)).toEqual([...matched].reverse().slice(0, 8));
+  });
+
   it("canReask: 위급 잠금·활성 턴·카드 갱신 3번이면 false", async () => {
     await turnOn();
     const qid = await doneQuestion();
