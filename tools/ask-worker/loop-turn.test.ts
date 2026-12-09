@@ -327,6 +327,15 @@ describe("짧은 답 뒤의 빈칸 판정 대기줄(T-G1c)", () => {
     await handleOne({ ...deps, research }, ac.signal);
     expect(offered[0]?.redFlag).toBe(true);
   });
+  it("위급 잠금된 질문의 후속 턴은 위급으로 넘긴다(대기줄에 들어가지 않는다)", async () => {
+    const { deps, ac } = make({
+      claims: [reply({ redLock: true })],
+      turn: { reply: () => Promise.resolve(withResult()) },
+    });
+    const { offered, research } = spy();
+    await handleOne({ ...deps, research }, ac.signal);
+    expect(offered[0]?.redFlag).toBe(true);
+  });
   it("카드 단계·실패한 턴은 넘기지 않는다", async () => {
     const { offered, research } = spy();
     const a = make({ claims: [card()] });

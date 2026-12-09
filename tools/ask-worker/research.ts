@@ -17,6 +17,7 @@ import {
   localDay,
   readRecords,
   recordNeed,
+  setNeedResult,
   researchDomain,
   researchedRecently,
   startedToday,
@@ -490,29 +491,53 @@ export function createResearcher(deps: ResearchDeps): Researcher {
   const now = deps.now ?? (() => new Date());
   let pausedDay = "";
   let judgeDay = "";
-  let judgeCount = 0; // 워커 메모리에만 센다(다시 시작하면 0)
+  let judgeCount = 0; // 워커 메모리에만 센다(다시 시작하면 0. 조사 하루 상한은 기록 파일로 센다)
   const keyOf = (j: QueuedJob) => topicKey(j.domain, j.topic, j.kind ?? "");
-  const push = (job: QueuedJob | null) => {
-    if (!job || queue.length >= MAX_QUEUE) return;
-    if (!queue.some((q) => keyOf(q) === keyOf(job))) queue.push(job);
+  /** 버린 대기 건의 흔적(글 없음). */
+  const dropped = (code: "queue_full" | "paused" | "judge_cap" | "all_recent"): void => {
+    deps.log("research_step", { step: "queue_drop", code });
   };
-  /** 빈칸이 판정된 건을 확보 목록에 적는다. 적지 못해도 조사는 계속한다. */
-  const note = (job: QueuedJob, kind: GapKind, last: NeedResult, at: Date): void => {
-    if (!deps.needsDir) return;
+  const push = (job: QueuedJob | null) => {
+    if (!job || queue.some((q) => keyOf(q) === keyOf(job))) return;
+    if (queue.length >= MAX_QUEUE) dropped("queue_full");
+    else {
+      queue.push(job);
+      deps.log("research_step", { step: "queued" });
+    }
+  };
+  /** 빈칸 종류가 정해진 건을 확보 목록에 적고 열쇠를 돌려준다. 적지 못해도 조사는 계속한다. */
+  const note = (job: QueuedJob, kind: GapKind, at: Date, search: boolean): string | null => {
+    if (!deps.needsDir) return null;
     try {
-      const code = recordNeed(
+      const r = recordNeed(
         deps.needsDir,
-        { domain: job.domain, gap: kind, topic: job.topic, lastResult: last },
+        { domain: job.domain, gap: kind, topic: job.topic, search },
         at,
       );
-      if (code) {
-        deps.log("research_step", { step: "need", code });
-        refreshDigest(deps, at);
-      }
+      if (!r) return null;
+      deps.log("research_step", { step: "need", code: r.code });
+      refreshDigest(deps, at);
+      return r.key;
+    } catch {
+      deps.log("research_off", { code: "need_error" });
+      return null;
+    }
+  };
+  const result = (key: string | null, last: NeedResult): void => {
+    if (!key || !deps.needsDir) return;
+    try {
+      setNeedResult(deps.needsDir, key, last);
     } catch {
       deps.log("research_off", { code: "need_error" });
     }
   };
+  if (deps.needsDir) {
+    try {
+      refreshDigest(deps, now()); // 워커 시작 때 요약을 다시 센다
+    } catch {
+      deps.log("research_off", { code: "need_error" });
+    }
+  }
   return {
     offer(o) {
       push(researchJobOf(o, deps.denylist()));
@@ -528,36 +553,52 @@ export function createResearcher(deps: ResearchDeps): Researcher {
           const { domain, topic } = job;
           const recent = (k: GapKind) =>
             researchedRecently(records, topicKey(domain, topic, k), at);
-          const capped = pausedDay === localDay(at) || startedToday(records, at) >= deps.dailyMax;
-          // 종류를 모르면 다섯 가지를 모두 조사한 주제만 판정 전에 거를 수 있다
-          if (capped || (job.kind ? recent(job.kind) : GAP_KINDS.every(recent))) {
-            if (job.kind) note(job, job.kind, "skipped", at); // 「일반 권고」는 이미 빈칸으로 걸린 건이다
-            continue;
-          }
+          const paused = pausedDay === localDay(at);
           /** 그날을 멈출지 정하고 이번 차례의 결과를 만든다. */
           const done = (exitKind: ExitKind | undefined) => {
             if (exitKind === "usage_limit" || exitKind === "overloaded") pausedDay = localDay(at);
             return { ran: true, authFailed: exitKind === "auth" };
           };
+          // 찾기는 그날 멈춤이 아니고, 조사 하루 상한에 닿지 않고, 이 종류를 30일 안에 조사하지 않았을 때만
+          const skips = (k: GapKind) =>
+            paused || startedToday(records, at) >= deps.dailyMax || recent(k);
           let kind = job.kind;
-          if (!kind) {
+          let key: string | null = null;
+          let judgeExit: ExitKind | undefined;
+          if (kind) {
+            key = note(job, kind, at, !skips(kind)); // 「일반 권고」는 이미 빈칸이다: 꺼내면서 적는다
+          } else {
+            if (paused) {
+              dropped("paused");
+              continue;
+            }
+            // 종류를 모르면 다섯 가지를 모두 조사한 주제만 판정 전에 거를 수 있다
+            if (GAP_KINDS.every(recent)) {
+              dropped("all_recent");
+              continue;
+            }
             if (judgeDay !== localDay(at)) {
               judgeDay = localDay(at);
               judgeCount = 0;
             }
-            if (judgeCount >= deps.judgeDailyMax) continue; // 판정 상한: 부르지 않고 버린다
+            if (judgeCount >= deps.judgeDailyMax) {
+              dropped("judge_cap");
+              continue;
+            }
             judgeCount += 1;
             const judged = await judgeGap(deps, job, signal);
             // 판정을 불렀으면 조사하지 않아도 이번 차례는 끝(기다리는 질문을 먼저 본다)
             if (!judged.kind) return done(judged.exitKind);
-            if (recent(judged.kind)) {
-              note(job, judged.kind, "skipped", at);
-              return done(judged.exitKind);
-            }
             kind = judged.kind;
-            // 판정이 길었어도 「집 PC 켜짐」이 끊기지 않게
-            deps.ping?.().catch(() => undefined);
+            judgeExit = judged.exitKind;
+            key = note(job, kind, at, !skips(kind));
           }
+          if (skips(kind)) {
+            if (job.kind) continue;
+            return done(judgeExit);
+          }
+          // 판정이 길었어도 「집 PC 켜짐」이 끊기지 않게
+          if (!job.kind) deps.ping?.().catch(() => undefined);
           let last: NeedResult = "error";
           let exitKind: ExitKind | undefined;
           try {
@@ -565,7 +606,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
             exitKind = out.exitKind;
             last = out.record.result === "running" ? "error" : out.record.result;
           } finally {
-            note(job, kind, last, now());
+            result(key, last);
           }
           return done(exitKind);
         }

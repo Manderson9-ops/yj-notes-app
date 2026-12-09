@@ -366,7 +366,7 @@ async function handleTurn(
       });
       try {
         deps.research?.offerReply({
-          redFlag: c.turn.redFlag,
+          redFlag: c.turn.redFlag || c.redLock,
           limits: r.reply.limits ?? "",
           expansion: r.expansion,
           dbRows: r.dbRows,
