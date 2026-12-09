@@ -727,9 +727,9 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     const api = deps.api;
     if (!api) return { ran: false, authFailed: false };
     const beat = setInterval(() => {
-      api.researchProgress(req.id).catch(() => undefined);
+      api.researchProgress(req.id, req.attempts).catch(() => undefined);
     }, deps.pingMs ?? RESEARCH_PING_MS);
-    let outcome: RequestOutcome | "auth";
+    let outcome: RequestOutcome | "auth" | "aborted";
     try {
       outcome = await runRequest(req, signal);
     } catch {
@@ -742,6 +742,10 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       deps.log("research_step", { step: "request", code: "auth" });
       return { ran: true, authFailed: true }; // finish 하지 않고 일시정지로 들어간다
     }
+    if (outcome === "aborted") {
+      deps.log("research_step", { step: "request", code: "aborted" });
+      return { ran: true, authFailed: false }; // 서버가 이 요청을 이미 닫았다: finish 하지 않는다
+    }
     const body = ResearchFinishSchema.safeParse({
       code: outcome.code,
       ...(outcome.domain ? { domain: outcome.domain } : {}),
@@ -752,7 +756,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     let code: string = send.code;
     for (let i = 1; ; i++) {
       try {
-        await api.researchFinish(req.id, send, signal);
+        await api.researchFinish(req.id, send, signal, req.attempts);
         break;
       } catch (e) {
         if (e instanceof NetworkError && i < 3) {
@@ -773,8 +777,17 @@ export function createResearcher(deps: ResearchDeps): Researcher {
   async function runRequest(
     req: ResearchClaim,
     signal: AbortSignal,
-  ): Promise<RequestOutcome | "auth"> {
+  ): Promise<RequestOutcome | "auth" | "aborted"> {
     const at = now();
+    /** 찾기 직전에 리스를 한 번 늘린다. 409(질문 삭제·위급 잠금·이미 닫힘)면 false, 그 밖의 오류는 이어 간다. */
+    const stillOpen = async (): Promise<boolean> => {
+      try {
+        await deps.api?.researchProgress(req.id, req.attempts);
+        return true;
+      } catch (e) {
+        return !(e instanceof ApiError && e.status === 409);
+      }
+    };
     const isPaused = () => pausedDay === localDay(at);
     const stopDay = (k: ExitKind | undefined) => {
       if (k === "usage_limit" || k === "overloaded") pausedDay = localDay(at);
@@ -785,6 +798,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       if (!allowedUrl(req.url, deps.allow))
         return { code: "not_allowed", domain: domain.data, sources: [] };
       if (isPaused()) return { code: "paused", domain: domain.data, sources: [] };
+      if (!(await stillOpen())) return "aborted";
       const out = await runResearch(
         deps,
         { domain: domain.data, topic: "", kind: GAP_KIND, url: req.url },
@@ -815,9 +829,13 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     stopDay(picked.exitKind);
     if (isPaused()) return { code: "paused", domain: domain.data, sources: [] };
     const kind = picked.kind ?? GAP_KIND;
-    if (researchedRecently(readRecords(deps.dir), topicKey(domainName, topic, kind), at))
+    const entry = { domain: domainName, topic, questionId: req.question.id };
+    if (researchedRecently(readRecords(deps.dir), topicKey(domainName, topic, kind), at, true)) {
+      if (note(entry, kind, at, false)) await syncNeeds(signal); // 질문 번호만 더한다(찾지 않는다)
       return { code: "recent", domain: domain.data, gapKind: kind, sources: [] };
-    const key = note({ domain: domainName, topic, questionId: req.question.id }, kind, at, true);
+    }
+    if (!(await stillOpen())) return "aborted";
+    const key = note(entry, kind, at, true);
     if (key) await syncNeeds(signal);
     let last: NeedResult = "error";
     let out: Awaited<ReturnType<typeof runResearch>>;

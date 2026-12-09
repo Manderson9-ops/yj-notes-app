@@ -58,8 +58,9 @@ const USAGE =
 
 /** 표시값 입력(쉼표 또는 공백으로 나눈 12자 소문자 16진, 최대 5개, 중복 없음). */
 function parseTags(args: readonly string[]): string[] | string {
-  const tags = args.flatMap((a) => a.split(",")).filter((t) => t !== "");
-  if (tags.length === 0) return "표시값이 없어요";
+  const tags = args.flatMap((a) => a.split(","));
+  if (args.length === 0) return "표시값이 없어요";
+  if (tags.includes("")) return "표시값 사이에 빈 칸이 있어요(쉼표가 연속이거나 끝에 있어요)";
   if (tags.length > MAX_TAGS) return `표시값은 최대 ${String(MAX_TAGS)}개예요`;
   if (!ADMIN_TAGS_RE.test(tags.join(","))) return "표시값은 12자 소문자 16진 글자예요";
   if (new Set(tags).size !== tags.length) return "같은 표시값이 겹쳐요";

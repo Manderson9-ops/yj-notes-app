@@ -34,12 +34,14 @@ import {
   needStatusItems,
   readRecords,
   recordNeed,
+  researchedRecently,
   setNeedResult,
+  topicKey,
   writeRecord,
   type ResearchRecord,
 } from "./research-store.ts";
 import { researchRef } from "./research-text.ts";
-import { makePipelineDeps, researchDirAllowed } from "./worker.ts";
+import { makePipelineDeps, makeResearcher, researchDirAllowed } from "./worker.ts";
 
 afterAll(removeFakeClaudes);
 
@@ -78,24 +80,26 @@ function mockFetch(delayMs = 0): HttpFetch & { urls: string[] } {
 interface Calls {
   claims: number;
   progress: number[];
-  finish: { id: number; body: ResearchFinish }[];
+  progressAttempts: (number | undefined)[];
+  finish: { id: number; body: ResearchFinish; attempts?: number | undefined }[];
   needs: NeedItem[][];
 }
 
 function fakeApi(over: Partial<ResearchClient> = {}) {
-  const calls: Calls = { claims: 0, progress: [], finish: [], needs: [] };
+  const calls: Calls = { claims: 0, progress: [], progressAttempts: [], finish: [], needs: [] };
   const queue: Awaited<ReturnType<ResearchClient["researchClaim"]>>[] = [];
   const api: ResearchClient = {
     researchClaim: () => {
       calls.claims += 1;
       return Promise.resolve(queue.shift() ?? null);
     },
-    researchProgress: (id) => {
+    researchProgress: (id, attempts) => {
       calls.progress.push(id);
+      calls.progressAttempts.push(attempts);
       return Promise.resolve();
     },
-    researchFinish: (id, body) => {
-      calls.finish.push({ id, body });
+    researchFinish: (id, body, _signal, attempts) => {
+      calls.finish.push({ id, body, attempts });
       return Promise.resolve();
     },
     researchNeeds: (items) => {
@@ -228,7 +232,36 @@ describe("요청 집기·찾기·올리기(§10-2)", () => {
     await createResearcher(s.deps).runOne(signal);
     expect(s.fake.seen()).toHaveLength(1); // 종류 고르기뿐
     expect(s.calls.finish[0]?.body).toMatchObject({ code: "recent", sources: [] });
-    expect(files(s.needsDir)).toEqual([]);
+    expect(s.calls.progress).toEqual([]); // 찾지 않으니 찾기 직전 progress 도 없다
+    const [name = ""] = files(s.needsDir);
+    expect(readJson(s.needsDir, name)).toMatchObject({ questions: [42], domain: "sleep" });
+    expect(s.calls.needs).toHaveLength(1); // 질문 번호가 생겼으니 확보할 자료로 올라간다
+    expect(s.calls.needs[0]?.[0]).toMatchObject({ questionId: 42, domain: "sleep", gapKind: GAP });
+  });
+
+  it("recent 는 30일 안에 found 기록이 있을 때만: 지난 결과가 empty·timeout 이면 새로 찾고, 오래된 found 도 새로 찾는다", async () => {
+    const old = new Date(Date.now() - 31 * 86_400_000).toISOString();
+    const cases: Partial<ResearchRecord>[] = [
+      { result: "empty", sources: [] },
+      { result: "timeout", sources: [] },
+      { createdAt: old },
+    ];
+    for (const over of cases) {
+      const s = setup([kind(), search([])]);
+      writeRecord(s.dir, rec(over));
+      s.queue.push(family());
+      await createResearcher(s.deps).runOne(signal);
+      expect(s.fake.seen(), JSON.stringify(over)).toHaveLength(2); // 종류 고르기 + 찾기
+      expect(s.calls.finish[0]?.body.code).not.toBe("recent");
+    }
+    // 배경 대기줄의 30일 규칙은 그대로(빈손도 센다)
+    expect(
+      researchedRecently(
+        [rec({ result: "empty", sources: [] })],
+        topicKey("sleep", "잠들기 어려움", GAP),
+        new Date(),
+      ),
+    ).toBe(true);
   });
 
   it("확장 실패는 error, 영역·주제가 모두 없으면 empty", async () => {
@@ -345,6 +378,82 @@ describe("요청 집기·찾기·올리기(§10-2)", () => {
       expansion: { domains: ["sleep"], topic: "잠" },
     });
     expect((await r.runOne(signal)).ran).toBe(true);
+  });
+
+  it("찾기 직전 progress 가 409 면 멈춘다: 찾지 않고 finish·확보 목록 없이 request/aborted 만 남긴다", async () => {
+    const s = setup([kind(), search([URL_A])]);
+    const { api, calls, queue } = fakeApi({
+      researchProgress: () => Promise.reject(new ApiError(409)),
+    });
+    s.deps.api = api;
+    queue.push(family());
+    expect(await createResearcher(s.deps).runOne(signal)).toEqual({ ran: true, authFailed: false });
+    expect(s.fake.seen()).toHaveLength(1); // 종류 고르기뿐
+    expect(s.fetch.urls).toEqual([]);
+    expect(calls.finish).toEqual([]);
+    expect(calls.needs).toEqual([]);
+    expect(files(s.needsDir)).toEqual([]);
+    expect(readRecords(s.dir)).toEqual([]);
+    expect(steps(s.logs, "request")).toEqual([{ step: "request", code: "aborted" }]);
+    // 관리자 주소 넣기도 받아오기 전에 멈춘다
+    const a = setup([]);
+    const adm = fakeApi({ researchProgress: () => Promise.reject(new ApiError(409)) });
+    a.deps.api = adm.api;
+    adm.queue.push({ id: 8, source: "admin", url: URL_A, domain: "sleep" });
+    await createResearcher(a.deps).runOne(signal);
+    expect(a.fetch.urls).toEqual([]);
+    expect(adm.calls.finish).toEqual([]);
+    expect(steps(a.logs, "request")).toEqual([{ step: "request", code: "aborted" }]);
+  });
+
+  it("progress 가 409 가 아닌 오류로 실패하면 이어서 찾는다", async () => {
+    const s = setup([kind(), search([])]);
+    const { api, calls, queue } = fakeApi({
+      researchProgress: () => Promise.reject(new NetworkError()),
+    });
+    s.deps.api = api;
+    queue.push(family());
+    await createResearcher(s.deps).runOne(signal);
+    expect(s.fake.seen()).toHaveLength(2);
+    expect(calls.finish[0]?.body.code).toBe("empty");
+  });
+
+  it("claim 이 준 attempts 를 progress·finish 에 그대로 보내고, 없으면 보내지 않는다", async () => {
+    const s = setup(
+      [kind(), search([URL_A]), pick([QUOTE]), json({ pass: true })],
+      { pingMs: 10 },
+      80,
+    );
+    s.queue.push({ ...family(), attempts: 2 });
+    await createResearcher(s.deps).runOne(signal);
+    expect(s.calls.progressAttempts.length).toBeGreaterThan(1); // 찾기 직전 + 60초 박자
+    expect(new Set(s.calls.progressAttempts)).toEqual(new Set([2]));
+    expect(s.calls.finish[0]?.attempts).toBe(2);
+    const n = setup([kind(), search([])]);
+    n.queue.push(family());
+    await createResearcher(n.deps).runOne(signal);
+    expect(n.calls.progressAttempts).toEqual([undefined]);
+    expect(n.calls.finish[0]?.attempts).toBeUndefined();
+  });
+
+  it("B2: 한계 줄·질문 원문의 표지는 finish 본문·확보 목록·올린 목록·요약 파일·로그 어디에도 없다", async () => {
+    const s = setup([kind(), search([URL_A]), pick([QUOTE]), json({ pass: true })], {
+      useResearch: true,
+    });
+    s.queue.push(family());
+    await createResearcher(s.deps).runOne(signal);
+    expect(s.calls.finish[0]?.body.code).toBe("found");
+    const everything = JSON.stringify([
+      s.calls.finish,
+      s.calls.needs,
+      files(s.needsDir).map((n) => readFileSync(join(s.needsDir, n), "utf8")),
+      files(s.dir).map((n) => readFileSync(join(s.dir, n), "utf8")),
+      readFileSync(s.deps.digestPath, "utf8"),
+      s.logs,
+    ]);
+    expect(everything).not.toContain(MARK);
+    expect(everything).not.toContain(BODY);
+    expect(everything).toContain(QUOTE); // 시험이 비어 있지 않음(찾은 인용은 실려 있다)
   });
 });
 
@@ -755,6 +864,50 @@ describe("관리자 확인 미러(§10-3)", () => {
     expect(order).toEqual(["process"]);
   });
 
+  it("B7: 승인(미러 갱신) 뒤 다음 질문의 묶음에 새로 찾은 자료가 실린다(확인분 둘 + 결정 시각이 가장 늦은 셋째 → 셋째가 먼저)", async () => {
+    const home = mkdtempSync(join(tmpdir(), "yj-app-b7-"));
+    const file = join(home, "worker.env");
+    writeFileSync(file, "ASK_RESEARCH=1\n");
+    const cfg = loadConfig({ file, env: { USERPROFILE: home }, requireToken: false });
+    const path = join(home, MIRROR_FILE);
+    const at = (id: number) => `2026-12-0${String(id)}T00:00:00.000Z`;
+    const n = (id: number) =>
+      item({
+        id,
+        url: `https://www.cdc.gov/p${String(id)}`,
+        title: `Sleep ${String(id)}`,
+        quotes: [`Quote number ${String(id)} is a whole sentence for the section test.`],
+        decidedAt: at(id),
+      });
+    const refOf = (id: number) => researchRef("CDC", `Sleep ${String(id)}`, 1);
+    const pipe = makePipelineDeps(
+      cfg,
+      { dataDir: "", cacheDir: join(home, "cache") },
+      undefined,
+      undefined,
+      path,
+    );
+    const ask = () => pipe.researchSection?.({ domains: ["sleep"], topic: "", questionId: 1 });
+    expect(ask()).toBeNull(); // 미러 파일이 아직 없다
+    const log = () => undefined;
+    await refreshMirror({
+      path,
+      log,
+      fetchApproved: () => Promise.resolve({ enabled: true, items: [n(1), n(2)] }),
+    });
+    expect(ask()?.refs).toEqual([refOf(2), refOf(1)]);
+    // 관리자가 셋째를 승인 → 워커가 다음 질문을 집은 직후 미러를 다시 받는다 → 그 질문의 묶음에 셋째가 먼저 실린다
+    await refreshMirror({
+      path,
+      log,
+      fetchApproved: () => Promise.resolve({ enabled: true, items: [n(1), n(2), n(3)] }),
+    });
+    const sec = ask();
+    expect(sec?.refs).toEqual([refOf(3), refOf(2)]);
+    expect(sec?.text).toContain("Quote number 3 is a whole sentence");
+    expect(sec?.confirmedRefs).toEqual(sec?.refs);
+  });
+
   it("makePipelineDeps: 미러 파일이 있으면 구역이 생기고, 없으면 구역 입력 자체가 없다", () => {
     const home = mkdtempSync(join(tmpdir(), "yj-app-home-"));
     const file = join(home, "worker.env");
@@ -775,6 +928,44 @@ describe("관리자 확인 미러(§10-3)", () => {
     mkdirSync(join(home, "data"));
     expect(researchDirAllowed(join(home, "data"), join(home, "data"))).toBe(false);
     expect(researchDirAllowed(home, join(home, "data"))).toBe(true); // 미러는 폴더로 검사한다
+  });
+});
+
+describe("허용 목록 파일은 서버 상수로 한 번 더 거른다(S2)", () => {
+  it("상수 밖 줄(제외 목록 포함)은 받아오지도, 찾기 지시문에 넣지도 않고 건수만 로그에 남긴다", async () => {
+    const home = mkdtempSync(join(tmpdir(), "yj-app-allow-"));
+    const OUT = "evil.test";
+    const DENIED = "publications.aap.org";
+    const list = join(home, "allow.txt");
+    writeFileSync(list, `cdc.gov | CDC\n${OUT} | Evil Org\n${DENIED} | Pubs\nnhs.uk | NHS\n`);
+    const envFile = join(home, "worker.env");
+    writeFileSync(envFile, `ASK_RESEARCH=1\nASK_RESEARCH_ALLOWLIST=${list}\n`);
+    const cfg = loadConfig({ file: envFile, env: { USERPROFILE: home }, requireToken: false });
+    const logs: { event: string; fields?: LogFields | undefined }[] = [];
+    const fetch = mockFetch();
+    const { api, calls, queue } = fakeApi();
+    queue.push({ id: 3, source: "admin", url: `https://${OUT}/x`, domain: "sleep" });
+    const r = makeResearcher(cfg, {
+      log: (event, fields) => logs.push({ event, fields }),
+      ping: () => Promise.resolve(),
+      fetch,
+      client: api,
+      expand: expandOk(["sleep"], "잠"),
+      retryMs: 0,
+    });
+    expect(r).toBeDefined();
+    await r?.runOne(signal);
+    expect(fetch.urls).toEqual([]);
+    expect(calls.finish[0]).toMatchObject({
+      id: 3,
+      body: { code: "not_allowed", domain: "sleep" },
+    });
+    const prompt = readFileSync(join(cfg.home, "work", "research-search-system.md"), "utf8");
+    expect(prompt).toContain("cdc.gov");
+    expect(prompt).toContain("nhs.uk");
+    expect(prompt).not.toMatch(/evil\.test|Evil Org|publications\.aap\.org|Pubs/);
+    expect(steps(logs, "allow_filter")).toEqual([{ step: "allow_filter", count: 2 }]);
+    expect(JSON.stringify(logs)).not.toMatch(/evil|publications/);
   });
 });
 
@@ -884,7 +1075,7 @@ describe("확인된 자료 표시(checks)", () => {
       "식사 시간을 일정하게 해요",
     ]);
     expect(r.answer?.tryNow.map((t) => t.basis)).toEqual(["일반 권고", "일반 권고"]);
-    // 이미 둘 중 하나로 시작하면 붙이지 않는다(서로 다른 접두가 겹치지 않는다)
+    // 이미 어느 접두가 붙어 있어도 둘 다 떼어 낸 뒤 그 ref 의 확인 여부로 다시 붙인다(겹치지 않고, 틀리게 붙은 접두는 바로잡힌다)
     const again = checkAnswer(
       goodAnswer({
         evidence: [
@@ -898,9 +1089,17 @@ describe("확인된 자료 표시(checks)", () => {
     );
     expect(again.answer?.evidence.map((e) => e.point)).toEqual([
       "확인된 자료: 이미 붙었어요",
-      "확인 전 자료: 이미 붙었어요",
       "확인된 자료: 이미 붙었어요",
+      "확인 전 자료: 이미 붙었어요",
     ]);
+    const stacked = checkAnswer(
+      goodAnswer({
+        evidence: [{ ref: REF_NEW, point: "확인 전 자료: 확인된 자료: 겹쳐 붙었어요" }],
+      }),
+      info,
+      false,
+    );
+    expect(stacked.answer?.evidence.map((e) => e.point)).toEqual(["확인 전 자료: 겹쳐 붙었어요"]);
   });
 
   it("후속 짧은 답의 evidence 에도 같은 접두가 붙는다", () => {
@@ -1022,6 +1221,24 @@ describe("클라이언트: 앱 안 자료 찾기 경로", () => {
     expect((f.calls[0]?.init.headers as Record<string, string>).Authorization).toBe(
       `Bearer ${opts.token}`,
     );
+  });
+
+  it("attempts: claim 응답은 선택 칸으로 받고, 주면 progress·finish 본문에 싣는다", async () => {
+    const f = fakeFetch([
+      ok({ id: 5, source: "admin", url: URL_A, domain: "sleep", attempts: 2 }),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 200 }),
+    ]);
+    const c = createClient({ ...opts, fetchFn: f.fn });
+    expect(await c.researchClaim()).toMatchObject({ id: 5, attempts: 2 });
+    await c.researchProgress(5, 2);
+    await c.researchFinish(5, { code: "recent", sources: [] }, undefined, 2);
+    expect(JSON.parse(f.calls[1]?.init.body as string)).toEqual({ attempts: 2 });
+    expect(JSON.parse(f.calls[2]?.init.body as string)).toEqual({
+      code: "recent",
+      sources: [],
+      attempts: 2,
+    });
   });
 
   it("claim·approved: 모양이 틀린 응답(여분 키 포함)은 ApiError(502)", async () => {

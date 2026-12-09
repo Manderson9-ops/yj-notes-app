@@ -5,15 +5,16 @@ import {
   GAP_KINDS,
   NEED_STATUSES,
   RESEARCH_CODES,
+  RESEARCH_MAX_ATTEMPTS,
   RESEARCH_QUOTES_MAX,
   RESEARCH_NEEDS_MAX,
   RESEARCH_SOURCES_MAX,
   RESEARCH_URL_MAX,
   TOPIC_DOMAINS,
-} from "./research-consts";
+} from "./research-consts.ts";
 
-export * from "./research-consts";
-export * from "./research-view";
+export * from "./research-consts.ts";
+export * from "./research-view.ts";
 
 export const gapKindSchema = z.enum(GAP_KINDS);
 export const domainSchema = z.enum(TOPIC_DOMAINS);
@@ -33,13 +34,19 @@ export const ResearchSourceSchema = z.strictObject({
 });
 export type ResearchSource = z.infer<typeof ResearchSourceSchema>;
 
+/** claim 응답의 attempts 를 되돌려 보내면 서버가 이번 시도(와 유효한 리스)에 묶는다. 없으면 옛 워커로 보고 검사하지 않는다. */
+const attemptsSchema = z.number().int().min(1).max(RESEARCH_MAX_ATTEMPTS);
+
 export const ResearchFinishSchema = z.strictObject({
   code: z.enum(RESEARCH_CODES),
   domain: domainSchema.optional(),
   gapKind: gapKindSchema.optional(),
   sources: z.array(ResearchSourceSchema).max(RESEARCH_SOURCES_MAX),
+  attempts: attemptsSchema.optional(),
 });
 export type ResearchFinish = z.infer<typeof ResearchFinishSchema>;
+
+export const ResearchProgressSchema = z.strictObject({ attempts: attemptsSchema.optional() });
 
 export const NeedItemSchema = z.strictObject({
   questionId: z.number().int().positive().max(999_999_999),

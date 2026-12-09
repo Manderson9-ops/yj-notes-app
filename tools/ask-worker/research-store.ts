@@ -110,17 +110,20 @@ export function startedToday(records: readonly ResearchRecord[], now: Date): num
   return records.filter((r) => localDay(new Date(r.createdAt)) === today).length;
 }
 
-/** 30일 안에 같은 주제·같은 빈칸 종류를 조사했는가. 못 돈 것(error)과 중간에 꺼진 것(running)은 넣지 않는다. */
+/**
+ * 30일 안에 같은 주제·같은 빈칸 종류를 조사했는가. 못 돈 것(error)과 중간에 꺼진 것(running)은 넣지 않는다.
+ * foundOnly 면 자료를 찾은(found) 기록만 센다(가족 요청: 빈손·시간 초과였으면 새로 찾는다).
+ */
 export function researchedRecently(
   records: readonly ResearchRecord[],
   key: string,
   now: Date,
+  foundOnly = false,
 ): boolean {
   const since = now.getTime() - REPEAT_DAYS * 86_400_000;
   return records.some(
     (r) =>
-      r.result !== "error" &&
-      r.result !== "running" &&
+      (foundOnly ? r.result === "found" : r.result !== "error" && r.result !== "running") &&
       topicKey(r.domain, r.topic, r.gap) === key &&
       Date.parse(r.createdAt) >= since,
   );

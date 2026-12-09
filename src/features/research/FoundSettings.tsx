@@ -1,15 +1,37 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
 // 설정 「찾은 자료」: 관리자 기기에서만 그린다(서버도 403 not_admin 으로 막는다). 인용·요약은 글자로만 그린다.
 import { useState } from "react";
-import {
-  DOMAIN_LABELS,
-  RESEARCH_COPY,
-  TOPIC_DOMAINS,
-  type EvidenceState,
-  type TopicDomain,
-} from "../../../shared/research-consts";
+import type { EvidenceState } from "../../../shared/research-consts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Notice } from "../../components/Notice";
-import { useAddByUrl, useAdminFound, useDecide, useResearchMe } from "./api";
+import type { AdminFound, ResearchMe } from "../../../shared/research-view.ts";
+import { api, errorLine } from "../../lib/api";
+
+// 같은 출처 서버의 응답이라 모양 검사는 하지 않고 형만 붙인다(번들 한도).
+const meParse = { parse: (x: unknown) => x as ResearchMe };
+const foundParse = { parse: (x: unknown) => x as AdminFound };
+
+/** 이 기기의 표시값·관리자 기기인가·켜짐인가. 실패하면 꺼짐으로 본다(화면 요소를 그리지 않는다). */
+function useResearchMe() {
+  return useQuery({
+    queryKey: ["research", "me"],
+    queryFn: () => api("GET", "/research/me", { schema: meParse }),
+    retry: false,
+  });
+}
+
+/** 근거로 넣기·버리기·주소 넣기. 성공하든 실패하든 목록을 다시 본다. */
+function useFoundPost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { path: string; body: unknown }) => api("POST", v.path, { body: v.body }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["research", "found"] });
+    },
+  });
+}
+
+const LABEL = { confirm: "근거로 넣기", discard: "버리기" } as const;
 
 const TABS: readonly { state: EvidenceState; label: string }[] = [
   { state: "unconfirmed", label: "확인 전" },
@@ -17,17 +39,22 @@ const TABS: readonly { state: EvidenceState; label: string }[] = [
   { state: "discarded", label: "버림" },
 ];
 
-function AddByUrl() {
+function AddByUrl({
+  domains,
+  post,
+}: {
+  domains: readonly (readonly [string, string])[];
+  post: ReturnType<typeof useFoundPost>;
+}) {
   const [url, setUrl] = useState("");
-  const [domain, setDomain] = useState<TopicDomain>("other");
-  const add = useAddByUrl();
+  const [domain, setDomain] = useState("other");
   return (
     <form
       className="research-add"
       onSubmit={(e) => {
         e.preventDefault();
-        add.mutate(
-          { url: url.trim(), domain },
+        post.mutate(
+          { path: "/research/by-url", body: { url: url.trim(), domain } },
           {
             onSuccess: () => {
               setUrl("");
@@ -41,7 +68,6 @@ function AddByUrl() {
         <input
           type="url"
           value={url}
-          maxLength={300}
           onChange={(e) => {
             setUrl(e.target.value);
           }}
@@ -52,20 +78,19 @@ function AddByUrl() {
         <select
           value={domain}
           onChange={(e) => {
-            setDomain(e.target.value as TopicDomain);
+            setDomain(e.target.value);
           }}
         >
-          {TOPIC_DOMAINS.map((d) => (
-            <option key={d} value={d}>
-              {DOMAIN_LABELS[d]}
+          {domains.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
             </option>
           ))}
         </select>
       </label>
-      <button type="submit" className="btn" disabled={add.isPending || url.trim() === ""}>
-        {RESEARCH_COPY.fetch}
+      <button type="submit" className="btn" disabled={post.isPending || url.trim() === ""}>
+        찾아오기
       </button>
-      {add.isError && <Notice tone="warn">주소를 확인해 주세요.</Notice>}
     </form>
   );
 }
@@ -74,13 +99,18 @@ export function FoundSettings() {
   const me = useResearchMe();
   const [tab, setTab] = useState<EvidenceState>("unconfirmed");
   const admin = me.data?.admin === true && me.data.enabled;
-  const found = useAdminFound(tab, admin);
-  const decide = useDecide();
+  const found = useQuery({
+    queryKey: ["research", "found", tab],
+    queryFn: () => api("GET", `/research/found?status=${tab}`, { schema: foundParse }),
+    enabled: admin,
+    retry: false,
+  });
+  const post = useFoundPost();
   if (!admin) return null;
   return (
     <section className="settings-section" aria-labelledby="set-found" data-testid="found-settings">
       <h2 id="set-found">찾은 자료</h2>
-      <div role="group" aria-label="상태">
+      <div role="group">
         {TABS.map((t) => (
           <button
             key={t.state}
@@ -95,58 +125,60 @@ export function FoundSettings() {
           </button>
         ))}
       </div>
-      {found.isError && <Notice tone="warn">불러오지 못했어요.</Notice>}
       <ul className="ask-list" data-testid="found-list">
         {found.data?.items.map((f) => (
           <li key={f.id}>
             <span className="meta">
-              #{f.id} · {DOMAIN_LABELS[f.domain]} · {f.gapKind}
+              #{f.id} · {f.domainLabel} · {f.gapKind}
             </span>
             <br />
             {f.org} · {f.title}{" "}
-            <a href={f.url} target="_blank" rel="noopener noreferrer">
+            <a
+              href={f.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`${f.title} 열기`}
+            >
               열기
             </a>
-            <span className="meta"> ({f.host})</span>
+            <span className="meta">
+              {" "}
+              ({f.host}) · 받아온 날 {f.fetchedAt.slice(0, 10)}
+            </span>
             {f.quotes.map((q, i) => (
               <blockquote key={`${String(f.id)}-${String(i)}`}>{q}</blockquote>
             ))}
             {f.summary !== null && <p className="meta">{f.summary}</p>}
-            {f.movedAt !== null && (
-              <p className="meta">정식 근거 DB 로 옮긴 날: {f.movedAt.slice(0, 10)}</p>
+            {post.error && f.movedAt === null && (
+              <Notice tone="warn">{errorLine(post.error)}</Notice>
             )}
             {f.movedAt === null && (
               <p>
-                {f.status !== "confirmed" && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={decide.isPending}
-                    onClick={() => {
-                      decide.mutate({ id: f.id, decision: "confirm" });
-                    }}
-                  >
-                    {RESEARCH_COPY.confirm}
-                  </button>
-                )}{" "}
-                {f.status !== "discarded" && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={decide.isPending}
-                    onClick={() => {
-                      decide.mutate({ id: f.id, decision: "discard" });
-                    }}
-                  >
-                    {RESEARCH_COPY.discard}
-                  </button>
+                {(["confirm", "discard"] as const).map((d) =>
+                  f.status === (d === "confirm" ? "confirmed" : "discarded") ? null : (
+                    <button
+                      key={d}
+                      type="button"
+                      className="btn"
+                      disabled={post.isPending}
+                      onClick={() => {
+                        post.mutate({
+                          path: `/evidence-found/${String(f.id)}/decision`,
+                          body: { decision: d },
+                        });
+                      }}
+                    >
+                      {LABEL[d]}
+                    </button>
+                  ),
                 )}
               </p>
             )}
           </li>
         ))}
       </ul>
-      <AddByUrl />
+      {post.error !== null && <Notice tone="warn">{errorLine(post.error)}</Notice>}
+      <AddByUrl domains={me.data?.domains ?? []} post={post} />
     </section>
   );
 }

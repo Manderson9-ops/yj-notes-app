@@ -1,7 +1,7 @@
 // 물어보기(T-Q) 공용 스키마: 앱 화면·서버 검증·워커 --json-schema 가 같은 정의를 쓴다.
 // JSON Schema 는 `npm run ask:schema` 가 tools/ask-worker/answer.schema.json 으로 내보낸다(일치는 시험이 확인).
 import { z } from "zod";
-import { REASK_NEW_MATERIAL } from "./research-consts";
+import { REASK_NEW_MATERIAL } from "./research-consts.ts";
 
 const text = (max = 600) => z.string().min(1).max(max);
 

@@ -35,7 +35,14 @@ const ANSWER = {
 };
 const block = (over: Record<string, unknown> = {}) => ({
   request: null,
-  needs: [{ domain: "sleep", gapKind: "이 나이에 흔한가", status: "searching" }],
+  needs: [
+    {
+      domain: "sleep",
+      gapKind: "이 나이에 흔한가",
+      status: "searching",
+      label: "확보할 자료: 수면 · 이 나이에 흔한가 — 찾는 중",
+    },
+  ],
   found: [],
   canReask: false,
   ...over,
@@ -120,7 +127,13 @@ describe("답 카드의 자료 구역", () => {
         200,
         detail(
           block({
-            request: { id: 1, status: "waiting", code: null, createdAt: "2020-01-15T05:00:00Z" },
+            request: {
+              id: 1,
+              status: "waiting",
+              code: null,
+              createdAt: "2020-01-15T05:00:00Z",
+              line: "찾아보는 중이에요. 집 PC 가 켜져 있을 때 찾아요",
+            },
           }),
         ),
       );
@@ -131,7 +144,8 @@ describe("답 카드의 자료 구역", () => {
 
   it("한도(429 research_limit)면 안내를 보인다", async () => {
     routes["GET /ask/7"] = () => json(200, detail(block()));
-    routes["POST /ask/7/research"] = () => json(429, { error: "research_limit", message: "" });
+    routes["POST /ask/7/research"] = () =>
+      json(429, { error: "research_limit", message: "오늘은 더 찾아볼 수 없어요" });
     renderAsk();
     await userEvent.click(await screen.findByRole("button", { name: "자료 찾아보기" }));
     expect(await screen.findByText("오늘은 더 찾아볼 수 없어요")).toBeInTheDocument();
@@ -151,6 +165,7 @@ describe("답 카드의 자료 구역", () => {
                 url: "https://www.example.org/a",
                 host: "www.example.org",
                 state: "unconfirmed",
+                tag: "확인 전",
               },
             ],
           }),
@@ -160,7 +175,7 @@ describe("답 카드의 자료 구역", () => {
     const list = await screen.findByTestId("ask-found");
     expect(within(list).getByText(/<b>합성 제목<\/b>/)).toBeInTheDocument();
     expect(list.querySelector("b")).toBeNull();
-    const a = within(list).getByRole("link", { name: "열기" });
+    const a = within(list).getByRole("link", { name: /열기$/ });
     expect(a).toHaveAttribute("href", "https://www.example.org/a");
     expect(a).toHaveAttribute("rel", "noopener noreferrer");
     expect(within(list).getByText(/www\.example\.org/)).toBeInTheDocument();
@@ -182,7 +197,12 @@ describe("답 카드의 자료 구역", () => {
   });
 });
 
-const ME = { deviceTag: "0123456789ab", admin: true, enabled: true };
+const ME = {
+  deviceTag: "0123456789ab",
+  admin: true,
+  enabled: true,
+  domains: [["sleep", "수면"]],
+};
 const ITEM = {
   id: 5,
   researchId: 1,
@@ -191,6 +211,7 @@ const ITEM = {
   title: "합성 안내문",
   org: "합성기관",
   domain: "sleep",
+  domainLabel: "수면",
   gapKind: "이 나이에 흔한가",
   quotes: ["합성 인용 문장이에요."],
   summary: "합성 요약",

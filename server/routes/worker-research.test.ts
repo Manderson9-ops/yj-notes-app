@@ -150,6 +150,7 @@ describe("POST /worker/research/claim", () => {
     expect(res.headers.get("Cache-Control")).toContain("no-store");
     expect(await res.json()).toEqual({
       id,
+      attempts: 1,
       source: "family",
       question: { id: qid, body: "합성 질문 본문" },
       limits: "합성 한계 줄이에요",
@@ -178,6 +179,7 @@ describe("POST /worker/research/claim", () => {
     const res = await w("POST", "/api/worker/research/claim");
     expect(await res.json()).toEqual({
       id,
+      attempts: 1,
       source: "admin",
       url: "https://www.cdc.gov/parents/guide.html",
       domain: "feeding",
@@ -204,7 +206,8 @@ describe("POST /worker/research/claim", () => {
     expect((await w("POST", "/api/worker/research/claim")).status).toBe(200);
     expect(research(id)?.attempts).toBe(2);
     h.clock.t += RESEARCH_LEASE_MS + 1;
-    expect((await w("POST", "/api/worker/research/claim")).status).toBe(200);
+    const third = await w("POST", "/api/worker/research/claim");
+    expect((await third.json<{ attempts: number }>()).attempts).toBe(3);
     expect(research(id)?.attempts).toBe(3);
     h.clock.t += RESEARCH_LEASE_MS + 1;
     expect((await w("POST", "/api/worker/research/claim")).status).toBe(204);
@@ -259,6 +262,37 @@ describe("POST /worker/research/claim", () => {
     expect(research(id)?.status).toBe("working");
   });
 
+  it("집은 직후 본문을 읽기 전에 질문이 지워지면 그 요청을 gone 으로 닫고 같은 호출에서 다음 요청을 본다", async () => {
+    on();
+    const gone = await doneQuestion();
+    const fine = await doneQuestion();
+    const a = insertRequest({ qid: gone, created: "2030-01-01T00:00:01.000Z" });
+    const b = insertRequest({ qid: fine, created: "2030-01-01T00:00:02.000Z" });
+    sql(
+      `CREATE TEMP TRIGGER race AFTER UPDATE OF status ON ask_research
+       WHEN NEW.status = 'working' AND NEW.question_id = ${String(gone)}
+       BEGIN UPDATE ask_question SET deleted_at = '2030-01-01T00:00:00.000Z' WHERE id = NEW.question_id; END`,
+    );
+    const res = await w("POST", "/api/worker/research/claim");
+    expect(res.status).toBe(200);
+    expect((await res.json<{ id: number; attempts: number }>()).id).toBe(b);
+    expect(research(a)).toMatchObject({ status: "none", code: "gone", lease_until: null });
+    expect(research(b)).toMatchObject({ status: "working", attempts: 1 });
+  });
+
+  it("집은 직후 질문이 지워진 요청만 있으면 gone 으로 닫고 204", async () => {
+    on();
+    const qid = await doneQuestion();
+    const id = insertRequest({ qid });
+    sql(
+      `CREATE TEMP TRIGGER race AFTER UPDATE OF status ON ask_research
+       WHEN NEW.status = 'working'
+       BEGIN UPDATE ask_question SET deleted_at = '2030-01-01T00:00:00.000Z' WHERE id = NEW.question_id; END`,
+    );
+    expect((await w("POST", "/api/worker/research/claim")).status).toBe(204);
+    expect(research(id)).toMatchObject({ status: "none", code: "gone", lease_until: null });
+  });
+
   it("동시에 두 번 불러도 한 건은 한 쪽만 집는다", async () => {
     on();
     insertRequest();
@@ -272,16 +306,81 @@ describe("POST /worker/research/claim", () => {
 });
 
 describe("POST /worker/research/:id/progress", () => {
+  const progress = (id: number, json?: unknown) =>
+    w("POST", `/api/worker/research/${String(id)}/progress`, json);
+
   it("working 이면 204 와 리스 15분 연장, 아니면 409, 잘못된 번호는 404", async () => {
     on();
     const id = insertRequest();
-    expect((await w("POST", `/api/worker/research/${String(id)}/progress`)).status).toBe(409);
+    expect((await progress(id)).status).toBe(409);
     await w("POST", "/api/worker/research/claim");
     h.clock.t += 60_000;
-    expect((await w("POST", `/api/worker/research/${String(id)}/progress`)).status).toBe(204);
+    expect((await progress(id)).status).toBe(204);
     expect(research(id)?.lease_until).toBe(iso(h.clock.t + RESEARCH_LEASE_MS));
     expect((await w("POST", "/api/worker/research/abc/progress")).status).toBe(404);
     expect((await w("POST", "/api/worker/research/9999/progress")).status).toBe(409);
+  });
+
+  it("가족 요청의 질문이 지워졌거나 위급 잠금이면 409 이고 그 요청은 같은 문장에서 none/gone 으로 닫힌다", async () => {
+    on();
+    const deleted = await doneQuestion();
+    const locked = await doneQuestion();
+    const flagged = await doneQuestion();
+    const ids: number[] = [];
+    for (const qid of [deleted, locked, flagged]) {
+      ids.push(insertRequest({ qid }));
+      expect((await w("POST", "/api/worker/research/claim")).status).toBe(200);
+    }
+    sql("UPDATE ask_question SET deleted_at = ? WHERE id = ?", iso(h.clock.t), deleted);
+    sql("UPDATE ask_question SET red_lock = 1 WHERE id = ?", locked);
+    sql("UPDATE ask_question SET red_flag = 1 WHERE id = ?", flagged);
+    for (const id of ids) {
+      expect((await progress(id)).status, String(id)).toBe(409);
+      expect(research(id)).toMatchObject({ status: "none", code: "gone", lease_until: null });
+    }
+    expect((await progress(ids[0] ?? 0)).status).toBe(409);
+  });
+
+  it("질문이 멀쩡한 가족 요청과 질문 없는 관리자 요청은 그대로 204", async () => {
+    on();
+    const qid = await doneQuestion();
+    const family = insertRequest({ qid });
+    const admin = insertRequest({ created: "2030-01-01T00:00:00.000Z" });
+    await w("POST", "/api/worker/research/claim");
+    await w("POST", "/api/worker/research/claim");
+    expect((await progress(family)).status).toBe(204);
+    expect((await progress(admin)).status).toBe(204);
+    expect(research(family)?.status).toBe("working");
+    expect(research(admin)?.status).toBe("working");
+  });
+
+  it("attempts 를 보내면 이번 시도와 유효한 리스에만 통한다(없으면 옛 워커로 보고 검사하지 않는다)", async () => {
+    on();
+    const id = insertRequest();
+    await w("POST", "/api/worker/research/claim");
+    expect((await progress(id, { attempts: 2 })).status).toBe(409);
+    expect(research(id)?.status).toBe("working");
+    expect((await progress(id, { attempts: 1 })).status).toBe(204);
+    h.clock.t += RESEARCH_LEASE_MS + 1;
+    expect((await progress(id, { attempts: 1 })).status).toBe(409);
+    expect((await progress(id)).status).toBe(204);
+    expect(research(id)?.lease_until).toBe(iso(h.clock.t + RESEARCH_LEASE_MS));
+  });
+
+  it("형식이 틀린 본문은 422", async () => {
+    on();
+    const id = insertRequest();
+    await w("POST", "/api/worker/research/claim");
+    for (const bad of [
+      { attempts: 0 },
+      { attempts: 4 },
+      { attempts: 1.5 },
+      { attempts: "1" },
+      { x: 1 },
+    ]) {
+      expect((await progress(id, bad)).status, JSON.stringify(bad)).toBe(422);
+    }
+    expect(research(id)?.status).toBe("working");
   });
 });
 
@@ -460,6 +559,40 @@ describe("POST /worker/research/:id/finish", () => {
         .status,
     ).toBe(409);
     expect(evidence()).toHaveLength(1);
+  });
+
+  it("attempts 를 보내면 이번 시도와 유효한 리스에만 통한다: 어긋나면 409 이고 자료도 넣지 않는다", async () => {
+    on();
+    const id = await working();
+    expect((await finish(id, foundBody([source()], { attempts: 2 }))).status).toBe(409);
+    expect(evidence()).toHaveLength(0);
+    expect(research(id)?.status).toBe("working");
+    h.clock.t += RESEARCH_LEASE_MS + 1;
+    expect((await finish(id, foundBody([source()], { attempts: 1 }))).status).toBe(409);
+    expect(evidence()).toHaveLength(0);
+    expect(research(id)?.status).toBe("working");
+    h.clock.t -= RESEARCH_LEASE_MS + 1;
+    const ok = await finish(id, foundBody([source()], { attempts: 1 }));
+    expect(ok.status).toBe(200);
+    expect(evidence()).toHaveLength(1);
+    expect(research(id)).toMatchObject({ status: "done", code: "found" });
+  });
+
+  it("attempts 가 없으면 옛 워커로 보고 리스가 끝났어도 working 이면 받는다", async () => {
+    on();
+    const id = await working();
+    h.clock.t += RESEARCH_LEASE_MS + 1;
+    expect((await finish(id, { code: "empty", sources: [] })).status).toBe(200);
+    expect(research(id)).toMatchObject({ status: "none", code: "empty" });
+  });
+
+  it("attempts 형식: 0·4·소수·글자는 422", async () => {
+    on();
+    const id = await working();
+    for (const attempts of [0, 4, 1.5, "1"]) {
+      expect((await finish(id, { code: "empty", sources: [], attempts })).status).toBe(422);
+    }
+    expect(research(id)?.status).toBe("working");
   });
 
   it("UNIQUE(url, gap_kind) 충돌은 무시하고 기존 행의 상태를 바꾸지 않는다", async () => {

@@ -14,6 +14,7 @@ import {
   RESEARCH_LEASE_MS,
   RESEARCH_MAX_ATTEMPTS,
   ResearchFinishSchema,
+  ResearchProgressSchema,
   type ApprovedItem,
   type GapKind,
   type TopicDomain,
@@ -35,6 +36,20 @@ async function readJson(req: Request): Promise<unknown> {
   }
 }
 
+/** 집은 직후 질문 본문을 읽기 전에 질문이 지워진 요청을 닫고 다음 요청을 보는 최대 횟수. */
+const CLAIM_SKIP_MAX = 5;
+
+/** 본문이 아예 없으면 `{}`, JSON 이 아니면 undefined. */
+async function readOptionalJson(req: Request): Promise<unknown> {
+  const text = await req.text();
+  if (text.trim() === "") return {};
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 가족 요청의 질문이 지워졌거나 위급 잠금이면 찾지 않는다(관리자 주소 넣기는 질문이 없어 해당 없음). */
 const QUESTION_OK = `(question_id IS NULL OR EXISTS (SELECT 1 FROM ask_question q
   WHERE q.id = ask_research.question_id AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0))`;
@@ -42,8 +57,13 @@ const PICKABLE = "(status = 'waiting' OR (status = 'working' AND lease_until < ?
 /** 집을 수 있는 요청의 조건. ?1=지금 ?2=시도 한도 */
 const CLAIMABLE = `${PICKABLE} AND attempts < ?2 AND ${QUESTION_OK}`;
 
+/** 이 시도에 묶는 조건. ?N=보낸 시도(없으면 NULL=옛 워커, 검사 안 함) ?M=지금. */
+const attemptBound = (n: number, m: number): string =>
+  `(?${String(n)} IS NULL OR (attempts = ?${String(n)} AND lease_until >= ?${String(m)}))`;
+
 interface ClaimedRow {
   id: number;
+  attempts: number;
   source: "family" | "admin";
   question_id: number | null;
   domain: TopicDomain | null;
@@ -67,65 +87,97 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
       .run();
     // 한 묶음(트랜잭션) 두 문장: ① 질문이 지워졌거나 위급 잠금이 된 가족 요청은 찾지 않고 gone 으로 닫고,
     // ② 가장 오래된 한 건을 같은 조건을 다시 건 UPDATE 로 원자적으로 집는다(0행이면 집을 것이 없음).
-    const [, pick] = await db.batch([
-      db
-        .prepare(
-          `UPDATE ask_research SET status = 'none', code = 'gone', lease_until = NULL, updated_at = ?1
-           WHERE source = 'family' AND ${PICKABLE} AND NOT ${QUESTION_OK}`,
-        )
-        .bind(now),
-      db
-        .prepare(
-          `UPDATE ask_research
-           SET status = 'working', lease_until = ?3, attempts = attempts + 1, updated_at = ?1
-           WHERE id = (SELECT id FROM ask_research WHERE ${CLAIMABLE} ORDER BY created_at, id LIMIT 1)
-             AND ${CLAIMABLE}
-           RETURNING id, source, question_id, domain, source_url`,
-        )
-        .bind(now, RESEARCH_MAX_ATTEMPTS, iso(nowMs + RESEARCH_LEASE_MS)),
-    ]);
-    const claimed = pick?.results[0] as ClaimedRow | undefined;
-    if (!claimed) return new Response(null, { status: 204 });
+    // 집은 직후 본문을 읽기 전에 질문이 지워졌으면 그 요청을 gone 으로 닫고 다음 요청을 본다.
+    for (let i = 0; i < CLAIM_SKIP_MAX; i++) {
+      const [, pick] = await db.batch([
+        db
+          .prepare(
+            `UPDATE ask_research SET status = 'none', code = 'gone', lease_until = NULL, updated_at = ?1
+             WHERE source = 'family' AND ${PICKABLE} AND NOT ${QUESTION_OK}`,
+          )
+          .bind(now),
+        db
+          .prepare(
+            `UPDATE ask_research
+             SET status = 'working', lease_until = ?3, attempts = attempts + 1, updated_at = ?1
+             WHERE id = (SELECT id FROM ask_research WHERE ${CLAIMABLE} ORDER BY created_at, id LIMIT 1)
+               AND ${CLAIMABLE}
+             RETURNING id, attempts, source, question_id, domain, source_url`,
+          )
+          .bind(now, RESEARCH_MAX_ATTEMPTS, iso(nowMs + RESEARCH_LEASE_MS)),
+      ]);
+      const claimed = pick?.results[0] as ClaimedRow | undefined;
+      if (!claimed) return new Response(null, { status: 204 });
 
-    if (claimed.source === "admin") {
+      if (claimed.source === "admin") {
+        return jsonResponse(
+          200,
+          {
+            id: claimed.id,
+            attempts: claimed.attempts,
+            source: "admin",
+            url: claimed.source_url,
+            domain: claimed.domain,
+          },
+          NO_STORE,
+        );
+      }
+      const q = await db
+        .prepare(
+          `SELECT id, body FROM ask_question WHERE id = ?1 AND deleted_at IS NULL AND red_lock = 0 AND red_flag = 0`,
+        )
+        .bind(claimed.question_id)
+        .first<{ id: number; body: string }>();
+      if (!q) {
+        await db
+          .prepare(
+            `UPDATE ask_research SET status = 'none', code = 'gone', lease_until = NULL, updated_at = ?2
+             WHERE id = ?1 AND status = 'working'`,
+          )
+          .bind(claimed.id, now)
+          .run();
+        continue;
+      }
+      const card = await db
+        .prepare("SELECT answer_json FROM ask_answer WHERE question_id = ?1")
+        .bind(q.id)
+        .first<{ answer_json: string }>();
+      const limits = parseCard(card?.answer_json ?? null)?.limits;
       return jsonResponse(
         200,
-        { id: claimed.id, source: "admin", url: claimed.source_url, domain: claimed.domain },
+        {
+          id: claimed.id,
+          attempts: claimed.attempts,
+          source: "family",
+          question: { id: q.id, body: q.body },
+          ...(limits ? { limits } : {}),
+        },
         NO_STORE,
       );
     }
-    const q = await db
-      .prepare("SELECT id, body FROM ask_question WHERE id = ?1 AND deleted_at IS NULL")
-      .bind(claimed.question_id)
-      .first<{ id: number; body: string }>();
-    if (!q) return new Response(null, { status: 204 });
-    const card = await db
-      .prepare("SELECT answer_json FROM ask_answer WHERE question_id = ?1")
-      .bind(q.id)
-      .first<{ answer_json: string }>();
-    const limits = parseCard(card?.answer_json ?? null)?.limits;
-    return jsonResponse(
-      200,
-      {
-        id: claimed.id,
-        source: "family",
-        question: { id: q.id, body: q.body },
-        ...(limits ? { limits } : {}),
-      },
-      NO_STORE,
-    );
+    return new Response(null, { status: 204 });
   });
 
   routes.post("/api/worker/research/:id/progress", async (c) => {
     const rawId = c.req.param("id");
     if (!ID.test(rawId)) return notFound();
+    const parsed = ResearchProgressSchema.safeParse(await readOptionalJson(c.req.raw));
+    if (!parsed.success) return invalid();
+    const id = Number(rawId);
     const nowMs = c.get("deps").now();
-    const res = await c.env.DB.prepare(
-      "UPDATE ask_research SET lease_until = ?1, updated_at = ?2 WHERE id = ?3 AND status = 'working'",
-    )
-      .bind(iso(nowMs + RESEARCH_LEASE_MS), iso(nowMs), Number(rawId))
-      .run();
-    if (res.meta.changes === 0) return conflict();
+    const now = iso(nowMs);
+    // 워커는 찾기 직전에 이 경로를 부르고 409 면 멈춘다: 질문이 지워졌거나 위급 잠금이면 같은 묶음에서 gone 으로 닫는다.
+    const [, ext] = await c.env.DB.batch([
+      c.env.DB.prepare(
+        `UPDATE ask_research SET status = 'none', code = 'gone', lease_until = NULL, updated_at = ?2
+         WHERE id = ?1 AND status = 'working' AND source = 'family' AND NOT ${QUESTION_OK}`,
+      ).bind(id, now),
+      c.env.DB.prepare(
+        `UPDATE ask_research SET lease_until = ?1, updated_at = ?2
+         WHERE id = ?3 AND status = 'working' AND ${QUESTION_OK} AND ${attemptBound(4, 2)}`,
+      ).bind(iso(nowMs + RESEARCH_LEASE_MS), now, id, parsed.data.attempts ?? null),
+    ]);
+    if (ext?.meta.changes !== 1) return conflict();
     return new Response(null, { status: 204 });
   });
 
@@ -140,6 +192,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
     if (body.code === "found" && body.sources.length === 0) return invalid();
 
     const id = Number(rawId);
+    const attempts = body.attempts ?? null;
     const db = c.env.DB;
     const nowMs = c.get("deps").now();
     const now = iso(nowMs);
@@ -157,7 +210,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
           .prepare(
             `INSERT INTO evidence_found (research_id, url, title, org, domain, gap_kind, quotes, summary, status, fetched_at, created_at)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unconfirmed', ?9, ?10
-             WHERE EXISTS (SELECT 1 FROM ask_research WHERE id = ?1 AND status = 'working')
+             WHERE EXISTS (SELECT 1 FROM ask_research WHERE id = ?1 AND status = 'working' AND ${attemptBound(11, 10)})
              ON CONFLICT (url, gap_kind) DO NOTHING`,
           )
           .bind(
@@ -171,6 +224,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
             s.summary,
             s.fetchedAt,
             now,
+            attempts,
           ),
       ),
       db
@@ -178,9 +232,9 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
           `UPDATE ask_research
            SET status = ?2, code = ?3, domain = COALESCE(?4, domain), gap_kind = COALESCE(?5, gap_kind),
                lease_until = NULL, updated_at = ?6
-           WHERE id = ?1 AND status = 'working'`,
+           WHERE id = ?1 AND status = 'working' AND ${attemptBound(7, 6)}`,
         )
-        .bind(id, status, finalCode, body.domain ?? null, body.gapKind ?? null, now),
+        .bind(id, status, finalCode, body.domain ?? null, body.gapKind ?? null, now, attempts),
     ]);
     const last = results[results.length - 1];
     if (last?.meta.changes !== 1) {

@@ -2,11 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AskReaskSchema, splitReaskReason } from "../../shared/ask-schema";
 import {
+  DOMAIN_LABELS,
   GAP_KINDS,
+  NEED_LABELS,
   REASK_NEW_MATERIAL,
   RESEARCH_ADMIN_LIMIT_24H,
+  RESEARCH_COPY,
   RESEARCH_DEVICE_LIMIT_24H,
   RESEARCH_TOTAL_LIMIT_24H,
+  TOPIC_DOMAINS,
 } from "../../shared/research-schema";
 import { base64UrlToBytes } from "../auth/encoding";
 import { sha256Hex } from "../auth/worker";
@@ -44,6 +48,7 @@ interface Me {
   deviceTag: string | null;
   admin: boolean;
   enabled: boolean;
+  domains: [string, string][];
 }
 const me = async (c = cookie): Promise<Me> =>
   (await call("GET", "/api/research/me", undefined, c)).json<Me>();
@@ -131,17 +136,21 @@ describe("GET /api/research/me — 관리자 판단은 서명된 쿠키에서 �
     };
     const expected = (await sha256Hex(`yj-device|${payload.dev}`)).slice(0, 12);
     const got = await me();
-    expect(got).toEqual({ deviceTag: expected, admin: false, enabled: false });
+    expect(got).toEqual({ deviceTag: expected, admin: false, enabled: false, domains: [] });
     expect(got.deviceTag).toMatch(/^[0-9a-f]{12}$/);
     expect((await me(cookie2)).deviceTag).not.toBe(got.deviceTag);
   });
 
   it("admin_device_tags 에 든 기기만 관리자, enabled 는 research_ui=1 일 때만", async () => {
     const tag = await turnOn(true);
-    expect(await me()).toEqual({ deviceTag: tag, admin: true, enabled: true });
+    const allDomains = TOPIC_DOMAINS.map((d) => [d, DOMAIN_LABELS[d]]);
+    expect(await me()).toEqual({ deviceTag: tag, admin: true, enabled: true, domains: allDomains });
     expect((await me(cookie2)).admin).toBe(false);
+    expect((await me(cookie2)).domains).toEqual([]);
     setSetting("research_ui", "0");
-    expect((await me()).enabled).toBe(false);
+    const off = await me();
+    expect(off.enabled).toBe(false);
+    expect(off.domains).toEqual([]);
   });
 
   it("값 전체가 형식에 맞아야 한다: 하나라도 틀리거나 6개이거나 대문자면 관리자 기기 없음(부분 수락 없음)", async () => {
@@ -184,6 +193,22 @@ describe("POST /api/ask/:id/research — 순서·상한·원자성", () => {
       }),
     );
     expect(res.status).toBe(401);
+  });
+
+  it("기기 표시값을 만들 수 없으면 401 이 아니라 403 device_unknown(로그아웃으로 오해되지 않게). 본문 422 가 먼저", async () => {
+    const send = (json: unknown) =>
+      h.app.fetch(
+        new Request(`${ORIGIN}/api/ask/1/research`, {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify(json),
+        }),
+        h.env,
+      );
+    expect((await send({ note: "자유 글" })).status).toBe(422);
+    const res = await send({});
+    expect(res.status).toBe(403);
+    expect((await res.json<{ error: string }>()).error).toBe("device_unknown");
   });
 
   it("404(없는·형식 오류 번호) → 422(여분 키) → 409 research_off(꺼짐)", async () => {
@@ -337,15 +362,25 @@ describe("GET /api/ask/:id 의 research 필드", () => {
     expect(text).not.toContain('"summary":"비밀');
     const body = JSON.parse(text) as {
       research: {
-        request: { id: number; status: string; code: null; createdAt: string };
+        request: { id: number; status: string; code: null; createdAt: string; line: string };
         needs: unknown[];
         found: Record<string, unknown>[];
         canReask: boolean;
       };
     };
-    expect(body.research.request).toMatchObject({ id: rid, status: "waiting", code: null });
+    expect(body.research.request).toMatchObject({
+      id: rid,
+      status: "waiting",
+      code: null,
+      line: RESEARCH_COPY.waiting,
+    });
     expect(body.research.needs).toEqual([
-      { domain: "feeding", gapKind: GAP_KINDS[0], status: "secured" },
+      {
+        domain: "feeding",
+        gapKind: GAP_KINDS[0],
+        status: "secured",
+        label: `확보할 자료: ${DOMAIN_LABELS.feeding} · ${GAP_KINDS[0]} — ${NEED_LABELS.secured}`,
+      },
     ]);
     expect(body.research.found).toEqual([
       {
@@ -355,6 +390,7 @@ describe("GET /api/ask/:id 의 research 필드", () => {
         url: expect.stringContaining("https://www.cdc.gov/") as string,
         host: "www.cdc.gov",
         state: "unconfirmed",
+        tag: RESEARCH_COPY.unconfirmed,
       },
     ]);
     expect(Object.keys(body.research.found[0] ?? {}).sort()).toEqual([
@@ -362,6 +398,7 @@ describe("GET /api/ask/:id 의 research 필드", () => {
       "id",
       "org",
       "state",
+      "tag",
       "title",
       "url",
     ]);
@@ -506,6 +543,122 @@ describe("GET /api/ask/:id 의 research 필드", () => {
     await call("POST", `/api/ask/${String(qid)}/turn`, { body: "합성 후속", askedBy: "엄마" });
     expect(await can()).toBe(false);
   });
+
+  it("canReask: 위급 표시(red_flag)와 done 이 아닌 질문이면 secured 가 있어도 false", async () => {
+    await turnOn();
+    const secured = (id: number) =>
+      sql(
+        "INSERT INTO ask_need (question_id, domain, gap_kind, status, first_at, changed_at) VALUES (?,?,?,?,?,?)",
+        id,
+        "feeding",
+        GAP_KINDS[0],
+        "secured",
+        "2030-01-01T00:00:00.000Z",
+        "2030-01-01T00:00:00.000Z",
+      );
+    const can = async (id: number) =>
+      ((await detail(id)).research as { canReask: boolean }).canReask;
+    const flagged = await doneQuestion();
+    secured(flagged);
+    expect(await can(flagged)).toBe(true);
+    sql("UPDATE ask_question SET red_flag = 1 WHERE id = ?", flagged);
+    expect(await can(flagged)).toBe(false);
+
+    const busy = await doneQuestion();
+    secured(busy);
+    expect(await can(busy)).toBe(true);
+    sql("UPDATE ask_question SET status = 'answering' WHERE id = ?", busy);
+    expect(await can(busy)).toBe(false);
+  });
+});
+
+describe("research 필드의 정해진 문구", () => {
+  const block = async (qid: number) =>
+    (
+      await (
+        await call("GET", `/api/ask/${String(qid)}`)
+      ).json<{
+        research: {
+          request: { line: string } | null;
+          needs: { label: string }[];
+          found: { tag: string }[];
+        };
+      }>()
+    ).research;
+  const setRequest = (id: number, status: string, code: string | null) =>
+    sql("UPDATE ask_research SET status = ?, code = ? WHERE id = ?", status, code, id);
+
+  it("상태 줄: waiting·working=찾아보는 중, done+found=찾았어요, done+recent=최근, none+paused=오늘은 더, 그 밖 none=이번엔", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    const rid = (await (await request(qid)).json<{ id: number }>()).id;
+    const cases: [string, string | null, string][] = [
+      ["waiting", null, RESEARCH_COPY.waiting],
+      ["working", null, RESEARCH_COPY.waiting],
+      ["done", "found", RESEARCH_COPY.found],
+      ["done", "recent", RESEARCH_COPY.recent],
+      ["none", "paused", RESEARCH_COPY.paused],
+      ["none", "empty", RESEARCH_COPY.none],
+      ["none", "timeout", RESEARCH_COPY.none],
+      ["none", "error", RESEARCH_COPY.none],
+      ["none", "not_allowed", RESEARCH_COPY.none],
+      ["none", "gone", RESEARCH_COPY.none],
+    ];
+    for (const [status, code, line] of cases) {
+      setRequest(rid, status, code);
+      expect((await block(qid)).request?.line, `${status}/${String(code)}`).toBe(line);
+    }
+  });
+
+  it("확보할 자료 줄은 영역 한글 이름·빈칸 종류·상태 한글로 만든다(모든 상태)", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    const statuses = ["searching", "secured", "notfound"] as const;
+    statuses.forEach((st, i) =>
+      sql(
+        "INSERT INTO ask_need (question_id, domain, gap_kind, status, first_at, changed_at) VALUES (?,?,?,?,?,?)",
+        qid,
+        "sleep",
+        GAP_KINDS[i] ?? GAP_KINDS[0],
+        st,
+        `2030-01-01T00:00:0${String(i)}.000Z`,
+        "2030-01-01T00:00:00.000Z",
+      ),
+    );
+    expect((await block(qid)).needs.map((n) => n.label)).toEqual(
+      statuses.map(
+        (st, i) =>
+          `확보할 자료: ${DOMAIN_LABELS.sleep} · ${GAP_KINDS[i] ?? ""} — ${NEED_LABELS[st]}`,
+      ),
+    );
+  });
+
+  it("자료 꼬리표: 확인 전·관리자 확인", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    const rid = insertResearchRow(qid);
+    insertFound(rid, { status: "unconfirmed", fetched: "2030-01-01T00:00:01.000Z" });
+    insertFound(rid, { status: "confirmed", fetched: "2030-01-01T00:00:02.000Z" });
+    expect((await block(qid)).found.map((f) => f.tag)).toEqual([
+      RESEARCH_COPY.confirmed,
+      RESEARCH_COPY.unconfirmed,
+    ]);
+  });
+
+  it("이 질문의 요청이 finish 때 저장한 (영역, 빈칸 종류)로도 맞춘다: other 영역에서 다른 요청이 먼저 저장한 자료도 보인다", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    const first = insertResearchRow(null);
+    const earlier = insertFound(first, { domain: "other", gap: GAP_KINDS[2] });
+    const ids = async () =>
+      ((await block(qid)) as unknown as { found: { id: number }[] }).found.map((f) => f.id);
+    expect(await ids()).toEqual([]);
+    const mine = insertResearchRow(qid);
+    sql("UPDATE ask_research SET domain = 'other', gap_kind = ? WHERE id = ?", GAP_KINDS[2], mine);
+    expect(await ids()).toEqual([earlier]);
+    insertFound(first, { domain: "other", gap: GAP_KINDS[3] });
+    expect(await ids()).toEqual([earlier]);
+  });
 });
 
 describe("POST /api/ask/:id/reask — 「새 자료로 다시 답 받기」", () => {
@@ -610,6 +763,7 @@ describe("GET /api/research/found — 관리자 기기만", () => {
       movedAt: null,
     });
     expect(items[0]?.summary).toBeNull();
+    expect(items.map((i) => i.domainLabel)).toEqual([DOMAIN_LABELS.feeding, DOMAIN_LABELS.feeding]);
   });
 
   it("최근 50건까지", async () => {

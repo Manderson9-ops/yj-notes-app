@@ -108,6 +108,7 @@ const researchClaimSchema = z.object({
   limits: z.string().optional(),
   url: z.string().optional(),
   domain: domainSchema.optional(),
+  attempts: z.number().int().optional(),
 });
 export type ResearchClaim = z.infer<typeof researchClaimSchema>;
 
@@ -117,8 +118,14 @@ export type ApprovedResponse = z.infer<typeof approvedResponseSchema>;
 export interface ResearchClient {
   /** 요청 한 건을 집는다(꺼짐·없음이면 null). */
   researchClaim(signal?: AbortSignal): Promise<ResearchClaim | null>;
-  researchProgress(id: number): Promise<void>;
-  researchFinish(id: number, body: ResearchFinish, signal?: AbortSignal): Promise<void>;
+  /** attempts 는 claim 이 준 값 그대로(서버가 다른 워커의 집기와 구별한다). 없으면 보내지 않는다. */
+  researchProgress(id: number, attempts?: number): Promise<void>;
+  researchFinish(
+    id: number,
+    body: ResearchFinish,
+    signal?: AbortSignal,
+    attempts?: number,
+  ): Promise<void>;
   researchNeeds(items: readonly NeedItem[], signal?: AbortSignal): Promise<void>;
   /** 관리자가 확인한 인용(5초 제한, 응답 크기 상한). 모양이 틀리면 ApiError(502). */
   researchApproved(signal?: AbortSignal): Promise<ApprovedResponse>;
@@ -271,11 +278,20 @@ export function createClient(o: ClientOptions): AskClient & ResearchClient {
       if (!parsed.success) throw new ApiError(502);
       return parsed.data;
     },
-    async researchProgress(id) {
-      await call(`/api/worker/research/${String(id)}/progress`, "POST", {});
+    async researchProgress(id, attempts) {
+      await call(
+        `/api/worker/research/${String(id)}/progress`,
+        "POST",
+        attempts === undefined ? {} : { attempts },
+      );
     },
-    async researchFinish(id, body, signal) {
-      await call(`/api/worker/research/${String(id)}/finish`, "POST", body, signal);
+    async researchFinish(id, body, signal, attempts) {
+      await call(
+        `/api/worker/research/${String(id)}/finish`,
+        "POST",
+        attempts === undefined ? body : { ...body, attempts },
+        signal,
+      );
     },
     async researchNeeds(items, signal) {
       await call("/api/worker/research/needs", "POST", { items }, signal);

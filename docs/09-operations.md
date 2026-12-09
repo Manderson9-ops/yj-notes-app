@@ -185,7 +185,7 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 
 | 명령 | D1 에 하는 일 |
 |---|---|
-| `devices set <표시값>[,<표시값>…]` | `app_setting.admin_device_tags` 를 그 값으로 덮어쓴다(12자 16진·최대 5개, 도구가 먼저 검사). 이 기기들만 「찾은 자료」 화면과 결정 경로를 쓸 수 있다 |
+| `devices set <표시값>[,<표시값>…]` | `app_setting.admin_device_tags` 를 그 값으로 덮어쓴다(12자 16진·최대 5개, 도구가 먼저 검사 — 쉼표 연속·앞뒤 쉼표·빈 인자는 오류). 이 기기들만 「찾은 자료」 화면과 결정 경로를 쓸 수 있다 |
 | `devices clear` | 그 행을 지운다(관리자 기기 없음) |
 | `on` / `off` | `app_setting.research_ui` 를 `1` 로 넣는다 / 지운다. 꺼지면 단추·줄·확인 화면이 사라지고 워커는 요청을 집지도 미러를 받지도 않는다 |
 | `unconfirmed show` / `unconfirmed hide` | `research_show_unconfirmed` 를 지운다(보임) / `0` 으로 넣는다(확인 전 자료를 가족 화면에서 숨김) |

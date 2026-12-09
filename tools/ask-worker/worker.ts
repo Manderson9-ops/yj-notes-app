@@ -12,6 +12,7 @@ import { buildDigest, DIGEST_FILE, writeDigest } from "./digest.ts";
 import { createHistoryCache } from "./family.ts";
 import { parseHistory, parseReask } from "./inject.ts";
 import type { HistoryItem } from "../../shared/ask-schema.ts";
+import { hostAllowed } from "../../shared/research-hosts.ts";
 import {
   createClaudeRunner,
   createProbe,
@@ -134,7 +135,14 @@ export function makeResearcher(
     off("no_allowlist");
     return undefined;
   }
-  const allow = parseAllowlist(listText);
+  const listed = parseAllowlist(listText);
+  // 서버가 아는 허용 호스트 상수 밖의 줄은 쓰지 않는다(건수만 남기고 호스트 이름은 남기지 않는다)
+  const allow = { ...listed, allow: listed.allow.filter((a) => hostAllowed(a.host)) };
+  if (allow.allow.length < listed.allow.length)
+    o.log("research_step", {
+      step: "allow_filter",
+      count: listed.allow.length - allow.allow.length,
+    });
   if (allow.allow.length === 0) {
     off("empty_allowlist");
     return undefined;

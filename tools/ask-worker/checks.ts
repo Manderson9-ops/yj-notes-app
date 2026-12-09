@@ -58,7 +58,16 @@ export interface PackInfo {
 export const UNCHECKED_PREFIX = "확인 전 자료:";
 export const CONFIRMED_PREFIX = "확인된 자료:";
 
-/** 구역 ref 를 인용한 근거의 point 앞에 「확인된 자료:」(관리자 확인분) 또는 「확인 전 자료:」를 붙인다(이미 둘 중 하나로 시작하면 그대로). */
+function stripResearchMarks(point: string): string {
+  let rest = point;
+  for (;;) {
+    const hit = [CONFIRMED_PREFIX, UNCHECKED_PREFIX].find((p) => rest.startsWith(p));
+    if (!hit) return rest;
+    rest = rest.slice(hit.length).trimStart();
+  }
+}
+
+/** 구역 ref 를 인용한 근거의 point 에서 두 접두를 모두 떼어 낸 뒤, 그 ref 의 확인 여부로 「확인된 자료:」(관리자 확인분) 또는 「확인 전 자료:」를 다시 붙인다. */
 export function markResearchPoints<T extends { ref: string; point: string }>(
   evidence: readonly T[],
   research: readonly string[] | undefined,
@@ -69,14 +78,9 @@ export function markResearchPoints<T extends { ref: string; point: string }>(
   const sure = new Set(confirmed ?? []);
   return evidence.map((e) => {
     const ref = e.ref.trim();
-    if (
-      !inSection.has(ref) ||
-      e.point.startsWith(UNCHECKED_PREFIX) ||
-      e.point.startsWith(CONFIRMED_PREFIX)
-    )
-      return e;
+    if (!inSection.has(ref)) return e;
     const prefix = sure.has(ref) ? CONFIRMED_PREFIX : UNCHECKED_PREFIX;
-    return { ...e, point: `${prefix} ${e.point}`.slice(0, ASK_LIMITS.point) };
+    return { ...e, point: `${prefix} ${stripResearchMarks(e.point)}`.slice(0, ASK_LIMITS.point) };
   });
 }
 

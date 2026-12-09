@@ -4,8 +4,9 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
-import { authRequired, errorResponse, jsonResponse } from "../http/errors";
+import { errorResponse, jsonResponse } from "../http/errors";
 import { deviceInfo, deviceTagOf } from "../research/admin";
+import { domainChoices, foundTag, needLabel, requestLine } from "../research/labels";
 import { checkUrl, hostOf } from "../research/sanitize";
 import { researchEnabled, showUnconfirmed } from "../research/settings";
 import { ASK_REASK_MAX } from "../../shared/ask-schema";
@@ -14,6 +15,7 @@ import {
   ByUrlSchema,
   CreateResearchSchema,
   DecisionSchema,
+  DOMAIN_LABELS,
   EVIDENCE_STATES,
   RESEARCH_ADMIN_LIMIT_24H,
   RESEARCH_COPY,
@@ -70,7 +72,12 @@ async function adminGate(c: Context<AppEnv>): Promise<string | Response> {
 researchRoutes.get("/api/research/me", async (c) => {
   const dev = await deviceInfo(c.req.raw, c.env, c.get("deps").now());
   const enabled = await researchEnabled(c.env.DB).catch(() => false);
-  return jsonResponse(200, { deviceTag: dev.tag, admin: dev.admin, enabled });
+  return jsonResponse(200, {
+    deviceTag: dev.tag,
+    admin: dev.admin,
+    enabled,
+    domains: dev.admin && enabled ? domainChoices() : [],
+  });
 });
 
 // ── 가 : 가족의 「자료 찾아보기」 ─────────────────────────────
@@ -122,7 +129,13 @@ researchRoutes.post("/api/ask/:id/research", async (c) => {
   const nowMs = c.get("deps").now();
   const nowIso = iso(nowMs);
   const tag = await deviceTagOf(c.req.raw, c.env, nowMs);
-  if (tag === null) return authRequired();
+  if (tag === null) {
+    return errorResponse(
+      403,
+      "device_unknown",
+      "이 기기를 확인하지 못했어요. 새로 고친 뒤 다시 해 주세요.",
+    );
+  }
   const since = iso(nowMs - DAY_MS);
 
   const [ins] = await db.batch([
@@ -165,6 +178,7 @@ researchRoutes.post("/api/ask/:id/research", async (c) => {
 
 interface BlockQuestion {
   id: number;
+  status: string;
   red_lock: number;
   red_flag: number;
   card_updates: number;
@@ -199,7 +213,9 @@ export async function researchBlock(
        WHERE e.status IN ${states}
          AND (own
               OR EXISTS (SELECT 1 FROM ask_need n WHERE n.question_id = ?1 AND n.domain <> 'other'
-                           AND n.domain = e.domain AND n.gap_kind = e.gap_kind))
+                           AND n.domain = e.domain AND n.gap_kind = e.gap_kind)
+              OR EXISTS (SELECT 1 FROM ask_research s WHERE s.question_id = ?1
+                           AND s.domain = e.domain AND s.gap_kind = e.gap_kind))
        ORDER BY own DESC, e.fetched_at DESC, e.id DESC LIMIT ?2`,
     )
     .bind(q.id, RESEARCH_BLOCK_FOUND_LIMIT)
@@ -217,9 +233,15 @@ export async function researchBlock(
           status: request.status,
           code: request.code,
           createdAt: request.created_at,
+          line: requestLine(request.status, request.code),
         }
       : null,
-    needs: needs.results.map((n) => ({ domain: n.domain, gapKind: n.gap_kind, status: n.status })),
+    needs: needs.results.map((n) => ({
+      domain: n.domain,
+      gapKind: n.gap_kind,
+      status: n.status,
+      label: needLabel(n.domain, n.gap_kind, n.status),
+    })),
     found: found.results.map((f) => ({
       id: f.id,
       title: f.title,
@@ -227,8 +249,10 @@ export async function researchBlock(
       url: f.url,
       host: hostOf(f.url),
       state: f.status,
+      tag: foundTag(f.status),
     })),
     canReask:
+      q.status === "done" &&
       needs.results.some((n) => n.status === "secured") &&
       !threadActive &&
       q.red_lock === 0 &&
@@ -284,6 +308,7 @@ researchRoutes.get("/api/research/found", async (c) => {
       title: r.title,
       org: r.org,
       domain: r.domain,
+      domainLabel: DOMAIN_LABELS[r.domain],
       gapKind: r.gap_kind,
       quotes: parseQuotes(r.quotes),
       summary: r.summary,
