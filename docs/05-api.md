@@ -212,9 +212,44 @@
 - **테마 목록**: `FEEDBACK_THEMES` 는 `src/lib/theme.ts` 의 `THEMES` id 와 같아야 하고, 단위 시험이 둘을 묶는다. 이것은 ADR-0007 「테마 id 를 아는 곳」의 좁은 예외다(ADR-0013).
 - 목업 `vite-plugins/mock/feedback.ts` 도 `context` 를 받고 목록에 `anchorId` 를 준다.
 
+## 앱 안 자료 찾기 (T-G2, `11` §3-11, ADR-0015)
+
+정본(구현 뒤): 서버 `server/routes/research.ts`(세션 API)·`server/routes/worker-research.ts`(워커 API), 공용 `shared/research-schema.ts`(zod·상수), 화면 `src/features/research/`. 표는 `03` §2-g2, 보안은 `04` §3-4. 이 절의 길은 모두 `app_setting.research_ui` 가 `1` 일 때만 열린다(아니면 아래 각 행의 「꺼짐」 응답).
+
+### 세션 API (가족)
+
+| 메서드 | 경로 | 요청/응답 |
+|---|---|---|
+| GET | `/research/me` | `{deviceTag, admin, enabled}`. `deviceTag` 는 **서버가 이 요청의 서명된 세션 쿠키에서 꺼낸 기기 값**을 SHA-256 으로 바꾼 글자의 앞 12자(`04` §3-4 ①). `admin` 은 그 값이 `app_setting.admin_device_tags` 에 있는지. `enabled` 는 `research_ui`. 켜져 있지 않아도 응답한다(관리자가 등록할 표시값을 보려고). 쿠키를 풀지 못하면 `deviceTag: null`·`admin: false` |
+| POST | `/ask/:id/research` | 요청 본문은 `{}`(**자유 입력 없음**, 여분 키는 `422`). → `201 {id, status:"waiting"}`. 검사 순서: `404`(질문 없음·삭제) → `409 research_off`(꺼짐) → `422 redflag_level`(위급 잠금 질문) → `409 question_busy`(질문이 `done` 이 아님) → `409 research_busy`(이 질문에 `waiting`·`working` 요청이 있음) → `429 research_limit`(같은 기기 24시간 3건 또는 전체 24시간 5건, `source='family'` 만 센다). 기기는 본문이 아니라 **쿠키에서 서버가 만든 표시값**으로 센다. 검사와 INSERT 는 조건부 한 문장이라 동시에 눌러도 한 건만 생긴다 |
+| GET | `/ask/:id` | 위 「물어보기」 표의 응답에 `research` 를 더한다. 꺼짐이면 `null`. 켜짐이면 `{request: {id, status, code, createdAt} \| null, needs: [{domain, gapKind, status}], found: [{id, title, org, url, host, state: "unconfirmed"\|"confirmed"}], canReask}`. `request` 는 이 질문의 가장 최근 요청. `found` 는 이 질문의 요청들이 가져온 자료 가운데 `discarded` 가 아닌 것(`research_show_unconfirmed=0` 이면 `confirmed` 만). `host` 는 서버가 `url` 에서 만든 ASCII 호스트로 화면이 링크 옆에 함께 보인다. **인용·요약은 이 응답에 없다**(B5). `needs` 는 `ask_need` 행(글 없음). `canReask` = `needs` 에 `secured` 가 있고, 대화에 활성 턴이 없고, 위급 잠금이 아니고, 카드 갱신 횟수가 남았다 |
+| POST | `/ask/:id/reask` | 기존 호환 경로에 `choice` 값 하나를 더한다: 「새 자료로 다시 답 받기」(`text` 는 받지 않고 `422`). 이 값은 `research_ui` 가 켜져 있고 `ask_need` 에 `secured` 가 있을 때만 받는다(아니면 `409 no_new_material`). 나머지 검사·우선순위·응답은 기존 `/reask` 와 같다(카드 갱신 3번 한도 `429 card_limit` 포함). 이유는 `ask_question.reask_reason` 에 그 문구로 남는다 |
+| GET | `/research/found?status=unconfirmed\|confirmed\|discarded` | **관리자 기기만**(검사 순서: 꺼짐 `404` → 관리자 아님 `403 not_admin` → 질의 `422`). 최근 50건 `{items:[{id, researchId, url, title, org, domain, gapKind, quotes:[string], summary, status, fetchedAt, decidedAt, movedAt}]}`. 인용·요약이 보이는 유일한 세션 경로 |
+| POST | `/evidence-found/:id/decision` | **관리자 기기만**(검사 순서: 꺼짐 `404` → `403 not_admin` → 본문 `422` → `404`(없는 자료) → `409 moved`). `{decision: "confirm"\|"discard"}` → `200 {id, status}`. `unconfirmed`→둘 다 가능, `confirmed`→`discard` 가능, `discarded`→`confirm` 가능. `moved_at` 이 있으면 `409 moved`. 같은 상태로 다시 보내면 `200`(바뀐 것 없음, 이력도 안 쌓음). 상태 바꿈과 `research_audit` 한 줄(`detail` = `이전>새` 상태 코드값, 예 `unconfirmed>confirmed`)은 `batch` 하나로 저장한다 |
+| POST | `/research/by-url` | **관리자 기기만**(검사 순서: 꺼짐 `404` → `403 not_admin` → 본문 `422` → `429`). `{url, domain}`: `url` 은 서버가 `new URL` 로 다시 읽어 https·300자 이하·포트·`user@`·조각(`#`) 없음·IP 모양 호스트 아님·`href` 가 입력과 같음(`04` §3-4 ②), `domain` 은 주제 영역 11개 값 중 하나(`other` 포함 — 모양 검사만 한다). → `201 {id, status:"waiting"}`. 허용 기관 목록은 집 PC 파일이라 서버는 보지 못한다: 목록 밖이면 워커가 받아오기 전에 `none`·`code='not_allowed'` 로 끝낸다. 관리자 주소 넣기는 24시간 10건까지(가족 요청 상한과 따로 센다, `429 research_limit`) |
+
+- 오류: `403 not_admin` · `409 research_off` · `409 research_busy` · `409 no_new_material` · `409 moved` · `429 research_limit` 외에는 기존 코드(`401`·`403 bad_origin`·`404`·`422 validation_error`)를 쓴다. 본문에 질문 글·자료 글·기기 값을 싣지 않는다. 가족 화면 문구는 `11` §3-11.
+- 위 경로는 모두 세션 가드를 그대로 받는다(`functions/_middleware.ts`·`server/http/guard.ts` 는 바뀌지 않는다). **관리자 판단은 가드가 아니라 각 라우트 안**에서 `server/research/admin.ts` 의 한 함수가 한다(`04` §3-4 ①).
+
+### 워커 API (집 PC, Bearer)
+
+| 메서드 | 경로 | 요청/응답 |
+|---|---|---|
+| POST | `/worker/research/claim` | 꺼짐이면 `204`. 가장 오래된 `waiting` 요청 한 건을 같은 조건을 다시 건 UPDATE 로 원자적으로 집는다(`status='working'`, 리스 15분, `attempts+1`). `200 {id, source, question?:{id, body}, limits?:string, url?, domain?}` / `204`. `source='family'` 면 `question` 과 그 질문의 답 카드의 **한계 줄**(`limits`, 없으면 생략)을 싣는다 — 둘 다 집 PC 에서 빈칸 종류를 고르는 데만 쓴다(`12` §10-2). `source='admin'` 이면 `url`·`domain` 만. 리스가 끝났는데 시도가 3번이면 `none`·`code='error'`. **본문이 들어 있어 Bearer 전용·`no-store`·로그 금지** |
+| POST | `/worker/research/:id/progress` | `204`, 리스 15분 연장. `working` 이 아니면 `409` |
+| POST | `/worker/research/:id/finish` | `{code, domain?, gapKind?, sources:[{url, title, org, domain, gapKind, quotes:[string](1~3), summary:string\|null, fetchedAt}](0~2)}` zod 엄격(여분 키 거절). `200 {status}`. `found` 가 아니면 `sources` 는 비어 있어야 한다. 서버는 글을 다시 정리·검사한다(`04` §3-4 ②): 형식이 틀리면 `422`, 일부 출처만 틀리면 그 출처만 버리고 나머지를 저장한다(버린 개수만 응답 `dropped`). `working` 이 아니면 `409`. `ask_research` 갱신과 `evidence_found` 삽입은 `batch` 하나 |
+| POST | `/worker/research/needs` | `{items:[{questionId, domain, gapKind, status:"searching"\|"secured"\|"notfound"}]}`(1~50개, 엄격). `204`. (질문, 주제 영역, 빈칸 종류)마다 upsert 하고 `changed_at` 은 상태가 바뀔 때만 갱신한다. **없는 질문·지워진 질문은 건너뛴다.** 꺼짐이어도 받는다(켜기 전에 쌓이게). 글·열쇠 칸이 없다 |
+| GET | `/worker/research/approved` | `{enabled, items:[{id, url, title, org, domain, gapKind, quotes:[string]}]}`. 꺼짐이면 `{enabled:false, items:[]}`. 켜짐이면 `confirmed` 이고 `moved_at` 이 없는 자료를 id 오름차순 100건까지, 응답 **200KB 상한**(넘으면 뒤쪽부터 뺀다). 요약은 싣지 않는다. 워커가 질문·턴을 집은 직후 불러 집 PC 미러 파일을 다시 쓴다(`12` §10-3) |
+
+- 워커 경로는 토큰 하나(`ASK_WORKER_TOKEN`)로 열린다. 새 권한은 위 다섯 가지뿐이다: 요청 집기·끝내기, 질문별 확보할 자료 올리기, 확인된 인용 읽기. 토큰이 새면 더 열리는 것: 자료 행 삽입(글은 서버가 다시 정리·길이 제한), 존재하는 질문 번호에 대한 `ask_need` 행(고정 목록의 값만), 확인된 인용 읽기. 관리자 결정은 토큰으로 할 수 없다(`04` §3-4 ③).
+- Q-SEC 자동 수집(`tests/security/route-guard.test.ts`)에 새 라우트가 잡혀 무세션 `401` 이어야 한다.
+
 ## 관리
 
-관리 기능(적재·세션 무효화)은 **웹 API 로 노출하지 않는다.** 관리자 PC 의 `tools/ingest` 가 wrangler 로 D1 에 직접 실행한다(공격 표면 축소).
+관리 기능(적재·세션 무효화·**관리자 기기 등록·앱 안 자료 찾기의 켜고 끄기**)은 **웹 API 로 노출하지 않는다.** 관리자 PC 의 `tools/ingest`·`tools/admin` 이 wrangler 로 D1 에 직접 실행한다(공격 표면 축소).
+
+- **좁은 예외(T-G2, ADR-0015)** — 이 세 경로뿐이다: 등록된 관리자 기기에서 「찾은 자료」 **확인 목록 읽기**(`GET /research/found`, 인용·요약을 본다)와 그 목록의 **근거로 넣기·버리기**(`POST /evidence-found/:id/decision`)와 **허용 기관 주소 넣기**(`POST /research/by-url`). 둘 다 자유 글을 받지 않고(고르기와, 주소 하나·주제 영역 하나), 워커가 모아 검사한 인용 사이에서 고르거나 워커가 검사할 주소를 하나 넘기는 일뿐이다. 관리자 기기는 웹으로 만들 수 없다. **설정 변경·기기 등록·상한 변경·자료 글 고치기·지우기를 웹에 더하려면 새 ADR 이 필요하다.**
+- **주소는 저장·받아오기에만 쓴다**: 서버·워커는 주소 글자를 프롬프트·가족 화면 문구에 넣지 않는다(경로·질의 300자에 임의 글이 들어갈 수 있기 때문, `04` §3-4 ②). 화면에는 워커가 받아온 마지막 주소만 링크로 나간다.
 
 ## 한도 대응
 - D1 일일 한도 초과 시 D1 이 오류를 낸다 → API 는 `503 {"error":"quota_exceeded"}` 와 "내일 오전 9시(KST) 이후 다시" 안내.

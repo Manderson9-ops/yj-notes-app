@@ -90,6 +90,7 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 - 확인 시 `0007` 도 빠지지 않았는지 본다: `ingest upload` 는 `0007_report_doc_summary.sql` 이상이 적용되지 않았으면 멈춘다(§3-1b).
 - **T-FB1 배포 순서**(앱 의견 표 `0012_app_feedback.sql`, 자료·설정값 단계 없음): ① 문서 PR 병합(코드 없음, 배포돼도 화면 변화 없음) → ② 구현 PR 리뷰가 끝나면 **그 PR 의 최종 커밋을 체크아웃한 worktree** 에서 `npm run db:migrate:prod`(`migrations/` 는 실행한 폴더의 것을 쓴다 — main 체크아웃에서 실행하면 새 파일이 없어 아무것도 적용되지 않는다) → ③ 구현 PR 병합(= 배포, `deploy.yml` 에 마이그레이션 단계가 없다). 순서가 바뀌면 새 API 가 표가 없어 오류를 낸다. 적용한 뒤 표를 바꿔야 하면 같은 파일을 고치지 않고 새 번호 파일을 낸다(D1 은 파일 이름으로 적용 여부를 기억한다).
 - **T-FB2 배포 순서**(짚은 곳 표 `0013_app_feedback_context.sql`, 자료·설정값 단계 없음): T-FB1 과 같다. ① 문서 PR 병합 → ② 구현 PR 리뷰가 끝나면 그 PR 의 최종 커밋을 체크아웃한 worktree 에서 `npm run db:migrate:prod` → ③ 구현 PR 병합(= 배포). 순서가 바뀌면 새 화면이 보낸 의견은 표가 없어 저장에 실패한다(의견 행과 함께 저장하므로 의견도 남지 않는다). 적용한 뒤 표를 바꿔야 하면 새 번호 파일을 낸다.
+- **T-G2 배포 순서**(앱 안 자료 찾기 표 네 개 `0014_in_app_research.sql`, 자료·설정값 단계 없음): T-FB1·T-FB2 와 같다. ① 문서 PR 병합 → ② 구현 PR 리뷰가 끝나면 그 PR 의 최종 커밋을 체크아웃한 worktree 에서 `npm run db:migrate:prod` → ③ 구현 PR 병합(= 배포). 그다음 ④ 관리자 기기 등록 ⑤ 켜기(`§5-4`). 순서가 바뀌면 새 API 가 표가 없어 오류를 낸다(켜기 전에는 화면 요소가 없어 사용자에게는 보이지 않지만 `GET /ask/:id` 의 새 필드는 표를 읽지 않는다). 적용한 뒤 표를 바꿔야 하면 새 번호 파일을 낸다.
 ### 3-2. Functions 실행 범위와 무료 한도
 - 보안 헤더 미들웨어(`functions/_middleware.ts`)를 **모든 요청**(정적 파일 포함)에 적용하려고 `_routes.json` 을 두지 않는다. 따라서 Functions 가 모든 요청에서 실행된다.
 - Pages Functions 는 Workers 무료 한도(일 100,000 요청)를 **공유**한다. 정적 파일 요청도 포함되므로 O-04 에서 사용량을 본다.
@@ -178,10 +179,29 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 - **의견 지우기**(관리자, D1 직접): 외래 키 때문에 `app_feedback_context` 의 그 행을 먼저 지우고 `app_feedback` 행을 지운다(`03` §2-fb-2).
 - 출력·오류에 의견 글·토큰을 쓰지 않는다(건수·id·상태만). 의견 글은 S1 이다(`04` §3-2).
 
+### 5-4. 앱 안 자료 찾기 운영 (T-G2, ADR-0015)
+
+가족 화면의 「자료 찾아보기」·「확보할 자료」 줄·「새 자료로 다시 답 받기」와 관리자 기기의 「찾은 자료」 확인 화면(`11` §3-11)을 켜고 끄는 운영 절차다. **모두 웹이 아니라 관리자 PC 에서 D1 에 직접 한다**(`05` 「관리」). 도구는 `tools/admin/research-admin.ts` 이고 `session-revoke` 처럼 `node tools/admin/research-admin.ts <명령>` 으로 직접 돌린다(새 npm 스크립트 없음). `--local` 은 로컬 D1 에서 실행하고, `--remote`(기본)는 운영 명령을 **출력만** 한다(관리자가 직접 실행).
+
+| 명령 | D1 에 하는 일 |
+|---|---|
+| `devices set <표시값>[,<표시값>…]` | `app_setting.admin_device_tags` 를 그 값으로 덮어쓴다(12자 16진·최대 5개, 도구가 먼저 검사). 이 기기들만 「찾은 자료」 화면과 결정 경로를 쓸 수 있다 |
+| `devices clear` | 그 행을 지운다(관리자 기기 없음) |
+| `on` / `off` | `app_setting.research_ui` 를 `1` 로 넣는다 / 지운다. 꺼지면 단추·줄·확인 화면이 사라지고 워커는 요청을 집지도 미러를 받지도 않는다 |
+| `unconfirmed show` / `unconfirmed hide` | `research_show_unconfirmed` 를 지운다(보임) / `0` 으로 넣는다(확인 전 자료를 가족 화면에서 숨김) |
+| `moved <자료 번호>…` | `evidence_found.moved_at` 에 지금 시각(UTC ISO)을 적는다(`status='confirmed'` 인 행만). 관리자 작업창이 그 자료를 정식 근거 DB 로 옮긴 뒤 적는다. 적힌 자료는 미러에서 빠지고 화면 단추가 사라진다 |
+
+- **관리자 기기 등록(30일마다)**: ① 관리자 기기의 앱 설정 화면 맨 아래 「이 기기의 표시값」 12자를 읽는다. ② PC 에서 `devices set <그 값>`(출력된 운영 명령을 실행). ③ 앱을 새로 고치면 설정에 「찾은 자료」가 나타난다(`research_ui` 가 켜져 있어야 한다). 다시 로그인하면 표시값이 바뀌므로 로그인 만료(30일)·전체 로그아웃·기기 교체 뒤에는 ①~②를 다시 한다. 기기를 잃으면 `devices clear` 뒤 전체 로그아웃(`npm run session:revoke`).
+- **켜는 순서**: ① 마이그레이션(`§3-1d`) → 구현 병합 → ② 관리자 기기 등록 → ③ `on`. 병합만으로는 화면이 바뀌지 않는다(기본 꺼짐). 워커는 `ASK_RESEARCH=1` 이어야 요청을 집는다(`12` §10).
+- **끄는 순서**: `off` 한 줄. 표·자료는 그대로 두어도 영향이 없다. 켜기 전에 쌓인 `ask_need` 행은 켜면 바로 줄로 보인다.
+- **상한 바꾸기**: 하루 요청 상한(기기별 3건·전체 5건)·관리자 주소 넣기 상한(10건)은 `shared/research-schema.ts` 의 상수다. 바꾸려면 코드 변경이다(관리자가 숫자를 정하면 새 카드).
+- **옮긴 날 기록**: 관리자 작업창이 승인된 자료를 정식 근거 DB 에 올린 뒤 그 자료 번호로 `moved` 를 돌린다. 번호는 「찾은 자료」 화면의 항목에 보인다.
+- 출력·오류에 질문 글·자료 글·표시값 외의 기기 값을 쓰지 않는다. 표시값은 비밀이 아니지만 문서·PR 에 옮겨 적지 않는다.
+
 ### 5-1. 백업 복구 절차 (2026-10-05 연습으로 확정)
 `wrangler d1 export` 백업은 report_doc 본문을 한 문장으로 써서 `wrangler d1 execute --file` 로 통째로 되넣으면 `SQLITE_TOOBIG`(문장 100KB 초과)으로 실패한다. 그래서 두 갈래로 복구한다.
 1. **다시 만들 수 있는 표**(알림장·관측·근거·검진·문서): `npm run db:migrate:prod` → `npm run ingest:export` → `ingest:verify` → `ingest:upload -- --remote --yes` (DATA_DIR 가 정본).
-2. **앱에만 있는 표**(`family_log`, `family_log_history`, `ask_question`, `ask_answer`, `ask_feedback`, `ask_vote`, `ask_answer_history`, `ask_turn`, `app_feedback`, `app_feedback_context`, `app_setting`): `python tools/admin/backup-extract.py <백업.sql> <출력.sql>` → `npx wrangler d1 execute DB --remote --file <출력.sql>`. 출력 파일은 S1 이므로 저장소 밖에 두고 적용 후 지운다. 일시 상태인 `worker_auth_fail` 표와 다시 만들 수 있는 로그 `sync_run`(`03` §2-sync)도 복원하지 않는다. `app_setting` 의 `session_epoch`·`last_global_lock_at`·`ask_worker_seen_at`·`ask_worker_locked_until` 은 되살리지 않는다.
+2. **앱에만 있는 표**(`family_log`, `family_log_history`, `ask_question`, `ask_answer`, `ask_feedback`, `ask_vote`, `ask_answer_history`, `ask_turn`, `app_feedback`, `app_feedback_context`, `ask_research`, `evidence_found`, `ask_need`, `research_audit`, `app_setting`): `python tools/admin/backup-extract.py <백업.sql> <출력.sql>` → `npx wrangler d1 execute DB --remote --file <출력.sql>`. 출력 파일은 S1 이므로 저장소 밖에 두고 적용 후 지운다. 일시 상태인 `worker_auth_fail` 표와 다시 만들 수 있는 로그 `sync_run`(`03` §2-sync)도 복원하지 않는다. `app_setting` 의 `session_epoch`·`last_global_lock_at`·`ask_worker_seen_at`·`ask_worker_locked_until` 은 되살리지 않는다.
 3. `npm run ingest:status -- --remote --yes` 가 `matches_manifest: true` 인지, 앱에서 기록 목록이 보이는지 확인.
 - 7일 이내 사고는 D1 Time Travel(`wrangler d1 time-travel restore`)이 더 빠르다.
 
