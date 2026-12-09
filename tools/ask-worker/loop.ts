@@ -364,6 +364,16 @@ async function handleTurn(
         ms: Date.now() - started,
         packTokens: r.packTokens,
       });
+      try {
+        deps.research?.offerReply({
+          redFlag: c.turn.redFlag || c.redLock,
+          limits: r.reply.limits ?? "",
+          expansion: r.expansion,
+          dbRows: r.dbRows,
+        });
+      } catch {
+        log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
+      }
     } else {
       const r = await deps.turn.card(c, hooks, work.signal);
       settled();

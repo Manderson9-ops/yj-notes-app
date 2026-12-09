@@ -272,6 +272,94 @@ describe("짧은 답 단계: claim 한 번에 한 단계", () => {
   });
 });
 
+describe("짧은 답 뒤의 빈칸 판정 대기줄(T-G1c)", () => {
+  const MARK = "합성표지문장은밖으로나가지않아요";
+  const exp = { domains: ["feeding"], topic: "편식", isBehavior: true };
+  const withResult = (over: Partial<FollowupResult> = {}) => ({
+    ...REPLY,
+    reply: goodFollowup({ limits: MARK }),
+    expansion: exp,
+    dbRows: ["SYN-IV-01: 합성"],
+    ...over,
+  });
+  const spy = (throws = false) => {
+    const offered: Parameters<NonNullable<LoopDeps["research"]>["offerReply"]>[0][] = [];
+    const research: NonNullable<LoopDeps["research"]> = {
+      offer: () => undefined,
+      offerReply: (o) => {
+        offered.push(o);
+        if (throws) throw new Error("x");
+      },
+      runOne: () => Promise.resolve({ ran: false, authFailed: false }),
+    };
+    return { offered, research };
+  };
+  it("짧은 답을 올린 뒤에 한계 줄·주제·근거 행을 넘긴다", async () => {
+    const order: string[] = [];
+    const { deps, rec, ac } = make({
+      claims: [reply({ turn: { redFlag: false } })],
+      turn: { reply: () => Promise.resolve(withResult()) },
+    });
+    const { offered, research } = spy();
+    const wrapped = {
+      ...deps,
+      research: {
+        ...research,
+        offerReply: (o: Parameters<typeof research.offerReply>[0]) => {
+          order.push(rec.calls.at(-1) ?? "");
+          research.offerReply(o);
+        },
+      },
+    };
+    await handleOne(wrapped, ac.signal);
+    expect(order).toEqual(["turnReply:11"]); // 업로드가 끝난 다음 불렀다
+    expect(offered).toEqual([
+      { redFlag: false, limits: MARK, expansion: exp, dbRows: ["SYN-IV-01: 합성"] },
+    ]);
+    expect(JSON.stringify(rec.logs)).not.toContain(MARK);
+  });
+  it("위급 턴 신호도 그대로 넘긴다(걸러내는 것은 조사원)", async () => {
+    const { deps, ac } = make({
+      claims: [reply({ turn: { redFlag: true } })],
+      turn: { reply: () => Promise.resolve(withResult()) },
+    });
+    const { offered, research } = spy();
+    await handleOne({ ...deps, research }, ac.signal);
+    expect(offered[0]?.redFlag).toBe(true);
+  });
+  it("위급 잠금된 질문의 후속 턴은 위급으로 넘긴다(대기줄에 들어가지 않는다)", async () => {
+    const { deps, ac } = make({
+      claims: [reply({ redLock: true })],
+      turn: { reply: () => Promise.resolve(withResult()) },
+    });
+    const { offered, research } = spy();
+    await handleOne({ ...deps, research }, ac.signal);
+    expect(offered[0]?.redFlag).toBe(true);
+  });
+  it("카드 단계·실패한 턴은 넘기지 않는다", async () => {
+    const { offered, research } = spy();
+    const a = make({ claims: [card()] });
+    await handleOne({ ...a.deps, research }, a.ac.signal);
+    const b = make({
+      claims: [reply()],
+      turn: { reply: () => Promise.reject(new Error("boom")) },
+    });
+    await handleOne({ ...b.deps, research }, b.ac.signal);
+    expect(offered).toEqual([]);
+  });
+  it("대기줄에 넣다 던져도 이미 올린 답을 실패로 만들지 않는다", async () => {
+    const { deps, rec, ac } = make({
+      claims: [reply()],
+      turn: { reply: () => Promise.resolve(withResult()) },
+    });
+    const { research } = spy(true);
+    await handleOne({ ...deps, research }, ac.signal);
+    expect(rec.fails).toEqual([]);
+    expect(rec.replies).toHaveLength(1);
+    expect(logOf(rec, "research_off")).toEqual({ code: "offer_error" });
+  });
+});
+
 describe("카드 단계", () => {
   it("/card 업로드와 card_done, 진행 보고·하트비트는 stage:card 만(status 를 바꾸지 않는다)", async () => {
     const { deps, rec, ac } = make({

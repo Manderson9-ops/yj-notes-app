@@ -11,6 +11,7 @@ import {
   type IssueCategory,
   type ReviewIssue,
 } from "./answer-schema.ts";
+import { evidenceRows } from "./research-text.ts";
 import { checkFollowup, softToReviewIssues, type CheckIssue, type PackInfo } from "./checks.ts";
 import type { ClaimedTurn } from "./client.ts";
 import type { ClaudeRequest } from "./claude.ts";
@@ -54,6 +55,10 @@ export interface FollowupResult {
   rewritten: boolean;
   timings: Record<string, number>;
   packTokens: number;
+  /** 그 턴의 질문 확장이 성공했을 때의 주제(근거 빈칸 판정이 쓴다). */
+  expansion?: { domains: string[]; topic: string; isBehavior: boolean };
+  /** 그 턴 근거 묶음의 근거 DB 행(빈칸 판정이 쓴다). 서버로 보내지 않는다. */
+  dbRows?: string[];
 }
 
 // ── claim 응답 → 파이프라인 입력 ───────────────────────────────
@@ -283,6 +288,12 @@ export async function answerFollowup(
       rewritten: rewrites > 0,
       timings,
       packTokens: info.tokens,
+      ...(e
+        ? {
+            expansion: { domains: e.domains, topic: e.topic, isBehavior: e.isBehaviorQuestion },
+            dbRows: evidenceRows(info.pack),
+          }
+        : {}),
     };
   }
 }

@@ -242,7 +242,7 @@ overview 에 7일 중앙값(`medianTotalMs7d`)을 낸다.
 - 관리자(Aside)의 **주 1회 루틴**이 원격 D1(읽기 전용)과 이 파일을 읽어 「👎·메모가 몰린 주제와 개선안」을 알린다. 루틴은 코드가 아니라 운영 설정이다(이 저장소에 두지 않는다). 앱 설정 화면의 「최근 7일 의견」 한 줄은 `/api/overview` 값이다.
 - 파일은 저장소·Drive 밖이고 본문이 없어 S1 이 아니지만, 질문 번호는 가족 앱에서만 의미가 있으니 외부에 올리지 않는다.
 
-## 9. 근거 빈칸 조사 (T-G1·T-G1b)
+## 9. 근거 빈칸 조사 (T-G1·T-G1b·T-G1c)
 
 흐름·조건·묶음 구역은 `11` §3-10, 보안은 `04` §3-3, 결정 배경은 ADR-0014. 두 값(`ASK_RESEARCH`, `ASK_RESEARCH_USE`)이 모두 0 이면(기본) 통신도 파일 쓰기도 묶음 변화도 없다.
 
@@ -253,6 +253,7 @@ overview 에 7일 중앙값(`medianTotalMs7d`)을 낸다.
 | `ASK_RESEARCH` | 0 | 정확히 `1` 일 때만 켬 | 조사를 돌리고 저장한다 |
 | `ASK_RESEARCH_USE` | 0 | 정확히 `1` 일 때만 켬 | 임시 근거를 근거 묶음에 넣는다 |
 | `ASK_RESEARCH_DAILY_MAX` | 5 | 0~20 | 하루(집 PC 날짜) 조사 상한 |
+| `ASK_RESEARCH_JUDGE_DAILY_MAX` | 20 | 0~100 | 하루(집 PC 날짜) 빈칸 판정 상한. 첫 답·후속 답 합산 |
 | `ASK_RESEARCH_TIMEOUT_MS` | 180000 | 60000~300000 | 조사 한 건 전체 제한 시간 |
 | `ASK_RESEARCH_MODEL` | opus | 모델 이름 | 판정·찾기·고르기·검토 모델 |
 | `ASK_RESEARCH_ALLOWLIST` | `%USERPROFILE%\.yj-ask\research-allowlist.txt` | 저장소 밖 경로 | 허용 목록 파일 |
@@ -283,7 +284,10 @@ zerotothree.org | ZERO TO THREE
 - 조사 중에도 60초마다 `ping` 을 보내 앱이 「집 PC 꺼짐」으로 보이지 않게 한다.
 - 제한 시간을 넘기면 claude 프로세스를 **딸린 프로세스까지** 끝내고(Windows 는 `taskkill /T /F`) `timeout` 으로 적는다. 호출은 셸 없이 직접 띄운다.
 - claude 가 `auth` 로 실패하면 지금의 로그인 만료 일시정지로 들어간다(§4, `ASK_AUTH_PAUSE`). `usage_limit`·`overloaded` 면 그날은 더 조사하지 않는다(답에 쓸 한도를 남긴다).
-- **하루 상한**: 그날 시작한 조사 수(결과와 무관)가 `ASK_RESEARCH_DAILY_MAX` 이면 더 하지 않는다. 조사 한 건은 호출 최대 6번(판정 1 + 찾기 1 + 출처 2개 × 고르기·검토)이다. 판정에서 끝난 건은 조사 수에 세지 않는다(판정은 첫 답 하나에 많아야 한 번이다). 상한에 닿은 뒤에는 판정도 부르지 않는다.
+- **조사 하루 상한**: 그날 시작한 **찾기**(조사) 수(결과와 무관, 기록 파일로 센다)가 `ASK_RESEARCH_DAILY_MAX` 이면 더 찾지 않는다. 조사 한 건은 호출 최대 6번(판정 1 + 찾기 1 + 출처 2개 × 고르기·검토)이고, 판정에서 끝난 건은 조사 수에 세지 않는다. **상한에 닿은 뒤에도 판정은 부르고 찾기만 건너뛴다**(판정이 `gap=true` 면 확보 목록에는 적고, `lastResult` 는 앞선 찾기 결과가 있으면 그대로 두고 없으면 `skipped`). 그날 사용량 한도·과부하로 멈춘 뒤에는 판정도 찾기도 부르지 않는다.
+- **판정 하루 상한**: 그날(집 PC 날짜) 부른 판정 수가 `ASK_RESEARCH_JUDGE_DAILY_MAX` 에 닿으면 판정을 부르지 않고 그 대기 건을 버린다. 0 이면 판정을 한 번도 부르지 않는다(판정이 필요한 건은 모두 버린다. 판정이 필요 없는 「일반 권고」 건은 영향이 없다). 첫 답의 판정과 후속 짧은 답의 판정을 합쳐 센다(후속 짧은 답이 질문 하나에 열 번까지 올 수 있어 둔다). **세는 곳은 워커 메모리**라 워커를 다시 시작하면 0부터 다시 센다. 조사 하루 상한(기록 파일로 센다)과 세는 방식이 다르다.
+- **버린 건 로그**: 대기 건을 버릴 때마다 `research_step` 에 `step: "queue_drop"`·`code` 만 남긴다(글·주제 문구·질문 번호 없음. 조사 안에서 출처를 버리는 기존 `step: "drop"` 로그와 다르다). 조사원을 만들 때 `step: "boot"`, 대기줄에 실제로 넣은 건마다 `step: "queued"`(넘침·중복에는 남기지 않는다), 꺼낼 때마다 `step: "taken"` 한 줄을 남긴다. 넘쳐서 못 넣은 건은 `queue_drop`·`queue_full`, 꺼낸 뒤 버린 건은 `taken` 다음에 `queue_drop`(`paused`·`judge_cap`·`all_recent`)이다. `queued` 줄 수 − `taken` 줄 수 = 그때의 대기줄 길이. `code`: `queue_full`(대기줄 넘침) `paused`(그날 멈춤) `judge_cap`(판정 상한) `all_recent`(다섯 종류를 모두 30일 안에 조사한 주제).
+- **후속 짧은 답**: 짧은 답(`stage: "reply"`)을 올린 뒤 같은 대기줄에 넣는다(조건은 `11` §3-10. 위급 턴과 위급 잠금된 질문은 넣지 않는다). 판정 입력은 첫 답과 같은 모양이고 한계 줄이 없으면 「(없음)」이다.
 - **30일 재조사 금지**: 열쇠는 「주제 영역 + 주제 문구(공백 정리·소문자, 검사에 걸렸으면 빈 값) + 빈칸 종류」. 종류는 판정해야 알 수 있으므로, 판정 전에 거르는 것은 「일반 권고」 건과 다섯 종류를 모두 조사한 주제뿐이다. 그 밖에는 판정 뒤에 걸러 찾기를 부르지 않는다. 빈손(`찾아봤지만 없음`)과 시간 초과도 넣는다. 로그인 만료·사용량 한도·과부하·네트워크(받아오기 연결 실패)로 못 돈 것은 넣지 않는다(워커 종료로 끊긴 것도). 그 밖의 `claude` 실패(턴 초과, 출력 모양 틀림 등)는 버린 이유 `claude` 와 함께 `empty` 로 적어 30일 규칙에 넣는다(매일 되풀이해 하루 상한을 쓰지 않게).
 
 ### 9-4. 호출 인자
@@ -316,7 +320,27 @@ zerotothree.org | ZERO TO THREE
 
 받아온 본문 전체는 남기지 않는다(해시만). 정식 DB 로 올릴 때는 그 주소를 다시 받는다. 파일을 지우면 그 주제를 다시 조사할 수 있고, 묶음에서만 빼려면 `hidden` 을 쓴다.
 
-**요약 파일**: `%USERPROFILE%\.yj-ask\research-digest.json`. 조사 한 건이 끝날 때마다 다시 센다. 본문·주제 문구·검색어·주소는 없다.
+**확보 목록**: `%USERPROFILE%\.yj-ask\research-needs\`. 열쇠 하나에 파일이 둘까지 있고 쓰는 쪽이 다르다. 열쇠는 30일 규칙의 열쇠(주제 영역 + 주제 문구 + 빈칸 종류)를 SHA-256 으로 바꾼 글자의 앞 16자다. 저장소 안이나 `DATA_DIR` 안이면 쓰지 않는다(`research_off` 로그 `bad_needs_path`). `ASK_RESEARCH=0` 이면 쓰지 않는다.
+
+| 파일 | 쓰는 쪽 | 내용 |
+|---|---|---|
+| `<열쇠>.json` (워커 파일) | 워커만(임시 파일에 쓴 뒤 바꿔 치기) | 아래 필드 표 |
+| `<열쇠>.done.json` (처리 파일) | 관리자 작업창만. 워커는 읽기만 한다 | `status`(`"attached"` 붙임 · `"none"` 못 찾음 · `"unreached"` 붙였지만 답 묶음에 뽑히지 않음), `at`(UTC ISO 시각), `bundle`(선택). 워커는 `status` 값을 해석하지 않고 파일이 있는지와 `at` 만 본다. `at` 이 시각으로 읽히지 않으면 깨진 것으로 보고 없는 것으로 친다 |
+
+| 워커 파일 필드 | 내용 |
+|---|---|
+| `key` | 위의 열쇠 16자 |
+| `createdAt`, `lastSeenAt` | 처음 적은 시각, 마지막으로 빈칸이 걸린 시각(`count` 가 오를 때만 바뀐다) |
+| `domain`, `gap`, `topic` | 임시 근거 기록의 같은 이름 필드와 같은 값 |
+| `count` | 이 열쇠로 빈칸이 걸린 횟수(1부터) |
+| `lastResult` | 가장 최근 찾기 결과(`found` `empty` `timeout` `error`). 찾기를 시작했고 아직 끝나지 않았으면 `null`. 찾기를 건너뛰었으면 앞선 찾기 결과가 있을 때는 그 값을 그대로 두고 없을 때는 `skipped`. 찾기가 끝나면 이 필드만 다시 쓴다. 시각(`createdAt`·`lastSeenAt`)은 UTC ISO(끝이 `Z`) |
+
+- 쓰는 때·찾기 여부는 `11` §3-10 「확보 목록」의 표. 같은 열쇠가 다시 걸리면 `count` 를 1 올리고 `lastSeenAt`·`lastResult` 를 바꾼다. 읽을 수 없는(깨진) 워커 파일은 건드리지 않고 건너뛴다. 워커는 처리 파일을 만들지도 고치지도 지우지도 않는다.
+- 상태는 두 파일에서 계산한다: 처리 파일이 없으면 「열림」, 처리 파일의 `at` 이 `lastSeenAt` 이후면 처리 파일의 `status`, `lastSeenAt` 이 `at` 보다 뒤면 「다시 걸림」. 처리 파일이 깨졌으면 없는 것으로 본다.
+- 한계 줄·질문·답·대화의 글, 알림장 발췌, 질문 번호, 검색어, 주소는 넣지 않는다.
+- 로그: `research_step` 에 `step: "need"`·`code: "new" | "again" | "reopened"` 만 남긴다.
+
+**요약 파일**: `%USERPROFILE%\.yj-ask\research-digest.json`. 워커 시작 때, 확보 목록에 적을 때마다, 조사 한 건이 끝날 때 다시 센다. 참고용이고 정본은 폴더의 파일이다(관리자 작업창이 처리 파일을 적은 직후에는 낡아 있을 수 있다). 본문·주제 문구·검색어·주소는 없다.
 
 ```json
 {
@@ -327,10 +351,14 @@ zerotothree.org | ZERO TO THREE
   "sourcesPassed": 4,
   "dropped": { "too_short": 3, "quote_mismatch": 1 },
   "stepMs": { "search": { "median": 31000, "max": 52000 } },
-  "usableWithin60s": 2
+  "usableWithin60s": 2,
+  "needsOpen": 3,
+  "needsReopened": 1,
+  "needsTotal": 5
 }
 ```
 
+- `needsOpen`: 처리 파일이 없는 열쇠 수, `needsReopened`: 처리 파일의 `at` 보다 뒤에 다시 걸린 열쇠 수, `needsTotal`: 읽을 수 있는 워커 파일 수(글은 넣지 않는다).
 - `sourcesPassed`: 검토까지 통과한 출처 수. `usableWithin60s`: 시작 60초 안에 인용이 하나라도 대조를 통과한 조사 수(분모는 `runs` 전체, 빈손 포함).
 - 판정 걸음은 `research_step` 에 `step: "judge"`·`ms`·`code` 만 남긴다(`researchId` 없음). `code`: `gap` `no_gap` `judge_invalid`(목록 밖 값·형식 오류) `judge_failed`(호출 실패·시간 초과).
 - 로그에는 `research_start`·`research_step`(`researchId`·`step`·`ms`·`code`)·`research_done`·`research_off` 만 남기고 검색어·인용·주소·주제 문구는 쓰지 않는다.
