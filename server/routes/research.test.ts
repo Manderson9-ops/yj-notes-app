@@ -479,6 +479,35 @@ describe("GET /api/ask/:id 의 research 필드", () => {
     expect(await ids()).toEqual([mine]);
   });
 
+  it("이 질문의 요청이 other 영역으로 끝나도 다른 질문의 other 자료를 끌어오지 않는다", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    const mine = insertResearchRow(qid);
+    sql(
+      "UPDATE ask_research SET code='found', domain='other', gap_kind=? WHERE id=?",
+      GAP_KINDS[2],
+      mine,
+    );
+    insertFound(insertResearchRow(null), { domain: "other", gap: GAP_KINDS[2] });
+    expect(((await detail(qid)).research as { found: unknown[] }).found).toEqual([]);
+  });
+
+  it("이 질문의 요청이 empty·timeout 으로 끝나면 다른 질문의 자료를 끌어오지 않는다", async () => {
+    await turnOn();
+    for (const code of ["empty", "timeout"]) {
+      const qid = await doneQuestion();
+      const mine = insertResearchRow(qid);
+      sql(
+        "UPDATE ask_research SET code=?, domain='sleep', gap_kind=? WHERE id=?",
+        code,
+        GAP_KINDS[2],
+        mine,
+      );
+      insertFound(insertResearchRow(null), { domain: "sleep", gap: GAP_KINDS[2] });
+      expect(((await detail(qid)).research as { found: unknown[] }).found).toEqual([]);
+    }
+  });
+
   it("이 질문의 요청이 가져온 자료가 먼저, 남은 자리(10건까지)만 같은 (주제 영역, 빈칸 종류) 자료로 채운다", async () => {
     await turnOn();
     const qid = await doneQuestion();
@@ -645,7 +674,7 @@ describe("research 필드의 정해진 문구", () => {
     ]);
   });
 
-  it("이 질문의 요청이 finish 때 저장한 (영역, 빈칸 종류)로도 맞춘다: other 영역에서 다른 요청이 먼저 저장한 자료도 보인다", async () => {
+  it("이 질문의 요청이 finish 때 저장한 (영역, 빈칸 종류)로도 맞춘다: 단 other 영역은 넓혀 찾지 않는다", async () => {
     await turnOn();
     const qid = await doneQuestion();
     const first = insertResearchRow(null);
@@ -654,10 +683,18 @@ describe("research 필드의 정해진 문구", () => {
       ((await block(qid)) as unknown as { found: { id: number }[] }).found.map((f) => f.id);
     expect(await ids()).toEqual([]);
     const mine = insertResearchRow(qid);
-    sql("UPDATE ask_research SET domain = 'other', gap_kind = ? WHERE id = ?", GAP_KINDS[2], mine);
-    expect(await ids()).toEqual([earlier]);
-    insertFound(first, { domain: "other", gap: GAP_KINDS[3] });
-    expect(await ids()).toEqual([earlier]);
+    sql(
+      "UPDATE ask_research SET code = 'found', domain = 'other', gap_kind = ? WHERE id = ?",
+      GAP_KINDS[2],
+      mine,
+    );
+    expect(await ids()).toEqual([]);
+    expect(earlier).toBeGreaterThan(0);
+    sql("UPDATE ask_research SET domain = 'sleep', gap_kind = ? WHERE id = ?", GAP_KINDS[2], mine);
+    const sleepFound = insertFound(first, { domain: "sleep", gap: GAP_KINDS[2] });
+    expect(await ids()).toEqual([sleepFound]);
+    insertFound(first, { domain: "sleep", gap: GAP_KINDS[3] });
+    expect(await ids()).toEqual([sleepFound]);
   });
 });
 

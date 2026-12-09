@@ -398,7 +398,7 @@ CREATE INDEX idx_research_audit_at ON research_audit(at, id);
 ```
 
 - **`ask_need` 에는 글 칸도 열쇠 칸도 없다.** 주제 문구와, 주제 문구로 만든 확보 목록 열쇠(짧은 문구의 해시는 거꾸로 맞혀 볼 수 있다)는 집 PC 밖으로 내보내지 않는다. 화면의 이름은 주제 영역의 한국어 이름과 빈칸 종류의 정해진 문구로 만든다. 어느 열쇠가 어느 질문에 걸렸는지는 워커가 집 PC 의 워커 파일에 질문 번호 목록(`questions`)으로 적어 둔다(`12` §9-5). 한 질문에 (주제 영역, 빈칸 종류)마다 한 행이다.
-- **상태 값**: `ask_research.status` `waiting`→`working`→`done`|`none`(리스가 끝났고 시도가 남았으면 `working`→`waiting`, 3번이면 `none`·`code='error'`). `evidence_found.status` `unconfirmed`→`confirmed`|`discarded`, 관리자가 `discarded`↔`confirmed` 를 되돌릴 수 있다(옮긴 뒤에는 못 바꾼다). `ask_need.status` 는 워커가 계산해 올리는 값을 그대로 쓴다(`12` §10-4).
+- **상태 값**: `ask_research.status` `waiting`→`working`→`done`|`none`(리스가 끝났고 시도가 남았으면 상태는 `working` 그대로 다음 claim 이 `attempts+1` 로 다시 집고, 3번이면 `none`·`code='error'`). `evidence_found.status` `unconfirmed`→`confirmed`|`discarded`, 관리자가 `discarded`↔`confirmed` 를 되돌릴 수 있다(옮긴 뒤에는 못 바꾼다). `ask_need.status` 는 워커가 계산해 올리는 값을 그대로 쓴다(`12` §10-4).
 - **`ask_research.code`**: `found`(찾음) · `recent`(같은 주제를 30일 안에 찾아 다시 찾지 않음) · `empty`(찾아봤지만 없음) · `gone`(요청 뒤에 질문이 지워졌거나 위급 잠금이 되어 집지 않고 끝냄 — 서버만 쓴다) · `timeout` · `error` · `paused`(그날 사용량 한도) · `not_allowed`(주소 넣기에서 허용 목록 밖). `found`·`recent` 는 `status='done'`, 나머지는 `none` 이다.
 - **`evidence_found` 의 글**: `title`·`org`·`quotes`·`summary` 는 웹에서 온 글이다. 서버가 한 줄로 만들고 길이를 자르며 표지 글자·제어·방향 문자를 정리한 뒤 저장한다(`04` §3-4). `url` 은 https·포트 없음·`user@` 없음·IP 모양 호스트 아님·300자 이하이고, 호스트가 서버의 허용 호스트 상수 목록(`shared/research-hosts.ts`, `12` §9-2) 안(제외 줄 밖)일 때만 저장한다. 같은 (주소, 빈칸 종류)는 한 행이다(`UNIQUE`, 다시 올라오면 무시하고 상태를 바꾸지 않는다).
 - **등급**: 네 표 모두 가족 등급(S1)으로 다룬다. `ask_need`·`ask_research` 는 질문 번호와 묶이고, `evidence_found` 는 요청을 거쳐 질문과 묶이며, 기기 표시값은 관리자 지정에 쓰인다. 로그·오류 응답·저장소·PR 에 쓰지 않는다(건수·상태만).

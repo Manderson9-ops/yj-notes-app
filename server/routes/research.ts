@@ -215,6 +215,7 @@ export async function researchBlock(
               OR EXISTS (SELECT 1 FROM ask_need n WHERE n.question_id = ?1 AND n.domain <> 'other'
                            AND n.domain = e.domain AND n.gap_kind = e.gap_kind)
               OR EXISTS (SELECT 1 FROM ask_research s WHERE s.question_id = ?1
+                           AND s.code IN ('found', 'recent') AND s.domain <> 'other'
                            AND s.domain = e.domain AND s.gap_kind = e.gap_kind))
        ORDER BY own DESC, e.fetched_at DESC, e.id DESC LIMIT ?2`,
     )
