@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 from datetime import date
@@ -263,6 +264,87 @@ def test_evidence_capped_at_eight(env):
     )
     ev_refs = [r for r in out["refs"] if r.startswith(("SYN-IV", "INT-", "SYN-NM", "NORM-", "SYN-CL"))]
     assert len(ev_refs) <= 8
+
+
+def test_top_claim_keeps_a_slot_when_practices_and_norms_fill_eight(env):
+    db = env["data"] / "evidence" / "ops_master_evidence.db"
+    conn = sqlite3.connect(db)
+    for n in range(1, 7):  # 낱말이 맞는 실천 6개(상위 5개만 쓰인다)
+        conn.execute(
+            "INSERT INTO behavior_interventions VALUES (?, 'FEEDING', ?, 'S1', 'DO', 'p', 'r', 'n/a', 'WEAK', 'l', 'c', 'q', 'CONFIRMED')",
+            (f"T-IV-{n}", f"쿼카 토끼 거부 {n}"),
+        )
+    for n in range(1, 4):  # 낱말이 맞는 규준 3개(같은 점수라 번호 순)
+        conn.execute(
+            "INSERT INTO behavior_norms VALUES (?, 'FEEDING', 24, 48, '쿼카 토끼 모습', 'w', 'r', 'S1', 'q', 'CONFIRMED')",
+            (f"T-NM-{n}",),
+        )
+    conn.execute(
+        "INSERT INTO claims VALUES ('T-CL-1', 'S1', 'FEEDING', '쿼카 연구', 'n/a', 'RCT', 'B', 'Y', 'n', 'CONFIRMED')"
+    )
+    conn.execute(
+        "INSERT INTO claims VALUES ('T-CL-2', 'S1', 'FEEDING', '쿼카 토끼 연구', 'n/a', 'RCT', 'B', 'Y', 'n', 'CONFIRMED')"
+    )
+    conn.commit()
+    conn.close()
+    rows, _ = context.search_evidence(env["data"], ["쿼카", "토끼"], 30)
+    ids = [i for i, _ in rows]
+    assert len(ids) == 8
+    assert "T-CL-2" in ids and "T-CL-1" not in ids  # 점수가 가장 높은 연구 주장 1건
+    assert [i for i in ids if i.startswith("T-NM-")] == ["T-NM-1", "T-NM-2"]  # 빠진 것은 규준의 마지막 순위
+    assert sum(1 for i in ids if i.startswith("T-IV-")) == 5
+
+    # 낱말이 하나만 맞은 연구 주장만 있으면 자리를 남기지 않는다: 결과는 변경 전과 같다(실천 5 + 규준 3)
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM claims WHERE claim_id = 'T-CL-2'")
+    conn.commit()
+    conn.close()
+    rows, _ = context.search_evidence(env["data"], ["쿼카", "토끼"], 30)
+    ids = [i for i, _ in rows]
+    assert len(ids) == 8 and "T-CL-1" not in ids
+    assert [i for i in ids if i.startswith("T-NM-")] == ["T-NM-1", "T-NM-2", "T-NM-3"]
+    # 낱말이 맞는 연구 주장이 없어도 같다
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM claims WHERE claim_id = 'T-CL-1'")
+    conn.commit()
+    conn.close()
+    rows, _ = context.search_evidence(env["data"], ["쿼카", "토끼"], 30)
+    ids = [i for i, _ in rows]
+    assert len(ids) == 8
+    assert not any(i.endswith(("CL-1", "CL-2")) for i in ids)
+    assert [i for i in ids if i.startswith("T-NM-")] == ["T-NM-1", "T-NM-2", "T-NM-3"]
+
+
+def test_claim_slot_keeps_the_in_upcoming_norm_pair(env):
+    db = env["data"] / "evidence" / "ops_master_evidence.db"
+    conn = sqlite3.connect(db)
+    for n in range(1, 7):
+        conn.execute(
+            "INSERT INTO behavior_interventions VALUES (?, 'FEEDING', ?, 'S1', 'DO', 'p', 'r', 'n/a', 'WEAK', 'l', 'c', 'q', 'CONFIRMED')",
+            (f"P-IV-{n}", f"쿼카 토끼 거부 {n}"),
+        )
+    # 월령 22개월: 앞의 둘은 12~24개월(in), 마지막 순위는 24~48개월(upcoming)이라 빼면 짝이 깨진다
+    for nid, lo, hi, txt in (
+        ("P-NM-1", 12, 24, "쿼카 토끼 모습"),
+        ("P-NM-2", 12, 24, "쿼카 토끼 모습"),
+        ("P-NM-3", 24, 48, "쿼카 모습"),
+    ):
+        conn.execute(
+            "INSERT INTO behavior_norms VALUES (?, 'FEEDING', ?, ?, ?, 'w', 'r', 'S1', 'q', 'CONFIRMED')",
+            (nid, lo, hi, txt),
+        )
+    conn.execute(
+        "INSERT INTO claims VALUES ('P-CL-1', 'S1', 'FEEDING', '쿼카 토끼 연구', 'n/a', 'RCT', 'B', 'Y', 'n', 'CONFIRMED')"
+    )
+    conn.commit()
+    conn.close()
+    rows, notes = context.search_evidence(env["data"], ["쿼카", "토끼"], 22)
+    ids = [i for i, _ in rows]
+    assert len(ids) == 8 and "P-CL-1" in ids
+    assert [i for i in ids if i.startswith("P-NM-")] == ["P-NM-1", "P-NM-2", "P-NM-3"]  # 짝이 남는다
+    assert sum(1 for i in ids if i.startswith("P-IV-")) == 4  # 실천의 마지막 순위 행(P-IV-5)이 빠진다
+    assert "P-IV-5" not in ids
+    assert context.INTERNAL_BRACKET_NOTE in notes
 
 
 # ───────────── 주제 → 가이드 ─────────────

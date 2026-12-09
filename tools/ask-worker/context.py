@@ -338,7 +338,24 @@ def search_evidence(
     picked = [(i, t) for _s, i, t, _d in ivs[:5]]
     picked += [(i, t) for _s, i, t, _d, _a, _b, _band in nms[:3]]
     picked += [(i, t) for _s, i, t in cls[:2]]
-    picked = picked[:limit]
+    # 낱말이 둘 이상 맞은 연구 주장이 있으면 점수가 가장 높은 1건의 자리를 남긴다(8행이 실천·규준으로만 차는 것을 막는다).
+    # 자리가 모자라면 규준의 마지막 순위 행을 뺀다. 그 행을 빼면 in·upcoming 규준 짝이 깨지거나 규준이 없으면 실천의 마지막 순위 행을 뺀다.
+    head = picked[:limit]
+    # 자리를 남기는 것은 낱말이 둘 이상 맞은 연구 주장뿐이다(흔한 낱말 하나로 걸린 주장이 관련 있는 행을 밀어내지 않게).
+    if cls and cls[0][0] >= 2 and len(picked) > limit and (cls[0][1], cls[0][2]) not in head:
+        bands = {n[1]: n[6] for n in nms[:3]}
+        prac_ids = {i for _s, i, _t, _d in ivs[:5]}
+        shown = [i for i, _ in head if i in bands]
+        victim = None
+        if shown:
+            rest = {bands[i] for i in shown[:-1]}
+            pair = {"in", "upcoming"}
+            victim = None if pair <= {bands[i] for i in shown} and not pair <= rest else shown[-1]
+        if victim is None:
+            victim = next((i for i, _ in reversed(head) if i in prac_ids), None)
+        if victim:
+            head = [p for p in head if p[0] != victim] + [(cls[0][1], cls[0][2])]
+    picked = head
     chosen = {i for i, _ in picked}
     for _s, i, t, _d in ivs[5:]:
         if len(picked) >= limit:
