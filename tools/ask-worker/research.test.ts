@@ -908,6 +908,16 @@ describe("확보 목록", () => {
       kinds().every((l) => Object.keys(l.fields ?? {}).every((k) => ["step", "code"].includes(k))),
     ).toBe(true);
   });
+  it("중단 신호가 켜진 채 부르면 taken 줄이 생기지 않는다", async () => {
+    const s = setup([]);
+    const r = createResearcher(s.deps);
+    offerReply(r);
+    const stopped = new AbortController();
+    stopped.abort();
+    expect((await r.runOne(stopped.signal)).ran).toBe(false);
+    expect(s.logs.filter((l) => l.fields?.step === "taken")).toEqual([]);
+    expect(s.fake.seen()).toHaveLength(0);
+  });
   it("폴더를 넘기지 않으면(저장소·DATA_DIR 안) 적지 않고, 폴더 검사는 안쪽을 거부한다", async () => {
     const s = setup([judge(true), search([])], { needsDir: undefined });
     const r = createResearcher(s.deps);
