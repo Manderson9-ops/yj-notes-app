@@ -531,6 +531,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       deps.log("research_off", { code: "need_error" });
     }
   };
+  deps.log("research_step", { step: "boot" });
   if (deps.needsDir) {
     try {
       refreshDigest(deps, now()); // 워커 시작 때 요약을 다시 센다
@@ -548,6 +549,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     async runOne(signal) {
       try {
         for (let job = queue.shift(); job && !signal.aborted; job = queue.shift()) {
+          deps.log("research_step", { step: "taken" });
           const at = now();
           const records = readRecords(deps.dir);
           const { domain, topic } = job;

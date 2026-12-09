@@ -885,6 +885,29 @@ describe("확보 목록", () => {
     expect(JSON.stringify([queued, ...all])).not.toMatch(/주제|잠들기|"id"/);
   });
 
+  it("대기줄 로그: queued − taken = 대기줄 길이, 중복은 남기지 않고, 어느 줄에도 글이 없다", async () => {
+    const s = setup([judge(false), judge(false)]);
+    const r = createResearcher(s.deps);
+    const kinds = () =>
+      s.logs.filter((l) =>
+        ["boot", "queued", "taken", "queue_drop"].includes(String(l.fields?.step)),
+      );
+    const count = (step: string) => kinds().filter((l) => l.fields?.step === step).length;
+    expect(count("boot")).toBe(1);
+    for (let i = 0; i < 4; i++) offerReply(r, { expansion: { ...exp, topic: `주제${String(i)}` } });
+    offerReply(r, { expansion: { ...exp, topic: "주제0" } }); // 중복
+    expect(count("queued")).toBe(4);
+    expect(count("queued") - count("taken")).toBe(4);
+    await r.runOne(signal); // 하나를 꺼내 판정하고 끝낸다
+    expect(count("queued") - count("taken")).toBe(3);
+    for (let i = 4; i < 9; i++) offerReply(r, { expansion: { ...exp, topic: `주제${String(i)}` } });
+    expect(count("queued") - count("taken")).toBe(5); // 가득 차면 새 건은 queue_drop
+    expect(count("queue_drop")).toBe(3);
+    expect(JSON.stringify(kinds().map((l) => l.fields))).not.toMatch(/주제|잠들기|"id"/);
+    expect(
+      kinds().every((l) => Object.keys(l.fields ?? {}).every((k) => ["step", "code"].includes(k))),
+    ).toBe(true);
+  });
   it("폴더를 넘기지 않으면(저장소·DATA_DIR 안) 적지 않고, 폴더 검사는 안쪽을 거부한다", async () => {
     const s = setup([judge(true), search([])], { needsDir: undefined });
     const r = createResearcher(s.deps);
