@@ -38,6 +38,7 @@ const cfg: WorkerConfig = {
   research: false,
   researchUse: false,
   researchDailyMax: 5,
+  researchJudgeDailyMax: 20,
   researchTimeoutMs: 180_000,
   researchModel: "opus",
   researchAllowlist: "",

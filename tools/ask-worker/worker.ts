@@ -28,6 +28,7 @@ import {
   buildResearchSection,
   readRecords,
   RESEARCH_DIGEST_FILE,
+  NEEDS_DIR,
   RESEARCH_DIR,
 } from "./research-store.ts";
 import type { Logger } from "./logger.ts";
@@ -122,6 +123,10 @@ export function makeResearcher(
     off("empty_allowlist");
     return undefined;
   }
+  // 확보 목록 폴더도 저장소·DATA_DIR 밖일 때만 쓴다
+  const needsDir = join(cfg.home, NEEDS_DIR);
+  const needsOk = researchDirAllowed(needsDir, cfg.dataDir);
+  if (!needsOk) off("bad_needs_path");
   const work = join(cfg.home, "work");
   mkdirSync(work, { recursive: true });
   const search = join(work, "research-search-system.md");
@@ -150,6 +155,8 @@ export function makeResearcher(
     fetch: o.fetch ?? ((url, init) => fetch(url, init)),
     timeoutMs: cfg.researchTimeoutMs,
     dailyMax: cfg.researchDailyMax,
+    judgeDailyMax: cfg.researchJudgeDailyMax,
+    ...(needsOk ? { needsDir } : {}),
     denylist: () => loadDenylist(join(cfg.dataDir, ".guard", "denylist.txt")),
     log: o.log,
     ping: o.ping,

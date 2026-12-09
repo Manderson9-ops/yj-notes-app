@@ -21,6 +21,7 @@ import type { LogFields } from "./logger.ts";
 import { answerQuestion, type PipelineDeps } from "./pipeline.ts";
 import {
   createResearcher,
+  replyJobOf,
   researchJobOf,
   runResearch,
   searchMaterial,
@@ -32,6 +33,7 @@ import {
   buildResearchDigest,
   buildResearchSection,
   GAP_KINDS,
+  needKey,
   readRecords,
   researchedRecently,
   startedToday,
@@ -332,6 +334,7 @@ function setup(
   const fake: FakeClaude = makeFakeClaude();
   fake.setPlan(plan);
   const dir = mkdtempSync(join(tmpdir(), "yj-res-"));
+  const needsDir = mkdtempSync(join(tmpdir(), "yj-needs-"));
   const logs: { event: string; fields?: LogFields | undefined }[] = [];
   const fetch = mockFetch(routes);
   const prompt = join(fake.home, "p.md");
@@ -353,11 +356,13 @@ function setup(
     fetch,
     timeoutMs: 20_000,
     dailyMax: 5,
+    judgeDailyMax: 20,
+    needsDir,
     denylist: () => DENY,
     log: (event, fields) => logs.push({ event, fields }),
     ...over,
   };
-  return { fake, deps, dir, logs, fetch };
+  return { fake, deps, dir, needsDir, logs, fetch };
 }
 const JOB = { domain: "sleep", topic: "잠들기 어려움", kind: "어떤 대처가 효과가 있는가" } as const;
 const signal = new AbortController().signal;
@@ -598,6 +603,206 @@ describe("빈칸 판정", () => {
   });
 });
 
+// ── 후속 짧은 답의 판정과 확보 목록(T-G1c) ──────────────────
+
+describe("확보 목록", () => {
+  const MARK = "합성표지문장은밖으로나가지않아요";
+  const exp = { domains: ["sleep"], topic: "잠들기 어려움", isBehavior: true };
+  const ROWS = ["SYN-IV-01: 실천 대상 합성 / 방법 합성"];
+  const judge = (gap: boolean, kind = "얼마나 잦으면 문제인가") => json({ gap, kind });
+  const offerReply = (
+    r: Researcher,
+    over: Partial<Parameters<Researcher["offerReply"]>[0]> = {},
+  ) => {
+    r.offerReply({ redFlag: false, limits: MARK, expansion: exp, dbRows: ROWS, ...over });
+  };
+  const files = (dir: string) => readdirSync(dir).filter((n) => n.endsWith(".json"));
+  const read = (dir: string, name: string) =>
+    JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, unknown>;
+
+  it("후속 답 조건: 위급·행동 아님·확장 실패·주제 없음은 대기줄에 넣지 않는다", () => {
+    const ok = { redFlag: false, limits: "", expansion: exp };
+    expect(replyJobOf(ok, DENY)).toMatchObject({ domain: "sleep", kind: null, limits: "" });
+    expect(replyJobOf({ ...ok, redFlag: true }, DENY)).toBeNull();
+    expect(replyJobOf({ ...ok, expansion: { ...exp, isBehavior: false } }, DENY)).toBeNull();
+    expect(replyJobOf({ redFlag: false, limits: "" }, DENY)).toBeNull();
+    const vague = { domains: ["other"], topic: "테스트아이 잠", isBehavior: true };
+    expect(replyJobOf({ ...ok, expansion: vague }, DENY)).toBeNull();
+    const other = { domains: ["other"], topic: "밤에 자주 깨요", isBehavior: true };
+    expect(replyJobOf({ ...ok, expansion: other }, DENY)?.domain).toBe("other");
+  });
+
+  it("gap=true: 판정이 한 번 돌고, 그 종류로 찾고, 확보 목록·요약에 표지 글자가 없다", async () => {
+    const s = setup([judge(true), search([URL_A]), pick([QUOTE]), json({ pass: true })]);
+    const r = createResearcher(s.deps);
+    offerReply(r);
+    expect((await r.runOne(signal)).ran).toBe(true);
+    const seen = s.fake.seen();
+    expect(seen[0]?.stdin).toContain(MARK);
+    expect(seen[1]?.stdin).toContain("찾는 것: 얼마나 잦으면 문제인가");
+    expect(JSON.stringify(seen.slice(1))).not.toContain(MARK);
+    const [name] = files(s.needsDir);
+    expect(files(s.needsDir)).toHaveLength(1);
+    expect(name).toBe(`${needKey("sleep", "잠들기 어려움", "얼마나 잦으면 문제인가")}.json`);
+    const need = read(s.needsDir, name ?? "");
+    expect(need).toMatchObject({
+      domain: "sleep",
+      gap: "얼마나 잦으면 문제인가",
+      topic: "잠들기 어려움",
+      count: 1,
+      lastResult: "found",
+      status: "open",
+    });
+    expect(Object.keys(need).sort()).toEqual([
+      "count",
+      "createdAt",
+      "domain",
+      "gap",
+      "key",
+      "lastResult",
+      "status",
+      "topic",
+      "updatedAt",
+    ]);
+    const digest = JSON.parse(readFileSync(s.deps.digestPath, "utf8")) as Record<string, unknown>;
+    expect(digest).toMatchObject({ needsOpen: 1, needsTotal: 1 });
+    const all = JSON.stringify([need, digest, s.logs, readRecords(s.dir)]);
+    expect(all).not.toContain(MARK);
+    expect(JSON.stringify([digest, s.logs])).not.toContain("잠들기 어려움");
+    expect(JSON.stringify(digest)).not.toContain("cdc.gov");
+    const line = s.logs.find((l) => l.fields?.step === "need");
+    expect(line?.fields).toEqual({ step: "need", code: "new" });
+  });
+
+  it("gap=false·판정 실패·형식 오류는 적지 않는다", async () => {
+    for (const step of [
+      judge(false),
+      json({ gap: true, kind: "다른 물음" }),
+      "stderr:Something unexpected happened",
+    ]) {
+      const s = setup([step]);
+      const r = createResearcher(s.deps);
+      offerReply(r);
+      await r.runOne(signal);
+      expect(files(s.needsDir)).toEqual([]);
+    }
+  });
+
+  it("같은 열쇠가 다시 걸리면 count 만 오르고 status·모르는 필드는 그대로, 찾기는 건너뛴다", async () => {
+    const first = new Date("2026-12-01T01:00:00.000Z");
+    const later = new Date("2026-12-02T01:00:00.000Z");
+    let clock = first;
+    const s = setup([judge(true), search([]), judge(true)], { now: () => clock });
+    const r = createResearcher(s.deps);
+    offerReply(r);
+    await r.runOne(signal);
+    const [name = ""] = files(s.needsDir);
+    expect(read(s.needsDir, name)).toMatchObject({ count: 1, lastResult: "empty" });
+    // 관리자 작업창이 손으로 적는 필드
+    const path = join(s.needsDir, name);
+    const edited = {
+      ...read(s.needsDir, name),
+      status: "attached",
+      bundle: "합성묶음",
+      attachedAt: "2026-12-01T09:00:00.000Z",
+      extra: { keep: 1 },
+    };
+    writeFileSync(path, JSON.stringify(edited));
+    clock = later;
+    offerReply(r);
+    await r.runOne(signal);
+    expect(s.fake.seen()).toHaveLength(3); // 판정만 늘고 찾기는 없다(30일 규칙)
+    expect(files(s.needsDir)).toEqual([name]);
+    const again = read(s.needsDir, name);
+    expect(again).toMatchObject({
+      ...edited,
+      count: 2,
+      lastResult: "skipped",
+      updatedAt: later.toISOString(),
+      createdAt: first.toISOString(),
+    });
+    expect(s.logs.filter((l) => l.fields?.step === "need").map((l) => l.fields?.code)).toEqual([
+      "new",
+      "again",
+    ]);
+    const digest = JSON.parse(readFileSync(s.deps.digestPath, "utf8")) as Record<string, unknown>;
+    expect(digest).toMatchObject({ needsOpen: 0, needsTotal: 1 });
+  });
+
+  it("깨진 파일은 건드리지 않고 조사는 계속한다", async () => {
+    const s = setup([judge(true), search([])]);
+    const key = needKey("sleep", "잠들기 어려움", "얼마나 잦으면 문제인가");
+    writeFileSync(join(s.needsDir, `${key}.json`), "{깨짐");
+    const r = createResearcher(s.deps);
+    offerReply(r);
+    expect((await r.runOne(signal)).ran).toBe(true);
+    expect(readFileSync(join(s.needsDir, `${key}.json`), "utf8")).toBe("{깨짐");
+    expect(readRecords(s.dir)).toHaveLength(1);
+  });
+
+  it("「일반 권고」 건은 하루 상한에 걸려도 적는다(찾기 없음, skipped)", async () => {
+    const s = setup([], { dailyMax: 0 });
+    const r = createResearcher(s.deps);
+    r.offer({
+      redFlag: false,
+      answer: goodAnswer(),
+      expansion: { domains: ["sleep"], topic: "잠들기 어려움" },
+    });
+    expect(await r.runOne(signal)).toEqual({ ran: false, authFailed: false });
+    expect(s.fake.seen()).toHaveLength(0);
+    const [name = ""] = files(s.needsDir);
+    expect(read(s.needsDir, name)).toMatchObject({
+      gap: "어떤 대처가 효과가 있는가",
+      count: 1,
+      lastResult: "skipped",
+    });
+  });
+
+  it("폴더를 넘기지 않으면(저장소·DATA_DIR 안) 적지 않고, 폴더 검사는 안쪽을 거부한다", async () => {
+    const s = setup([judge(true), search([])], { needsDir: undefined });
+    const r = createResearcher(s.deps);
+    offerReply(r);
+    await r.runOne(signal);
+    expect(files(s.needsDir)).toEqual([]);
+    expect(readRecords(s.dir)).toHaveLength(1);
+    expect(researchDirAllowed(join(REPO_ROOT, "x", "research-needs"), "")).toBe(false);
+    const data = mkdtempSync(join(tmpdir(), "yj-data-"));
+    mkdirSync(join(data, "research-needs")); // 있는 폴더라야 짧은 경로 이름 차이가 없다
+    expect(researchDirAllowed(join(data, "research-needs"), data)).toBe(false);
+    expect(researchDirAllowed(join(tmpdir(), "yj-elsewhere", "research-needs"), data)).toBe(true);
+  });
+
+  it("판정 하루 상한에 닿으면 판정을 부르지 않고 버린다(조사 상한은 따로)", async () => {
+    const s = setup([judge(false)], { judgeDailyMax: 1 });
+    const r = createResearcher(s.deps);
+    offerReply(r);
+    await r.runOne(signal);
+    expect(s.fake.seen()).toHaveLength(1);
+    offerReply(r, { expansion: { ...exp, domains: ["feeding"], topic: "편식" } });
+    expect(await r.runOne(signal)).toEqual({ ran: false, authFailed: false });
+    expect(s.fake.seen()).toHaveLength(1);
+    // 판정이 필요 없는 「일반 권고」 건은 상한과 무관하게 조사한다
+    const s2 = setup([search([])], { judgeDailyMax: 0 });
+    const r2 = createResearcher(s2.deps);
+    r2.offer({
+      redFlag: false,
+      answer: goodAnswer(),
+      expansion: { domains: ["sleep"], topic: "잠들기 어려움" },
+    });
+    expect((await r2.runOne(signal)).ran).toBe(true);
+    // 다음 날이 되면 다시 센다
+    let day = new Date("2026-12-01T03:00:00");
+    const s3 = setup([judge(false), judge(false)], { judgeDailyMax: 1, now: () => day });
+    const r3 = createResearcher(s3.deps);
+    offerReply(r3);
+    await r3.runOne(signal);
+    day = new Date("2026-12-02T03:00:00");
+    offerReply(r3);
+    await r3.runOne(signal);
+    expect(s3.fake.seen()).toHaveLength(2);
+  });
+});
+
 // ── 설정·차례·파이프라인 ────────────────────────────────────
 
 const cfgOf = (text: string) => {
@@ -614,6 +819,7 @@ describe("설정", () => {
       research: false,
       researchUse: false,
       researchDailyMax: 5,
+      researchJudgeDailyMax: 20,
       researchTimeoutMs: 180_000,
       researchModel: "opus",
     });
@@ -622,6 +828,12 @@ describe("설정", () => {
     expect(made).toBeUndefined();
     expect(logs).toEqual([]);
     expect(existsSync(cfg.home)).toBe(false);
+  });
+  it("판정 하루 상한: 기본 20, 범위 0~100, 정수", () => {
+    const of = (v: string) => cfgOf(`ASK_RESEARCH_JUDGE_DAILY_MAX=${v}\n`).researchJudgeDailyMax;
+    expect([of("0"), of("7.9"), of("500"), of("-3"), of("abc"), of("")]).toEqual([
+      0, 7, 100, 0, 20, 20,
+    ]);
   });
   it("허용 목록이 없으면 research_off, 있으면 만든다. 폴더는 저장소·DATA_DIR 밖만", () => {
     const cfg = cfgOf("ASK_RESEARCH=1\n");
@@ -651,6 +863,7 @@ describe("차례", () => {
     let left = 2;
     const research: Researcher = {
       offer: () => undefined,
+      offerReply: () => undefined,
       runOne: () => {
         const ran = !order.includes("research");
         if (ran) order.push("research");
@@ -781,6 +994,7 @@ describe("연결", () => {
     const offered: string[] = [];
     const order: string[] = [];
     const research: Researcher = {
+      offerReply: () => undefined,
       offer: (o) => {
         order.push("offer");
         offered.push(o.expansion?.topic ?? "");

@@ -112,6 +112,28 @@ describe("answerFollowup: 짧은 답 파이프라인", () => {
     expect(rev?.prompt).toContain("처음 검토예요");
   });
 
+  it("확장이 성공하면 주제·행동 질문 여부·근거 DB 행을 결과에 싣고, 실패하면 싣지 않는다", async () => {
+    const pack = `${PACK.pack}\n\n## B-2. 행동 근거 DB\n- [ref: SYN-IV-01] 실천 대상 합성 / 방법 합성\n`;
+    const exp = {
+      domains: ["feeding"],
+      topic: "편식",
+      isBehaviorQuestion: true,
+    } as unknown as Expansion;
+    const ok = setup([goodFollowup(), review()], {
+      buildPack: () => Promise.resolve({ ...PACK, pack }),
+    });
+    ok.deps.expand = () => Promise.resolve({ expansion: exp, model: "none", ok: true });
+    const r = await answerFollowup(ok.deps, claimTurn());
+    expect(r.expansion).toEqual({ domains: ["feeding"], topic: "편식", isBehavior: true });
+    expect(r.dbRows).toEqual(["SYN-IV-01: 실천 대상 합성 / 방법 합성"]);
+    const bad = setup([goodFollowup(), review()]);
+    bad.deps.expand = () =>
+      Promise.resolve({ expansion: {} as Expansion, model: "none", ok: false });
+    const r2 = await answerFollowup(bad.deps, claimTurn());
+    expect(r2.expansion).toBeUndefined();
+    expect(r2.dbRows).toBeUndefined();
+  });
+
   it("9.5 미만이면 지적만 고치는 재작성 1회 후 재검토(이전 지적 전달)", async () => {
     const { deps, reqs } = setup([
       goodFollowup(),

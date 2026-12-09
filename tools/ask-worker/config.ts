@@ -80,6 +80,8 @@ export interface WorkerConfig {
   research: boolean;
   researchUse: boolean;
   researchDailyMax: number;
+  /** 빈칸 판정 하루 상한(첫 답·후속 답 합산, ASK_RESEARCH_JUDGE_DAILY_MAX). */
+  researchJudgeDailyMax: number;
   researchTimeoutMs: number;
   researchModel: string;
   researchAllowlist: string;
@@ -169,6 +171,7 @@ export function loadConfig(opts: LoadOptions = {}): WorkerConfig {
     research: (f.ASK_RESEARCH ?? "").trim() === "1",
     researchUse: (f.ASK_RESEARCH_USE ?? "").trim() === "1",
     researchDailyMax: Math.floor(num(f.ASK_RESEARCH_DAILY_MAX, 5, 0, 20)),
+    researchJudgeDailyMax: Math.floor(num(f.ASK_RESEARCH_JUDGE_DAILY_MAX, 20, 0, 100)),
     researchTimeoutMs: num(f.ASK_RESEARCH_TIMEOUT_MS, 180_000, 60_000, 300_000),
     researchModel: model(f.ASK_RESEARCH_MODEL, "opus"),
     researchAllowlist: pathOr(f.ASK_RESEARCH_ALLOWLIST, join(home, "research-allowlist.txt")),
