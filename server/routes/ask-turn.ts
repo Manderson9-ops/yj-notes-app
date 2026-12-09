@@ -13,8 +13,10 @@ import {
   AskReaskSchema,
   TurnCreateSchema,
   joinReaskReason,
-  type ReaskChoice,
+  type AskReaskChoice,
 } from "../../shared/ask-schema";
+import { REASK_NEW_MATERIAL } from "../../shared/research-schema";
+import { researchEnabled } from "../research/settings";
 import {
   badRequest,
   insertQuestion,
@@ -198,7 +200,17 @@ async function insertReaskTurn(
 
 type Spec =
   | { kind: "followup"; askedBy: string; body: string }
-  | { kind: "reask"; askedBy: string; choice: ReaskChoice; text: string | undefined };
+  | { kind: "reask"; askedBy: string; choice: AskReaskChoice; text: string | undefined };
+
+/** 「새 자료로 다시 답 받기」는 앱 안 자료 찾기가 켜져 있고 이 질문에 확보한 자료(secured)가 있을 때만 받는다. */
+async function hasNewMaterial(db: D1Database, qid: number): Promise<boolean> {
+  if (!(await researchEnabled(db))) return false;
+  const row = await db
+    .prepare("SELECT 1 AS x FROM ask_need WHERE question_id = ?1 AND status = 'secured' LIMIT 1")
+    .bind(qid)
+    .first<{ x: number }>();
+  return row !== null;
+}
 
 /** /turn 과 /reask 가 같이 쓰는 생성 흐름. */
 async function createTurn(
@@ -214,6 +226,13 @@ async function createTurn(
 
   const state = await loadTurnState(db, qid);
   if (!state) return notFound();
+  if (
+    spec.kind === "reask" &&
+    spec.choice === REASK_NEW_MATERIAL &&
+    !(await hasNewMaterial(db, qid))
+  ) {
+    return errorResponse(409, "no_new_material", "새로 확보한 자료가 아직 없어요.");
+  }
   if (redText === null && (await rateLimited(db, spec.askedBy, nowMs))) return tooMany();
 
   if (redText !== null) {

@@ -289,7 +289,9 @@ describe("저장·상한·요약 파일·묶음 구역", () => {
     const s = buildResearchSection([dirty], { domains: ["sleep"], topic: "" });
     expect(s?.text).toContain("## 새로 찾은 자료(사람 확인 전)");
     expect(s?.text).not.toMatch(/요약비밀|<<<|>>>|\[ref: INT|\u202e|https/);
-    expect(s?.text.split("\n")).toHaveLength(4);
+    expect(s?.text.split("\n")).toHaveLength(5); // 제목·머리말·꼬리표·ref·인용
+    expect(s?.text.split("\n")[2]).toBe("(확인 전)");
+    expect(s?.confirmedRefs).toEqual([]);
     expect(
       buildResearchSection([rec({ hidden: true })], { domains: ["sleep"], topic: "" }),
     ).toBeNull();

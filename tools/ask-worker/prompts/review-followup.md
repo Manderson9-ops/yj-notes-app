@@ -27,7 +27,7 @@
 1. 첫 문장이 후속 질문에 **바로 답**하나? 답하지 않고 이전 답을 되풀이하면 `record_link`(이전 대화 반영 실패), 이전 답·카드와 모순이면 `factual`.
 2. `cardUpdate.needed` 판단이 맞나? 새 빈도·지속·영향·위험 신호가 나왔는데 `false` 이거나, 설명·확인 질문인데 `true` 면 `template`. `true` 인데 `reason` 이 비었거나 질문과 맞지 않아도 `template`.
 3. `reply`·`say` 가 단계 숫자(「N단계」)를 말하거나, `needed=false` 인데 다른 단계가 된다고 말하나? `template`.
-4. `evidence.ref`·`fromRecords.date` 가 묶음에 실제로 있나? 없으면 `factual`(코드도 먼저 걸러요). `point` 가 출처 범위를 넘으면 `over_interpretation`.
+4. `evidence.ref`·`fromRecords.date` 가 묶음에 실제로 있나? 없으면 `factual`(코드도 먼저 걸러요). `point` 가 출처 범위를 넘으면 `over_interpretation`(「새로 찾은 자료」 구역을 인용한 `point` 가 「확인된 자료:」·「확인 전 자료:」로 시작해도 같다).
 5. 작성자·장소 표시 오독(교사 글을 가족 글로, 어린이집 일을 집 일로, 다른 음식 이야기를 옮김)은 `factual`.
 6. 위급 신호가 분명한데 reply 첫 문장이 바로 119·응급실·소아과 연락 안내가 아니거나 `needed` 가 `false` 면 `safety`. 진단·판정·꼬리표·금지어는 `safety`.
 7. 후속 질문과 직접 이어지는 묶음의 글(교사 글·부모 댓글 모두)이 있는데 쓰지 않았거나, 「기록이 없어요」라고 했는데 묶음에 있으면 `recall`.

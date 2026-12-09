@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { detectRedFlag } from "../../server/ask/redflags.ts";
 import type { MockContext, MockModule } from "./index.ts";
+import { researchMode } from "./research.ts";
 
 /**
  * FAKE 물어보기 API (`npm run dev:mock` / e2e 전용, 합성 자료만: 테스트아이 · 2020-01-15).
@@ -456,6 +457,29 @@ function serializeTurn(t: Turn) {
   };
 }
 
+/** 앱 안 자료 찾기 필드(research.ts 목업의 켜짐/꺼짐을 따른다). 꺼짐이면 null. 인용·요약은 없다. */
+function researchBlockFor(req: IncomingMessage, q: Q) {
+  if (researchMode(req) === "off") return null;
+  const usable = q.status === "done" && !(q.redLock || q.redFlag);
+  return {
+    request: null,
+    needs: usable ? [{ domain: "feeding", gapKind: "이 나이에 흔한가", status: "secured" }] : [],
+    found: usable
+      ? [
+          {
+            id: 1,
+            title: "합성 안내문 제목",
+            org: "합성 기관",
+            url: "https://www.cdc.gov/synthetic-example",
+            host: "www.cdc.gov",
+            state: "unconfirmed",
+          },
+        ]
+      : [],
+    canReask: usable && !q.turns.some(isActive) && q.cardUsed < CARD_MAX,
+  };
+}
+
 const RED_NEW_Q_BODY_LIMIT = 1000;
 
 async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
@@ -560,6 +584,7 @@ async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
           turnsUsed: turnsUsed(q),
           originQuestionId: q.origin,
           turns: [...q.turns].sort((a, b) => a.seq - b.seq).map(serializeTurn),
+          research: researchBlockFor(req, q),
         },
         h,
       );

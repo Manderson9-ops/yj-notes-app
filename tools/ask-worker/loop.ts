@@ -57,6 +57,8 @@ export interface LoopDeps {
   authRetryMs?: number;
   /** 근거 빈칸 조사(ASK_RESEARCH=1 일 때만). 답 게시 뒤 대기줄에 넣고, claim 이 빈손일 때 한 건씩 돈다. */
   research?: Researcher;
+  /** 질문·턴을 집은 직후, 근거 묶음을 만들기 전에 부른다(관리자 확인 자료 미러 갱신, docs/12 §10-3). 던지지 않는다. */
+  mirror?: (signal: AbortSignal) => Promise<void>;
 }
 
 export const PROBE_RETRY_MS = 60_000;
@@ -111,6 +113,11 @@ export async function handleOne(
     return { claimed: false, netError: true };
   }
   if (!claimed) return { claimed: false, netError: false };
+  try {
+    await deps.mirror?.(signal);
+  } catch {
+    // 미러를 못 받아도 기존 파일로 답한다
+  }
   if (isTurnClaim(claimed)) return await handleTurn(deps, claimed, signal);
   const q: ClaimedQuestion = claimed;
 
@@ -182,6 +189,7 @@ export async function handleOne(
     try {
       deps.research?.offer({
         redFlag: q.redFlag,
+        questionId: q.id,
         answer: result.answer,
         expansion: result.expansion,
         dbRows: result.dbRows,
@@ -367,6 +375,7 @@ async function handleTurn(
       try {
         deps.research?.offerReply({
           redFlag: c.turn.redFlag || c.redLock,
+          questionId: c.thread.question.id,
           limits: r.reply.limits ?? "",
           expansion: r.expansion,
           dbRows: r.dbRows,

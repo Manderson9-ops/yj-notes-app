@@ -10,6 +10,8 @@ import {
   FollowupSchema,
   type ReaskChoice,
 } from "../../../shared/ask-schema";
+import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
+import { researchBlockSchema } from "../../../shared/research-view";
 import { ApiError, api } from "../api";
 import { overviewKey } from "../notesApi";
 
@@ -138,6 +140,8 @@ const detailBase = z.object({
   turnsUsed: z.number().int().default(0),
   originQuestionId: z.number().int().nullable().default(null),
   turns: z.array(turnSchema).default([]),
+  /** T-G2 앱 안 자료 찾기. 꺼짐·옛 서버 응답에는 없다(null). */
+  research: researchBlockSchema.nullable().default(null),
 });
 /** cardUpdates 가 없는 옛 응답은 다시 답변 횟수(reask.count)를 쓴다(서버 이행: card_updates = reask_count). */
 const detailSchema = detailBase.transform((d) => ({
@@ -245,8 +249,11 @@ export function useAskReask(id: number) {
     void qc.invalidateQueries({ queryKey: overviewKey });
   };
   return useMutation({
-    mutationFn: (v: { by: string; choice: ReaskChoice; text?: string }) =>
-      api("POST", `/ask/${String(id)}/reask`, { body: v }),
+    mutationFn: (v: {
+      by: string;
+      choice: ReaskChoice | typeof REASK_NEW_MATERIAL;
+      text?: string;
+    }) => api("POST", `/ask/${String(id)}/reask`, { body: v }),
     onSuccess: refresh,
     onError: (e) => {
       if (isTurnConflict(e)) refresh();

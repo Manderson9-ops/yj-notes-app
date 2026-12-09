@@ -8,7 +8,7 @@ import {
   type ClaimReask,
   type Followup,
   type HistoryItem,
-  type ReaskChoice,
+  type AskReaskChoice,
 } from "../../shared/ask-schema.ts";
 import { ASK_LEVELS } from "../../shared/ask-levels.ts";
 import { textMatchesDomain } from "./topics.ts";
@@ -35,7 +35,7 @@ export interface FamilyInfo {
 }
 
 export interface ReaskInfo {
-  choice: ReaskChoice | null;
+  choice: AskReaskChoice | null;
   previousActions: string[];
   /** 이전 답의 단계(행동 질문이 아니었으면 undefined). */
   previousLevel?: number | undefined;
@@ -279,7 +279,9 @@ export function buildFamilySection(picks: readonly FamilyPick[]): string {
   return lines.join("\n");
 }
 
-const REASK_GUIDE: Record<ReaskChoice, string> = {
+const REASK_GUIDE: Record<AskReaskChoice, string> = {
+  "새 자료로 다시 답 받기":
+    "근거 묶음에 새로 들어온 자료를 근거로 반영하고, 그 밖의 내용은 이전 답을 이어요",
   "너무 일반적이에요":
     "더 구체적으로: 근거 묶음의 아이 기록·가족 결과에 더 붙인 행동으로 바꿔요(누가·언제·어디서 할지).",
   "이미 해 봤어요":

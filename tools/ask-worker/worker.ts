@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createClient } from "./client.ts";
+import { createClient, type ResearchClient } from "./client.ts";
 import { buildDigest, DIGEST_FILE, writeDigest } from "./digest.ts";
 import { createHistoryCache } from "./family.ts";
 import { parseHistory, parseReask } from "./inject.ts";
@@ -22,15 +22,23 @@ import {
   type Probe,
 } from "./claude.ts";
 import { askHome, isInside, loadConfig, REPO_ROOT, type WorkerConfig } from "./config.ts";
-import { createResearcher, loadDenylist, searchSystemPrompt, type Researcher } from "./research.ts";
+import {
+  createResearcher,
+  loadDenylist,
+  searchSystemPrompt,
+  type ResearchDeps,
+  type Researcher,
+} from "./research.ts";
 import { parseAllowlist, type HttpFetch } from "./research-fetch.ts";
 import {
   buildResearchSection,
+  needStatusItems,
   readRecords,
   RESEARCH_DIGEST_FILE,
   NEEDS_DIR,
   RESEARCH_DIR,
 } from "./research-store.ts";
+import { MIRROR_FILE, readMirror, refreshMirror } from "./research-mirror.ts";
 import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import { createLogger, pruneLogs } from "./logger.ts";
@@ -39,7 +47,7 @@ import { loadEmergencyMd } from "./emergency.ts";
 import { expandQuery } from "./expand.ts";
 import { buildPack } from "./pack.ts";
 import { answerFollowup, cardQuestion } from "./followup.ts";
-import { answerQuestion, type PipelineDeps } from "./pipeline.ts";
+import { answerQuestion, type PipelineDeps, type ResearchSectionQuery } from "./pipeline.ts";
 import {
   ANSWER_SCHEMA_FILE,
   FOLLOWUP_REVIEW_PROMPT_FILE,
@@ -100,7 +108,15 @@ export function researchDirAllowed(dir: string, dataDir: string): boolean {
 /** 조사원(ASK_RESEARCH=1 일 때만). 허용 목록이 없거나 경로가 어긋나면 undefined 와 research_off. */
 export function makeResearcher(
   cfg: WorkerConfig,
-  o: { log: Logger; ping: () => Promise<void>; fetch?: HttpFetch },
+  o: {
+    log: Logger;
+    ping: () => Promise<void>;
+    fetch?: HttpFetch;
+    /** 앱 안 자료 찾기(요청 집기·확보할 자료 올리기). 없으면 하지 않는다. */
+    client?: ResearchClient;
+    expand?: ResearchDeps["expand"];
+    retryMs?: number;
+  },
 ): Researcher | undefined {
   if (!cfg.research) return undefined;
   const dir = join(cfg.home, RESEARCH_DIR);
@@ -160,6 +176,10 @@ export function makeResearcher(
     denylist: () => loadDenylist(join(cfg.dataDir, ".guard", "denylist.txt")),
     log: o.log,
     ping: o.ping,
+    useResearch: cfg.researchUse,
+    ...(o.client ? { api: o.client } : {}),
+    ...(o.expand ? { expand: o.expand } : {}),
+    ...(o.retryMs !== undefined ? { retryMs: o.retryMs } : {}),
   });
 }
 
@@ -168,9 +188,24 @@ export function makePipelineDeps(
   pack: { dataDir: string; ingestRoot?: string; cacheDir: string },
   /** 가족 의견 가져오기(없으면 가족 결과 없이 답한다). */
   getHistory?: () => Promise<HistoryItem[]>,
-  /** 임시 근거 폴더(있으면 묶음에 「새로 찾은 자료」 구역을 붙인다). */
+  /** 임시 근거 폴더(있으면 묶음에 「새로 찾은 자료(사람 확인 전)」를 붙인다). */
   researchDir?: string,
+  /** 관리자 확인 자료 미러 파일(있으면 「새로 찾은 자료(관리자 확인)」를 먼저 붙인다). 평가·--dry-run 은 넘기지 않는다. */
+  mirrorPath?: string,
 ): PipelineDeps {
+  const tempDir =
+    researchDir && researchDirAllowed(researchDir, pack.dataDir) ? researchDir : undefined;
+  // 관리자 확인분 중 이 질문의 빈칸 종류와 같은 것을 먼저 고르는 데 쓴다(확보 목록의 questions 로 찾는다)
+  const gapKindsOf = (questionId: number | undefined): string[] => {
+    if (questionId === undefined) return [];
+    try {
+      return needStatusItems(join(cfg.home, NEEDS_DIR), cfg.researchUse)
+        .filter((i) => i.questionId === questionId)
+        .map((i) => i.gapKind);
+    } catch {
+      return [];
+    }
+  };
   const runClaude = makeClaudeRunner(cfg);
   // 질문 확장은 짧은 제한 시간의 빠른 모델 호출(실패해도 확장 없이 계속한다)
   const runExpand = createClaudeRunner({
@@ -181,10 +216,18 @@ export function makePipelineDeps(
   return {
     runClaude,
     ...(getHistory ? { getHistory } : {}),
-    ...(researchDir && researchDirAllowed(researchDir, pack.dataDir)
+    ...(tempDir || mirrorPath
       ? {
-          researchSection: (q: { domains: readonly string[]; topic: string }) =>
-            buildResearchSection(readRecords(researchDir), q),
+          researchSection: (q: ResearchSectionQuery) =>
+            buildResearchSection(
+              tempDir ? readRecords(tempDir) : [],
+              {
+                domains: q.domains,
+                topic: q.topic,
+                ...(mirrorPath ? { gapKinds: gapKindsOf(q.questionId) } : {}),
+              },
+              mirrorPath ? readMirror(mirrorPath) : [],
+            ),
         }
       : {}),
     expand: (q, signal) =>
@@ -326,16 +369,27 @@ export async function main(args: string[]): Promise<number> {
     const client = createClient({ origin: cfg.origin, token: cfg.token });
     // 가족 의견은 claim 직후 받아 60초 캐시한다. 가져오기에 실패해도 가족 결과 없이 답한다.
     const history = createHistoryCache(() => client.history(60));
+    // 관리자 확인 자료 미러(ASK_RESEARCH=1 일 때만). 저장소·DATA_DIR 안이면 쓰지 않는다.
+    const mirrorFile = join(home, MIRROR_FILE);
+    const mirrorPath =
+      cfg.research && researchDirAllowed(home, cfg.dataDir) ? mirrorFile : undefined;
+    if (cfg.research && !mirrorPath) log("research_off", { code: "bad_mirror_path" });
     const pipe = makePipelineDeps(
       cfg,
       { dataDir: cfg.dataDir, cacheDir: join(home, "cache") },
       () => history.get(),
       cfg.researchUse ? join(home, RESEARCH_DIR) : undefined,
+      mirrorPath,
     );
     // --once 는 한 건만 처리하고 끝나므로 조사하지 않는다
     const research = flag(args, "--once")
       ? undefined
-      : makeResearcher(cfg, { log, ping: () => client.ping() });
+      : makeResearcher(cfg, {
+          log,
+          ping: () => client.ping(),
+          client,
+          ...(pipe.expand ? { expand: pipe.expand } : {}),
+        });
     const probe = makeProbe(cfg);
     const loopDeps: LoopDeps = {
       client,
@@ -355,6 +409,17 @@ export async function main(args: string[]): Promise<number> {
       pollMs: cfg.pollMs,
       ...(probe ? { probe } : {}),
       ...(research ? { research } : {}),
+      ...(mirrorPath
+        ? {
+            mirror: (signal: AbortSignal) =>
+              refreshMirror({
+                path: mirrorPath,
+                fetchApproved: (s) => client.researchApproved(s),
+                log,
+                signal,
+              }),
+          }
+        : {}),
     };
     if (flag(args, "--once")) {
       // 루프와 같이 시험 호출이 성공한 뒤에만 claim 한다(로그인 만료면 질문의 시도를 쓰지 않는다)

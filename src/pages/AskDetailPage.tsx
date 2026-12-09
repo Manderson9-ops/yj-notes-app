@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AnswerCard } from "../components/ask/AnswerCard";
+import { ResearchSection } from "../features/research/ResearchSection";
 import { ShareBar } from "../components/ask/ShareBar";
 import { Conversation } from "../components/ask/Conversation";
 import { VoteBar } from "../components/ask/VoteBar";
@@ -393,6 +394,7 @@ function Body({
                 answer={detail.answer.answer}
                 reviewScore={detail.answer.reviewScore}
               />
+              <ResearchSection detail={detail} />
               <ShareBar detail={detail} mode={mode} onMode={setMode} />
             </>
           ) : (

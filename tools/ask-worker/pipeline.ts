@@ -33,6 +33,38 @@ import { generatePrompt, reviewPrompt, rewritePrompt, type PromptQuestion } from
 
 export const MAX_REWRITES = 1;
 
+/** 구역 고르기 입력: 질문 확장의 주제와, 알면 질문 번호(관리자 확인분 중 같은 빈칸 종류를 먼저 고르는 데 쓴다). */
+export interface ResearchSectionQuery {
+  domains: readonly string[];
+  topic: string;
+  questionId?: number | undefined;
+}
+
+/** 근거 묶음 끝에 구역을 붙인다. 못 읽어도 답은 만든다. */
+export function addResearch(
+  deps: Pick<PipelineDeps, "researchSection">,
+  q: ResearchSectionQuery,
+  promptPack: string,
+  info: PackInfo & { tokens: number },
+): { promptPack: string; info: PackInfo & { tokens: number } } {
+  let found: ResearchSection | null = null;
+  try {
+    found = deps.researchSection?.(q) ?? null;
+  } catch {
+    found = null;
+  }
+  if (!found) return { promptPack, info };
+  return {
+    promptPack: `${promptPack}\n\n${found.text}`,
+    info: {
+      ...info,
+      refs: [...info.refs, ...found.refs],
+      research: found.refs,
+      researchConfirmed: found.confirmedRefs,
+    },
+  };
+}
+
 export class PipelineError extends Error {
   readonly code: string;
   constructor(code: string) {
@@ -55,8 +87,8 @@ export interface PipelineDeps {
   expand?: (q: PromptQuestion, signal?: AbortSignal) => Promise<ExpandResult>;
   /** 가족 의견(최근 끝난 질문·표·메모). 없거나 실패하면 가족 결과 없이 계속한다. */
   getHistory?: () => Promise<HistoryItem[]>;
-  /** 임시 근거 구역(ASK_RESEARCH_USE=1 일 때만 넘긴다). 후속 짧은 답은 쓰지 않는다. */
-  researchSection?: (q: { domains: readonly string[]; topic: string }) => ResearchSection | null;
+  /** 「새로 찾은 자료」 구역(관리자 확인분 미러·ASK_RESEARCH_USE=1 의 임시 근거 중 켜진 것이 있을 때만 넘긴다). 후속 짧은 답도 쓴다. */
+  researchSection?: (q: ResearchSectionQuery) => ResearchSection | null;
   /** prompts/emergency.md 본문. 있으면 위급 질문에 맞는 절을 묶음에 붙인다. */
   emergencyMd?: string;
   systemPromptFile: string;
@@ -306,18 +338,14 @@ export async function answerQuestion(
   }
   const threadSection = buildThreadSection(q.thread);
   if (threadSection !== "") promptPack = `${promptPack}\n\n${threadSection}`;
-  // 새로 찾은 자료(사람 확인 전): 위급이 아닐 때만, 기록·근거 구역과 섞지 않고 맨 끝에. 날짜 대조(info.pack)에는 넣지 않는다.
+  // 새로 찾은 자료(관리자 확인·확인 전): 위급이 아닐 때만, 기록·근거 구역과 섞지 않고 맨 끝에. 날짜 대조(info.pack)에는 넣지 않는다.
   if (deps.researchSection && e && !q.redFlag) {
-    let found: ResearchSection | null = null;
-    try {
-      found = deps.researchSection({ domains: e.domains, topic: e.topic });
-    } catch {
-      found = null; // 임시 근거를 못 읽어도 답은 만든다
-    }
-    if (found) {
-      promptPack = `${promptPack}\n\n${found.text}`;
-      info = { ...info, refs: [...info.refs, ...found.refs], research: found.refs };
-    }
+    ({ promptPack, info } = addResearch(
+      deps,
+      { domains: e.domains, topic: e.topic, questionId: q.id },
+      promptPack,
+      info,
+    ));
   }
 
   const first = checkAnswer(

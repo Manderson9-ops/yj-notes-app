@@ -8,6 +8,7 @@ import {
   splitReaskReason,
   type ReaskChoice,
 } from "../../../shared/ask-schema";
+import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
 import { useAskReask, useAskVote, type AskDetail, type AskVoteItem } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
 import { reaskLeftLine } from "../../lib/ask/format";
@@ -77,7 +78,8 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
 
   const openPanel = () => {
     const prev = mine?.reason ? splitReaskReason(mine.reason) : null;
-    setChoice(prev?.choice ?? null);
+    const prevChoice = prev?.choice;
+    setChoice(prevChoice === undefined || prevChoice === REASK_NEW_MATERIAL ? null : prevChoice);
     setText(prev?.text ?? "");
     setOpen(true);
   };

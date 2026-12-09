@@ -7,6 +7,7 @@ import { detectRedFlag } from "../ask/redflags";
 import { workerOnline } from "../ask/seen";
 import { parseFollowup } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
+import { researchBlock } from "./research";
 import {
   AnswerSchema,
   AskCreateSchema,
@@ -358,6 +359,7 @@ askRoutes.get("/api/ask/:id", async (c) => {
     })),
     history,
     reask: { count: q.reask_count, reason: q.reask_reason, by: q.reask_by },
+    research: await researchBlock(db, q, threadActive),
   });
 });
 

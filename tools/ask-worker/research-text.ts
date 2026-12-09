@@ -1,7 +1,6 @@
 // 근거 빈칸 조사(T-G1)의 글 처리: 주제 문구 검사, 본문 뽑기, 글자 대조, 요약 검사, 화면에 보일 ref. 전부 순수 함수.
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { ILLNESS } from "./checks.ts";
-import { clean } from "./family.ts";
 
 // ── 주제 문구 검사(docs/04 §3-3) ─────────────────────────────
 
@@ -317,23 +316,5 @@ export function summaryPasses(summary: string, quotes: readonly string[]): boole
 
 // ── 화면에 보일 ref ─────────────────────────────────────────
 
-const EN_JUDGMENT = /disorder|delay|autis|abnormal|disabilit|deficit|impair/i;
-const invisible = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
-
-const MARKS: Record<string, string> = { "<": "‹", ">": "›", "[": "(", "]": ")" };
-
-/**
- * 웹 글을 묶음에 넣기 전 정리: 길이를 먼저 자르고, 표지에 쓰는 글자는 모양이 다른 글자로 바꾼다
- * (지우면 남은 조각이 붙어 표지가 다시 생긴다). 한 줄, 제어·방향 문자 제거.
- */
-export function cleanWeb(s: string, max: number): string {
-  const safe = invisible(s.slice(0, max * 2)).replace(/[<>[\]]/g, (c) => MARKS[c] ?? c);
-  return clean(safe, max);
-}
-
-/** 「기관 · 제목」(≤120자). 제목이 비었거나 판정 어휘가 있으면 「안내문 N」. */
-export function researchRef(org: string, title: string, n: number): string {
-  const t = cleanWeb(title, 90);
-  const usable = t !== "" && !hasForbiddenWord(t) && !EN_JUDGMENT.test(t) && !/\d\s*건/.test(t);
-  return `${cleanWeb(org, 40)} · ${usable ? t : `안내문 ${String(n)}`}`.slice(0, 120).trim();
-}
+// 서버와 같은 함수(shared/research-clean.ts)를 쓴다: 정리 규칙이 둘로 갈라지지 않게.
+export { cleanWeb, researchRef } from "../../shared/research-clean.ts";
