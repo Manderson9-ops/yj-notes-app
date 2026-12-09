@@ -1,0 +1,257 @@
+// 앱 안 자료 찾기(T-G2) 화면 시험: 확보할 자료 줄·단추·찾은 자료·다시 답 받기, 설정 「찾은 자료」(관리자 기기만). 합성 자료만.
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient } from "../../lib/queryClient";
+import AskDetailPage from "../../pages/AskDetailPage";
+import { SettingsPage } from "../../pages/SettingsPage";
+
+interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+}
+let calls: Call[];
+let routes: Record<string, (c: Call) => Response>;
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const ANSWER = {
+  kind: "behavior",
+  level: 5,
+  levelTitle: "예시",
+  levelReason: "방법을 바꿔 보며 1주 적어 봐요",
+  summary: "합성 요약이에요",
+  fromRecords: [],
+  evidence: [{ ref: "SYN-1", point: "합성 근거", grade: "B" }],
+  tryNow: [{ action: "안아 주기", say: "많이 속상했구나", basis: "SYN-1" }],
+  avoid: ["혼내기"],
+  observe: { what: "횟수", howLong: "1주", how: "적어 두기" },
+  upIf: ["소아과에 물어봐요"],
+  downIf: ["줄어요"],
+  forAsker: "할머니께 한 줄",
+};
+const block = (over: Record<string, unknown> = {}) => ({
+  request: null,
+  needs: [
+    {
+      domain: "sleep",
+      gapKind: "이 나이에 흔한가",
+      status: "searching",
+      label: "확보할 자료: 수면 · 이 나이에 흔한가 — 찾는 중",
+    },
+  ],
+  found: [],
+  canReask: false,
+  ...over,
+});
+const detail = (research: unknown) => ({
+  question: {
+    id: 7,
+    askedBy: "엄마",
+    body: "합성 질문 본문",
+    createdAt: "2020-01-15T03:00:00.000Z",
+  },
+  status: "done",
+  redFlag: false,
+  answer: { level: 5, answer: ANSWER, createdAt: "2020-01-15T03:10:00.000Z", totalMs: 1 },
+  feedback: [],
+  votes: [],
+  history: [],
+  reask: { count: 0, reason: null, by: null },
+  research,
+});
+
+beforeEach(() => {
+  calls = [];
+  routes = {};
+  localStorage.clear();
+  localStorage.setItem("yj.recorder", "아빠");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      const path = url.replace(/^\/api/, "");
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+      calls.push({ method, path, body });
+      const handler = routes[`${method} ${path.split("?")[0] ?? path}`];
+      const c = { method, path, body };
+      return Promise.resolve(handler ? handler(c) : json(404, { error: "not_found", message: "" }));
+    }),
+  );
+  routes["GET /overview"] = () => json(404, {});
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function renderAsk() {
+  return render(
+    <QueryClientProvider client={createQueryClient()}>
+      <MemoryRouter initialEntries={["/ask/7"]}>
+        <Routes>
+          <Route path="/ask/:id" element={<AskDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("답 카드의 자료 구역", () => {
+  it("꺼짐(research null)이면 구역이 없다", async () => {
+    routes["GET /ask/7"] = () => json(200, detail(null));
+    renderAsk();
+    await screen.findByRole("button", { name: /도움이 됐어요/ });
+    expect(screen.queryByTestId("ask-research")).toBeNull();
+  });
+
+  it("확보할 자료 줄과 「자료 찾아보기」: 누르면 본문 {} 로 POST", async () => {
+    routes["GET /ask/7"] = () => json(200, detail(block()));
+    routes["POST /ask/7/research"] = () => json(201, { id: 1, status: "waiting" });
+    renderAsk();
+    const line = await screen.findByText(/확보할 자료: 수면 · 이 나이에 흔한가 — 찾는 중/);
+    expect(line).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "자료 찾아보기" }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "POST" && c.path === "/ask/7/research")).toBe(true);
+    });
+    expect(calls.find((c) => c.path === "/ask/7/research")?.body).toEqual({});
+  });
+
+  it("요청이 대기 중이면 단추 대신 안내 문구", async () => {
+    routes["GET /ask/7"] = () =>
+      json(
+        200,
+        detail(
+          block({
+            request: {
+              id: 1,
+              status: "waiting",
+              code: null,
+              createdAt: "2020-01-15T05:00:00Z",
+              line: "찾아보는 중이에요. 집 PC 가 켜져 있을 때 찾아요",
+            },
+          }),
+        ),
+      );
+    renderAsk();
+    expect(await screen.findByText(/찾아보는 중이에요/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "자료 찾아보기" })).toBeNull();
+  });
+
+  it("한도(429 research_limit)면 안내를 보인다", async () => {
+    routes["GET /ask/7"] = () => json(200, detail(block()));
+    routes["POST /ask/7/research"] = () =>
+      json(429, { error: "research_limit", message: "오늘은 더 찾아볼 수 없어요" });
+    renderAsk();
+    await userEvent.click(await screen.findByRole("button", { name: "자료 찾아보기" }));
+    expect(await screen.findByText("오늘은 더 찾아볼 수 없어요")).toBeInTheDocument();
+  });
+
+  it("찾은 자료: 글자로만 그리고 링크 옆에 호스트·꼬리표, 인용·요약은 없다", async () => {
+    routes["GET /ask/7"] = () =>
+      json(
+        200,
+        detail(
+          block({
+            found: [
+              {
+                id: 3,
+                title: "<b>합성 제목</b>",
+                org: "합성기관",
+                url: "https://www.example.org/a",
+                host: "www.example.org",
+                state: "unconfirmed",
+                tag: "확인 전",
+              },
+            ],
+          }),
+        ),
+      );
+    renderAsk();
+    const list = await screen.findByTestId("ask-found");
+    expect(within(list).getByText(/<b>합성 제목<\/b>/)).toBeInTheDocument();
+    expect(list.querySelector("b")).toBeNull();
+    const a = within(list).getByRole("link", { name: /열기$/ });
+    expect(a).toHaveAttribute("href", "https://www.example.org/a");
+    expect(a).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(list).getByText(/www\.example\.org/)).toBeInTheDocument();
+    expect(within(list).getByText(/확인 전/)).toBeInTheDocument();
+  });
+
+  it("「새 자료로 다시 답 받기」는 canReask 일 때만, 누르면 choice 로 POST", async () => {
+    routes["GET /ask/7"] = () => json(200, detail(block({ canReask: true })));
+    routes["POST /ask/7/reask"] = () => json(201, { id: 9, seq: 1 });
+    renderAsk();
+    await userEvent.click(await screen.findByRole("button", { name: "새 자료로 다시 답 받기" }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.path === "/ask/7/reask")).toBe(true);
+    });
+    expect(calls.find((c) => c.path === "/ask/7/reask")?.body).toEqual({
+      by: "아빠",
+      choice: "새 자료로 다시 답 받기",
+    });
+  });
+});
+
+const ME = {
+  deviceTag: "0123456789ab",
+  admin: true,
+  enabled: true,
+  domains: [["sleep", "수면"]],
+};
+const ITEM = {
+  id: 5,
+  researchId: 1,
+  url: "https://www.example.org/x",
+  host: "www.example.org",
+  title: "합성 안내문",
+  org: "합성기관",
+  domain: "sleep",
+  domainLabel: "수면",
+  gapKind: "이 나이에 흔한가",
+  quotes: ["합성 인용 문장이에요."],
+  summary: "합성 요약",
+  status: "unconfirmed",
+  fetchedAt: "2020-01-15T05:00:00Z",
+  decidedAt: null,
+  movedAt: null,
+};
+function renderSettings() {
+  return render(
+    <QueryClientProvider client={createQueryClient()}>
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("설정 「찾은 자료」", () => {
+  it("관리자 기기가 아니면 그리지 않고, 표시값 한 줄은 기기 값이 있을 때 보인다", async () => {
+    routes["GET /research/me"] = () => json(200, { ...ME, admin: false });
+    renderSettings();
+    expect(await screen.findByTestId("device-tag")).toHaveTextContent("0123456789ab");
+    expect(screen.queryByTestId("found-settings")).toBeNull();
+    expect(calls.some((c) => c.path.startsWith("/research/found"))).toBe(false);
+  });
+
+  it("관리자 기기: 인용·요약이 보이고 「근거로 넣기」가 결정을 보낸다", async () => {
+    routes["GET /research/me"] = () => json(200, ME);
+    routes["GET /research/found"] = () => json(200, { items: [ITEM] });
+    routes["POST /evidence-found/5/decision"] = () => json(200, { id: 5, status: "confirmed" });
+    renderSettings();
+    const list = await screen.findByTestId("found-list");
+    expect(await within(list).findByText("합성 인용 문장이에요.")).toBeInTheDocument();
+    await userEvent.click(within(list).getByRole("button", { name: "근거로 넣기" }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.path === "/evidence-found/5/decision")).toBe(true);
+    });
+    expect(calls.find((c) => c.path === "/evidence-found/5/decision")?.body).toEqual({
+      decision: "confirm",
+    });
+  });
+});

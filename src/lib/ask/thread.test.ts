@@ -32,6 +32,14 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
 });
 
 describe("detailPollMs — 조회 간격 세 갈래(+ 첫 질문 경로)", () => {
+  it("자료 요청이 대기·진행 중이면 5초 조회(집 PC 상태와 무관)", () => {
+    for (const status of ["waiting", "working"] as const) {
+      const research = { request: { status } } as NonNullable<AskDetail["research"]>;
+      expect(
+        detailPollMs({ status: "done", threadActive: false, workerOnline: false, research }),
+      ).toBe(POLL_MS);
+    }
+  });
   it("활성 턴 + 집 PC 켜짐 → 5초(POLL_MS)", () => {
     expect(detailPollMs({ status: "done", threadActive: true, workerOnline: true })).toBe(POLL_MS);
     expect(POLL_MS).toBe(5000);

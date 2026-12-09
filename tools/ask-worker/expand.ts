@@ -5,23 +5,12 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { TOPIC_DOMAINS } from "../../shared/research-schema.ts";
 import type { ClaudeRunner } from "./claude.ts";
 import { questionBlock, type PromptQuestion } from "./prompts.ts";
 
-/** context.py 의 주제 지도(TOPICS)와 같은 이름. */
-export const TOPIC_DOMAINS = [
-  "feeding",
-  "sleep",
-  "tantrum",
-  "fear",
-  "fluency",
-  "media",
-  "skill_loss",
-  "aggression",
-  "toileting",
-  "separation",
-  "other",
-] as const;
+/** context.py 의 주제 지도(TOPICS)와 같은 이름. 정의는 shared/research-schema.ts. */
+export { TOPIC_DOMAINS };
 
 export const expansionSchema = z.strictObject({
   keywords: z.array(z.string().min(1).max(20)).max(12),

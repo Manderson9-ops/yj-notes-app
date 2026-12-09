@@ -10,6 +10,8 @@ import {
   FollowupSchema,
   type ReaskChoice,
 } from "../../../shared/ask-schema";
+import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
+import type { ResearchBlock } from "../../../shared/research-view.ts";
 import { ApiError, api } from "../api";
 import { overviewKey } from "../notesApi";
 
@@ -138,6 +140,8 @@ const detailBase = z.object({
   turnsUsed: z.number().int().default(0),
   originQuestionId: z.number().int().nullable().default(null),
   turns: z.array(turnSchema).default([]),
+  /** T-G2 앱 안 자료 찾기. 꺼짐·옛 서버 응답에는 없다(null). */
+  research: z.unknown().transform(readBlock).optional(),
 });
 /** cardUpdates 가 없는 옛 응답은 다시 답변 횟수(reask.count)를 쓴다(서버 이행: card_updates = reask_count). */
 const detailSchema = detailBase.transform((d) => ({
@@ -145,6 +149,18 @@ const detailSchema = detailBase.transform((d) => ({
   cardUpdates: d.cardUpdates ?? { used: d.reask.count, max: ASK_REASK_MAX },
 }));
 export type AskDetail = z.infer<typeof detailSchema>;
+
+/** 상세 응답의 research 필드: 모양이 어긋나면 null(구역을 그리지 않는다). */
+function readBlock(x: unknown): ResearchBlock | null {
+  const o = x as { needs?: unknown; found?: unknown; canReask?: unknown } | null;
+  return typeof o === "object" &&
+    o !== null &&
+    Array.isArray(o.needs) &&
+    Array.isArray(o.found) &&
+    typeof o.canReask === "boolean"
+    ? (x as ResearchBlock)
+    : null;
+}
 
 export const askKey = ["ask"] as const;
 
@@ -164,15 +180,18 @@ export function useAskList() {
  * 상세를 다시 볼 간격(ms), 멈추면 false. 순수 함수라 단위 시험이 간격 세 갈래를 직접 확인한다.
  * - 질문이 아직 끝나지 않았다(pending~reviewing): 지금처럼 5초(집 PC 켜짐 여부와 무관 — 첫 질문 경로 그대로).
  * - 끝났고 활성 턴이 있다: 집 PC가 켜져 있으면 5초, 꺼져 있으면 30초(+ 화면의 「집 PC가 켜지면 답변해요」).
+ * - 끝났고 자료 찾기 요청이 대기·진행 중이다: 5초(끝나면 아래로 돌아간다).
  * - 끝났고(done) 활성 턴이 없다: 60초(다른 가족의 후속을 보이게. 화면이 숨으면 TanStack 이 멈춘다).
  * - 실패한 질문(활성 턴 없음): 멈춘다(더 바뀌는 것이 없다).
  */
 export function detailPollMs(
-  d: Pick<AskDetail, "status" | "threadActive" | "workerOnline"> | undefined,
+  d: Pick<AskDetail, "status" | "threadActive" | "workerOnline" | "research"> | undefined,
 ): number | false {
   if (d === undefined) return POLL_MS;
   if (d.status !== "done" && d.status !== "failed") return POLL_MS;
   if (d.threadActive) return d.workerOnline ? POLL_MS : POLL_OFFLINE_MS;
+  if (d.research?.request && ["waiting", "working"].includes(d.research.request.status))
+    return POLL_MS;
   return d.status === "done" ? POLL_IDLE_MS : false;
 }
 
@@ -245,8 +264,11 @@ export function useAskReask(id: number) {
     void qc.invalidateQueries({ queryKey: overviewKey });
   };
   return useMutation({
-    mutationFn: (v: { by: string; choice: ReaskChoice; text?: string }) =>
-      api("POST", `/ask/${String(id)}/reask`, { body: v }),
+    mutationFn: (v: {
+      by: string;
+      choice: ReaskChoice | typeof REASK_NEW_MATERIAL;
+      text?: string;
+    }) => api("POST", `/ask/${String(id)}/reask`, { body: v }),
     onSuccess: refresh,
     onError: (e) => {
       if (isTurnConflict(e)) refresh();

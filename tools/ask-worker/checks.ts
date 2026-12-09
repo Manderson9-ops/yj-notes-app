@@ -49,25 +49,54 @@ export interface PackInfo {
   family?: FamilyInfo | undefined;
   /** 다시 답변이면 이유 선택지와 이전 답의 해 볼 것. */
   reask?: ReaskInfo | undefined;
-  /** 「새로 찾은 자료(사람 확인 전)」 구역의 ref(구역을 붙였을 때만). */
+  /** 「새로 찾은 자료」 구역의 ref(구역을 붙였을 때만). 관리자 확인분과 확인 전 자료가 모두 들어 있다. */
   research?: string[] | undefined;
+  /** research 가운데 관리자가 확인한 ref(나머지는 확인 전). */
+  researchConfirmed?: string[] | undefined;
 }
 
 export const UNCHECKED_PREFIX = "확인 전 자료:";
+export const CONFIRMED_PREFIX = "확인된 자료:";
 
-/** 확인 전 자료는 해 볼 것의 근거가 되지 않고(「일반 권고」), 인용한 point 에는 확인 전임을 드러낸다. */
-export function markResearch(answer: Answer, research: readonly string[] | undefined): Answer {
+function stripResearchMarks(point: string): string {
+  let rest = point;
+  for (;;) {
+    const hit = [CONFIRMED_PREFIX, UNCHECKED_PREFIX].find((p) => rest.startsWith(p));
+    if (!hit) return rest;
+    rest = rest.slice(hit.length).trimStart();
+  }
+}
+
+/** 구역 ref 를 인용한 근거의 point 에서 두 접두를 모두 떼어 낸 뒤, 그 ref 의 확인 여부로 「확인된 자료:」(관리자 확인분) 또는 「확인 전 자료:」를 다시 붙인다. */
+export function markResearchPoints<T extends { ref: string; point: string }>(
+  evidence: readonly T[],
+  research: readonly string[] | undefined,
+  confirmed: readonly string[] | undefined,
+): T[] {
+  if (!research || research.length === 0) return [...evidence];
+  const inSection = new Set(research);
+  const sure = new Set(confirmed ?? []);
+  return evidence.map((e) => {
+    const ref = e.ref.trim();
+    if (!inSection.has(ref)) return e;
+    const prefix = sure.has(ref) ? CONFIRMED_PREFIX : UNCHECKED_PREFIX;
+    return { ...e, point: `${prefix} ${stripResearchMarks(e.point)}`.slice(0, ASK_LIMITS.point) };
+  });
+}
+
+/** 새로 찾은 자료는 확인분이든 아니든 해 볼 것의 근거가 되지 않고(「일반 권고」), 인용한 point 에는 확인 여부를 드러낸다. */
+export function markResearch(
+  answer: Answer,
+  research: readonly string[] | undefined,
+  confirmed?: readonly string[],
+): Answer {
   if (!research || research.length === 0) return answer;
-  const unchecked = new Set(research);
+  const inSection = new Set(research);
   return {
     ...answer,
-    evidence: answer.evidence.map((e) =>
-      unchecked.has(e.ref.trim()) && !e.point.startsWith(UNCHECKED_PREFIX)
-        ? { ...e, point: `${UNCHECKED_PREFIX} ${e.point}`.slice(0, ASK_LIMITS.point) }
-        : e,
-    ),
+    evidence: markResearchPoints(answer.evidence, research, confirmed),
     tryNow: answer.tryNow.map((t) =>
-      unchecked.has(t.basis.trim()) ? { ...t, basis: GENERAL_BASIS } : t,
+      inSection.has(t.basis.trim()) ? { ...t, basis: GENERAL_BASIS } : t,
     ),
   };
 }
@@ -333,6 +362,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
       tryNow: stripped.tryNow.slice(0, maxTry),
     },
     info.research,
+    info.researchConfirmed,
   );
   const strings = collectStrings(answer);
   const refs = new Set(info.refs);
@@ -686,7 +716,10 @@ export function checkFollowup(
     }
     return done(null);
   }
-  const reply = parsed.data;
+  const reply: Followup = {
+    ...parsed.data,
+    evidence: markResearchPoints(parsed.data.evidence, info.research, info.researchConfirmed),
+  };
   const strings = collectStrings(reply);
   if (strings.some(hasForbiddenWord)) hard("forbidden", "금지어(판정·꼬리표 어휘)를 썼어요");
 

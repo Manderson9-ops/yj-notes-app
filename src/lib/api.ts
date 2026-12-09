@@ -1,6 +1,10 @@
 import { parseErrorBody, type Parser } from "./schemas";
 
 /** Typed API error. status 0 means the request never reached the server. */
+/** 실패한 요청을 한 줄로: 서버가 준 정해진 문구, 연결이 안 되면 연결 안내. */
+export const errorLine = (e: unknown): string | null =>
+  e instanceof ApiError ? (e.status === 0 ? "연결을 확인해 주세요" : e.message) : null;
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;

@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { detectRedFlag } from "../../server/ask/redflags.ts";
+import { foundTag, needLabel, requestLine } from "../../server/research/labels.ts";
 import type { MockContext, MockModule } from "./index.ts";
+import { researchMode } from "./research.ts";
 
 /**
  * FAKE 물어보기 API (`npm run dev:mock` / e2e 전용, 합성 자료만: 테스트아이 · 2020-01-15).
@@ -82,6 +84,8 @@ interface Q {
   origin: number | null;
   /** false 면 목록에 나오지 않는다(주소로만 연다). */
   listed: boolean;
+  /** 「자료 찾아보기」를 누른 요청 번호(목업에서는 계속 대기 상태로 둔다). */
+  research?: number;
 }
 
 const CARD_MAX = 3;
@@ -456,6 +460,48 @@ function serializeTurn(t: Turn) {
   };
 }
 
+/** 앱 안 자료 찾기 필드(research.ts 목업의 켜짐/꺼짐을 따른다). 꺼짐이면 null. 인용·요약은 없다. */
+function researchBlockFor(req: IncomingMessage, q: Q) {
+  if (researchMode(req) === "off") return null;
+  const usable = q.status === "done" && !(q.redLock || q.redFlag);
+  return {
+    request:
+      q.research === undefined
+        ? null
+        : {
+            id: q.research,
+            status: "waiting",
+            code: null,
+            createdAt: "2020-01-15T07:00:00.000Z",
+            line: requestLine("waiting", null),
+          },
+    needs: usable
+      ? [
+          {
+            domain: "feeding",
+            gapKind: "이 나이에 흔한가",
+            status: "secured",
+            label: needLabel("feeding", "이 나이에 흔한가", "secured"),
+          },
+        ]
+      : [],
+    found: usable
+      ? [
+          {
+            id: 1,
+            title: "합성 안내문 제목",
+            org: "합성 기관",
+            url: "https://www.cdc.gov/synthetic-example",
+            host: "www.cdc.gov",
+            state: "unconfirmed",
+            tag: foundTag("unconfirmed"),
+          },
+        ]
+      : [],
+    canReask: usable && !q.turns.some(isActive) && q.cardUsed < CARD_MAX,
+  };
+}
+
 const RED_NEW_Q_BODY_LIMIT = 1000;
 
 async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
@@ -560,9 +606,29 @@ async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
           turnsUsed: turnsUsed(q),
           originQuestionId: q.origin,
           turns: [...q.turns].sort((a, b) => a.seq - b.seq).map(serializeTurn),
+          research: researchBlockFor(req, q),
         },
         h,
       );
+      return;
+    }
+    if (action === "research" && method === "POST") {
+      if (researchMode(req) === "off") {
+        ctx.send(409, { error: "research_off", message: "지금은 자료를 찾을 수 없어요." }, h);
+      } else if (q.redLock || q.redFlag) {
+        ctx.send(
+          422,
+          { error: "validation_error", code: "redflag_level", message: "입력을 확인해 주세요." },
+          h,
+        );
+      } else if (q.status !== "done") {
+        ctx.send(409, { error: "question_busy", message: "답이 끝난 뒤에 찾을 수 있어요." }, h);
+      } else if (q.research !== undefined) {
+        ctx.send(409, { error: "research_busy", message: "이미 찾아보는 중이에요." }, h);
+      } else {
+        q.research = Math.max(0, ...store.map((x) => x.research ?? 0)) + 1;
+        ctx.send(201, { id: q.research, status: "waiting" }, h);
+      }
       return;
     }
     if (action === "instant" && method === "GET") {

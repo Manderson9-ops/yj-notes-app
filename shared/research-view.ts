@@ -1,0 +1,83 @@
+// 화면이 읽는 응답 모양(T-G2). 서버·시험도 같은 정의를 쓴다.
+import { z } from "zod";
+import {
+  EVIDENCE_STATES,
+  GAP_KINDS,
+  NEED_STATUSES,
+  RESEARCH_CODES,
+  RESEARCH_STATUSES,
+  TOPIC_DOMAINS,
+} from "./research-consts.ts";
+
+const domainSchema = z.enum(TOPIC_DOMAINS);
+const gapKindSchema = z.enum(GAP_KINDS);
+
+// ── 응답 모양(화면·시험이 쓴다) ─────────────────────────────
+
+export const meSchema = z.object({
+  deviceTag: z.string().nullable(),
+  admin: z.boolean(),
+  enabled: z.boolean(),
+  /** 관리자 기기이고 켜져 있을 때만 [값, 한글 이름] 목록(주소 넣기의 주제 영역 고르기). 아니면 빈 배열. */
+  domains: z.array(z.tuple([z.string(), z.string()])),
+});
+export type ResearchMe = z.infer<typeof meSchema>;
+
+export const researchBlockSchema = z.object({
+  request: z
+    .object({
+      id: z.number().int(),
+      status: z.enum(RESEARCH_STATUSES),
+      code: z.enum(RESEARCH_CODES).nullable(),
+      createdAt: z.string(),
+      /** 상태 줄에 그대로 보일 정해진 문구(서버가 만든다: 화면 번들을 줄이려는 것). */
+      line: z.string(),
+    })
+    .nullable(),
+  needs: z.array(
+    z.object({
+      domain: domainSchema,
+      gapKind: gapKindSchema,
+      status: z.enum(NEED_STATUSES),
+      /** 「확보할 자료: 영역 · 빈칸 종류 — 상태」 한 줄 전체(서버가 정해진 목록으로 만든다). */
+      label: z.string(),
+    }),
+  ),
+  found: z.array(
+    z.object({
+      id: z.number().int(),
+      title: z.string(),
+      org: z.string(),
+      url: z.string(),
+      host: z.string(),
+      state: z.enum(["unconfirmed", "confirmed"]),
+      /** 꼬리표 문구(「확인 전」·「관리자 확인」). */
+      tag: z.string(),
+    }),
+  ),
+  canReask: z.boolean(),
+});
+export type ResearchBlock = z.infer<typeof researchBlockSchema>;
+
+export const adminFoundSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.number().int(),
+      researchId: z.number().int(),
+      url: z.string(),
+      host: z.string(),
+      title: z.string(),
+      org: z.string(),
+      domain: domainSchema,
+      domainLabel: z.string(),
+      gapKind: gapKindSchema,
+      quotes: z.array(z.string()),
+      summary: z.string().nullable(),
+      status: z.enum(EVIDENCE_STATES),
+      fetchedAt: z.string(),
+      decidedAt: z.string().nullable(),
+      movedAt: z.string().nullable(),
+    }),
+  ),
+});
+export type AdminFound = z.infer<typeof adminFoundSchema>;

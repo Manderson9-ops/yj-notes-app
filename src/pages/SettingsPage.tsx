@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { FeedbackLine } from "../components/ask/FeedbackLine";
 import { FeedbackSettings } from "../features/feedback/FeedbackSettings";
+import { DeviceTagLine, FoundSettings } from "../features/research/FoundSettings";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Screen } from "../components/Screen";
 import { SchemePicker } from "../components/SchemePicker";
@@ -117,6 +118,7 @@ export function SettingsPage() {
           <FeedbackLine up={askVotes.up} down={askVotes.down} notes={askVotes.notes} />
         </section>
       )}
+      <FoundSettings />
       <FeedbackSettings />
       <section className="settings-section" aria-labelledby="set-more">
         <h2 id="set-more">더 보기</h2>
@@ -127,6 +129,7 @@ export function SettingsPage() {
       <p className="app-version" data-fb="settings.version">
         앱 버전 {__APP_VERSION__}
       </p>
+      <DeviceTagLine />
       <ConfirmDialog
         open={unsent !== null}
         title="보내지 않은 기록이 있어요"

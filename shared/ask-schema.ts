@@ -1,6 +1,7 @@
 // 물어보기(T-Q) 공용 스키마: 앱 화면·서버 검증·워커 --json-schema 가 같은 정의를 쓴다.
 // JSON Schema 는 `npm run ask:schema` 가 tools/ask-worker/answer.schema.json 으로 내보낸다(일치는 시험이 확인).
 import { z } from "zod";
+import { REASK_NEW_MATERIAL } from "./research-consts.ts";
 
 const text = (max = 600) => z.string().min(1).max(max);
 
@@ -154,19 +155,25 @@ export const REASK_CHOICES = [
 ] as const;
 export type ReaskChoice = (typeof REASK_CHOICES)[number];
 
-export const AskReaskSchema = z.strictObject({
-  by: AskerSchema,
-  choice: z.enum(REASK_CHOICES),
-  text: z.string().trim().min(1).max(ASK_REASK_TEXT_MAX).optional(),
-});
+/** 이유 선택 시트의 4가지 + 앱 안 자료 찾기의 「새 자료로 다시 답 받기」(시트에는 나오지 않는다). */
+export type AskReaskChoice = ReaskChoice | typeof REASK_NEW_MATERIAL;
+
+export const AskReaskSchema = z
+  .strictObject({
+    by: AskerSchema,
+    choice: z.enum([...REASK_CHOICES, REASK_NEW_MATERIAL]),
+    text: z.string().trim().min(1).max(ASK_REASK_TEXT_MAX).optional(),
+  })
+  .refine((v) => v.choice !== REASK_NEW_MATERIAL || v.text === undefined);
 
 /** 저장·전달용 이유 한 줄: 「선택지」 또는 「선택지 · 자유 글」(≤300자). */
-export function joinReaskReason(choice: ReaskChoice, text?: string): string {
+export function joinReaskReason(choice: AskReaskChoice, text?: string): string {
   return text === undefined ? choice : `${choice} · ${text}`;
 }
 
-/** 이유 한 줄에서 선택지와 자유 글을 나눈다(선택지가 아니면 choice null). */
-export function splitReaskReason(reason: string): { choice: ReaskChoice | null; text: string } {
+/** 이유 한 줄에서 선택지와 자유 글을 나눈다(선택지가 아니면 choice null). 「새 자료로 다시 답 받기」는 자유 글 없이 그 문구만 온다. */
+export function splitReaskReason(reason: string): { choice: AskReaskChoice | null; text: string } {
+  if (reason === REASK_NEW_MATERIAL) return { choice: REASK_NEW_MATERIAL, text: "" };
   for (const c of REASK_CHOICES) {
     if (reason === c) return { choice: c, text: "" };
     if (reason.startsWith(`${c} · `)) return { choice: c, text: reason.slice(c.length + 3) };

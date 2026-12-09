@@ -314,7 +314,13 @@ describe("짧은 답 뒤의 빈칸 판정 대기줄(T-G1c)", () => {
     await handleOne(wrapped, ac.signal);
     expect(order).toEqual(["turnReply:11"]); // 업로드가 끝난 다음 불렀다
     expect(offered).toEqual([
-      { redFlag: false, limits: MARK, expansion: exp, dbRows: ["SYN-IV-01: 합성"] },
+      {
+        redFlag: false,
+        questionId: 3, // 원 질문 번호(턴 번호가 아니다)
+        limits: MARK,
+        expansion: exp,
+        dbRows: ["SYN-IV-01: 합성"],
+      },
     ]);
     expect(JSON.stringify(rec.logs)).not.toContain(MARK);
   });

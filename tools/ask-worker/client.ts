@@ -11,6 +11,13 @@ import {
   type TurnProgress,
   type TurnReply,
 } from "../../shared/ask-schema.ts";
+import {
+  approvedResponseSchema,
+  domainSchema,
+  RESEARCH_APPROVED_MAX_BYTES,
+  type NeedItem,
+  type ResearchFinish,
+} from "../../shared/research-schema.ts";
 import type { Answer } from "./answer-schema.ts";
 
 export class ApiError extends Error {
@@ -93,6 +100,39 @@ export function isTurnClaim(c: ClaimedQuestion | ClaimedTurn): c is ClaimedTurn 
 
 export type TurnStage = "reply" | "card";
 
+/** POST /worker/research/claim 응답(docs/05). 본문이 들어 있으니 로그에 쓰지 않는다. */
+const researchClaimSchema = z.object({
+  id: z.number().int(),
+  source: z.enum(["family", "admin"]),
+  question: z.object({ id: z.number().int(), body: z.string() }).optional(),
+  limits: z.string().optional(),
+  url: z.string().optional(),
+  domain: domainSchema.optional(),
+  attempts: z.number().int().optional(),
+});
+export type ResearchClaim = z.infer<typeof researchClaimSchema>;
+
+export type ApprovedResponse = z.infer<typeof approvedResponseSchema>;
+
+/** 앱 안 자료 찾기(T-G2) 워커 API. ASK_RESEARCH=1 일 때만 쓴다. */
+export interface ResearchClient {
+  /** 요청 한 건을 집는다(꺼짐·없음이면 null). */
+  researchClaim(signal?: AbortSignal): Promise<ResearchClaim | null>;
+  /** attempts 는 claim 이 준 값 그대로(서버가 다른 워커의 집기와 구별한다). 없으면 보내지 않는다. */
+  researchProgress(id: number, attempts?: number): Promise<void>;
+  researchFinish(
+    id: number,
+    body: ResearchFinish,
+    signal?: AbortSignal,
+    attempts?: number,
+  ): Promise<void>;
+  researchNeeds(items: readonly NeedItem[], signal?: AbortSignal): Promise<void>;
+  /** 관리자가 확인한 인용(5초 제한, 응답 크기 상한). 모양이 틀리면 ApiError(502). */
+  researchApproved(signal?: AbortSignal): Promise<ApprovedResponse>;
+}
+
+export const APPROVED_TIMEOUT_MS = 5_000;
+
 export interface AskClient {
   claim(signal?: AbortSignal): Promise<ClaimedQuestion | ClaimedTurn | null>;
   /** 최근 끝난 질문과 가족 의견(GET /api/worker/ask/history). 본문이 있으니 로그에 쓰지 않는다. */
@@ -110,7 +150,7 @@ export interface AskClient {
   ping(): Promise<void>;
 }
 
-export function createClient(o: ClientOptions): AskClient {
+export function createClient(o: ClientOptions): AskClient & ResearchClient {
   const doFetch = o.fetchFn ?? fetch;
   const timeoutMs = o.timeoutMs ?? 15_000;
   const base = o.origin.replace(/\/$/, "");
@@ -120,9 +160,10 @@ export function createClient(o: ClientOptions): AskClient {
     method: string,
     body?: unknown,
     signal?: AbortSignal,
+    limitMs = timeoutMs,
   ): Promise<Response> {
     const headers: Record<string, string> = { Authorization: `Bearer ${o.token}`, Origin: base };
-    const timeout = AbortSignal.timeout(timeoutMs);
+    const timeout = AbortSignal.timeout(limitMs);
     const init: RequestInit = {
       method,
       headers,
@@ -223,6 +264,62 @@ export function createClient(o: ClientOptions): AskClient {
     },
     async ping() {
       await call("/api/worker/ping", "GET");
+    },
+    async researchClaim(signal) {
+      const res = await call("/api/worker/research/claim", "POST", {}, signal);
+      if (res.status === 204) return null;
+      let json: unknown;
+      try {
+        json = await res.json();
+      } catch {
+        throw new ApiError(502);
+      }
+      const parsed = researchClaimSchema.safeParse(json);
+      if (!parsed.success) throw new ApiError(502);
+      return parsed.data;
+    },
+    async researchProgress(id, attempts) {
+      await call(
+        `/api/worker/research/${String(id)}/progress`,
+        "POST",
+        attempts === undefined ? {} : { attempts },
+      );
+    },
+    async researchFinish(id, body, signal, attempts) {
+      await call(
+        `/api/worker/research/${String(id)}/finish`,
+        "POST",
+        attempts === undefined ? body : { ...body, attempts },
+        signal,
+      );
+    },
+    async researchNeeds(items, signal) {
+      await call("/api/worker/research/needs", "POST", { items }, signal);
+    },
+    async researchApproved(signal) {
+      const res = await call(
+        "/api/worker/research/approved",
+        "GET",
+        undefined,
+        signal,
+        APPROVED_TIMEOUT_MS,
+      );
+      let text: string;
+      try {
+        text = await res.text();
+      } catch {
+        throw new ApiError(502);
+      }
+      if (text.length > RESEARCH_APPROVED_MAX_BYTES * 2) throw new ApiError(502);
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new ApiError(502);
+      }
+      const parsed = approvedResponseSchema.safeParse(json);
+      if (!parsed.success) throw new ApiError(502);
+      return parsed.data;
     },
   };
 }

@@ -1,0 +1,84 @@
+// 앱 안 자료 찾기(T-G2, ADR-0015)의 공용 정의 한곳 모음: 상수(research-consts)·화면 응답(research-view)·워커 올리기 zod.
+// 화면 번들은 zod 가 필요 없는 것만 가져오려고 research-consts·research-view 를 직접 import 한다.
+import { z } from "zod";
+import {
+  GAP_KINDS,
+  NEED_STATUSES,
+  RESEARCH_CODES,
+  RESEARCH_MAX_ATTEMPTS,
+  RESEARCH_QUOTES_MAX,
+  RESEARCH_NEEDS_MAX,
+  RESEARCH_SOURCES_MAX,
+  RESEARCH_URL_MAX,
+  TOPIC_DOMAINS,
+} from "./research-consts.ts";
+
+export * from "./research-consts.ts";
+export * from "./research-view.ts";
+
+export const gapKindSchema = z.enum(GAP_KINDS);
+export const domainSchema = z.enum(TOPIC_DOMAINS);
+
+const oneLine = (max: number) => z.string().min(1).max(max);
+
+/** 워커가 올리는 출처 하나(서버가 다시 정리·검사한다, docs/04 §3-4 ②). */
+export const ResearchSourceSchema = z.strictObject({
+  url: oneLine(RESEARCH_URL_MAX),
+  title: oneLine(400),
+  org: oneLine(200),
+  domain: domainSchema,
+  gapKind: gapKindSchema,
+  quotes: z.array(oneLine(1000)).min(1).max(RESEARCH_QUOTES_MAX),
+  summary: z.string().max(1000).nullable(),
+  fetchedAt: z.string().max(40),
+});
+export type ResearchSource = z.infer<typeof ResearchSourceSchema>;
+
+/** claim 응답의 attempts 를 되돌려 보내면 서버가 이번 시도(와 유효한 리스)에 묶는다. 없으면 옛 워커로 보고 검사하지 않는다. */
+const attemptsSchema = z.number().int().min(1).max(RESEARCH_MAX_ATTEMPTS);
+
+export const ResearchFinishSchema = z.strictObject({
+  code: z.enum(RESEARCH_CODES),
+  domain: domainSchema.optional(),
+  gapKind: gapKindSchema.optional(),
+  sources: z.array(ResearchSourceSchema).max(RESEARCH_SOURCES_MAX),
+  attempts: attemptsSchema.optional(),
+});
+export type ResearchFinish = z.infer<typeof ResearchFinishSchema>;
+
+export const ResearchProgressSchema = z.strictObject({ attempts: attemptsSchema.optional() });
+
+export const NeedItemSchema = z.strictObject({
+  questionId: z.number().int().positive().max(999_999_999),
+  domain: domainSchema,
+  gapKind: gapKindSchema,
+  status: z.enum(NEED_STATUSES),
+});
+export const NeedsUploadSchema = z.strictObject({
+  items: z.array(NeedItemSchema).min(1).max(RESEARCH_NEEDS_MAX),
+});
+export type NeedItem = z.infer<typeof NeedItemSchema>;
+
+export const DecisionSchema = z.strictObject({ decision: z.enum(["confirm", "discard"]) });
+export const ByUrlSchema = z.strictObject({
+  url: z.string().min(12).max(RESEARCH_URL_MAX),
+  domain: domainSchema,
+});
+export const CreateResearchSchema = z.strictObject({});
+
+/** 워커가 받는 확인된 자료(미러 파일 한 줄). */
+export const approvedItemSchema = z.strictObject({
+  id: z.number().int(),
+  url: z.string(),
+  title: z.string(),
+  org: z.string(),
+  domain: domainSchema,
+  gapKind: gapKindSchema,
+  quotes: z.array(z.string()).max(RESEARCH_QUOTES_MAX),
+  decidedAt: z.string().nullable(),
+});
+export const approvedResponseSchema = z.strictObject({
+  enabled: z.boolean(),
+  items: z.array(approvedItemSchema),
+});
+export type ApprovedItem = z.infer<typeof approvedItemSchema>;

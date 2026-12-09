@@ -19,6 +19,7 @@ import { buildThreadSection, type ThreadContext } from "./family.ts";
 import type { ExpandResult } from "./expand.ts";
 import {
   addFamily,
+  addResearch,
   PipelineError,
   type DraftContext,
   type FollowupConfig,
@@ -234,6 +235,15 @@ export async function answerFollowup(
   }
   const threadSection = buildThreadSection(pq.thread);
   if (threadSection !== "") promptPack = `${promptPack}\n\n${threadSection}`;
+  // 새로 찾은 자료(요약 없이 인용만): 위급 턴·위급 잠금 질문에는 붙이지 않는다
+  if (deps.researchSection && e && !c.turn.redFlag && !c.redLock) {
+    ({ promptPack, info } = addResearch(
+      deps,
+      { domains: e.domains, topic: e.topic, questionId: c.thread.question.id },
+      promptPack,
+      info,
+    ));
+  }
 
   const ctx = { cardLevel: cardLevelOf(pq) };
   const first = checkFollowup(

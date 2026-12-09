@@ -6,8 +6,24 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { GENERAL_BASIS } from "../../shared/ask-schema.ts";
 import type { Answer } from "./answer-schema.ts";
+import {
+  domainSchema,
+  RESEARCH_NEEDS_MAX,
+  RESEARCH_QUOTES_MAX,
+  RESEARCH_SOURCES_MAX,
+  RESEARCH_URL_MAX,
+  ResearchFinishSchema,
+  type NeedItem,
+  type ResearchCode,
+  type ResearchFinish,
+  type ResearchSource as UploadSource,
+  type TopicDomain,
+} from "../../shared/research-schema.ts";
+import { ApiError, NetworkError, type ResearchClaim, type ResearchClient } from "./client.ts";
 import { ClaudeError, type ClaudeRunner, type ExitKind } from "./claude.ts";
+import type { ExpandResult } from "./expand.ts";
 import type { Logger } from "./logger.ts";
+import type { PromptQuestion } from "./prompts.ts";
 import { allowedUrl, fetchPage, type Allowlist, type HttpFetch } from "./research-fetch.ts";
 import {
   buildResearchDigest,
@@ -15,6 +31,7 @@ import {
   GAP_KIND,
   GAP_KINDS,
   localDay,
+  needStatusItems,
   readRecords,
   recordNeed,
   setNeedResult,
@@ -47,11 +64,15 @@ export const MAX_SOURCES = 2;
 export const MAX_QUEUE = 5;
 export const RESEARCH_PING_MS = 60_000;
 export const JUDGE_TIMEOUT_MS = 60_000;
+/** 쉬는 차례에 확보할 자료를 올리는 간격. */
+export const NEEDS_SYNC_MS = 60_000;
 
 export interface ResearchJob {
   domain: string;
   topic: string;
   kind: GapKind;
+  /** 관리자가 넣은 주소(있으면 찾기를 건너뛰고 이 주소 하나만 받아온다). */
+  url?: string | undefined;
 }
 
 /** 대기줄의 한 건. kind 가 null 이면 꺼낸 뒤 판정한다. limits·rows 는 판정 호출에만 쓴다. */
@@ -61,10 +82,13 @@ export interface QueuedJob {
   kind: GapKind | null;
   limits: string;
   rows: readonly string[];
+  /** 이 건을 만든 질문 번호(확보 목록의 questions 에 더한다). 모르면 없다. */
+  questionId?: number | undefined;
 }
 
 export interface ResearchOffer {
   redFlag: boolean;
+  questionId?: number | undefined;
   answer: Answer;
   /** 질문 확장이 성공했을 때만 있다. */
   expansion?: { domains: readonly string[]; topic: string } | undefined;
@@ -75,6 +99,7 @@ export interface ResearchOffer {
 /** 후속 짧은 답(stage=reply)을 게시한 뒤 넣는 재료. 짧은 답에는 tryNow 가 없어 늘 판정을 거친다. */
 export interface ReplyOffer {
   redFlag: boolean;
+  questionId?: number | undefined;
   /** 짧은 답의 한계 줄(없으면 빈 글). 판정 호출에만 쓴다. */
   limits: string;
   /** 그 턴의 질문 확장이 성공했을 때만 있다. */
@@ -99,13 +124,20 @@ export function researchJobOf(
   const a = o.answer;
   if (o.redFlag || a.kind !== "behavior" || !o.expansion) return null;
   const general = a.evidence.length === 0 || a.tryNow.some((t) => t.basis.trim() === GENERAL_BASIS);
-  return jobOf(o.expansion, general ? GAP_KIND : null, a.limits ?? "", o.dbRows, denylist);
+  return jobOf(
+    o.expansion,
+    general ? GAP_KIND : null,
+    a.limits ?? "",
+    o.dbRows,
+    denylist,
+    o.questionId,
+  );
 }
 
 /** 후속 짧은 답의 조사 조건(docs/11 §3-10). 위급 턴·행동 질문 아님·확장 실패·주제 없음은 null. */
 export function replyJobOf(o: ReplyOffer, denylist: readonly string[] | null): QueuedJob | null {
   if (o.redFlag || !o.expansion?.isBehavior) return null;
-  return jobOf(o.expansion, null, o.limits, o.dbRows, denylist);
+  return jobOf(o.expansion, null, o.limits, o.dbRows, denylist, o.questionId);
 }
 
 function jobOf(
@@ -114,11 +146,12 @@ function jobOf(
   limits: string,
   rows: readonly string[] | undefined,
   denylist: readonly string[] | null,
+  questionId: number | undefined,
 ): QueuedJob | null {
   const domain = researchDomain(exp.domains);
   const topic = checkTopic(exp.topic, denylist);
   if (domain === "other" && topic === "") return null;
-  return { domain, topic, kind, limits, rows: rows ?? [] };
+  return { domain, topic, kind, limits, rows: rows ?? [], ...(questionId ? { questionId } : {}) };
 }
 
 /** 판정 호출의 입력. 가족 기록·알림장 발췌는 없다. */
@@ -209,6 +242,14 @@ export interface ResearchDeps {
   ping?: () => Promise<void>;
   pingMs?: number;
   now?: () => Date;
+  /** 앱 안 자료 찾기(T-G2, docs/12 §10): 요청 집기·끝내기와 확보할 자료 올리기. 없으면 둘 다 하지 않는다. */
+  api?: ResearchClient;
+  /** 가족 요청의 질문 확장(답을 쓸 때와 같은 호출). api 가 있으면 필요하다. */
+  expand?: (q: PromptQuestion, signal?: AbortSignal) => Promise<ExpandResult>;
+  /** ASK_RESEARCH_USE: 화면 상태 ①(찾기 결과 found → 확보했어요)의 조건. */
+  useResearch?: boolean;
+  /** finish 업로드를 네트워크 오류로 다시 보내기 전 기다림(기본 2초, 시험은 0). */
+  retryMs?: number;
 }
 
 /** 요약 파일을 다시 센다(본문·주제 문구·검색어·주소 없음). */
@@ -242,7 +283,7 @@ export async function runResearch(
     domain: job.domain,
     gap: job.kind,
     topic: job.topic,
-    queries: [searchMaterial(job)],
+    queries: job.url ? [] : [searchMaterial(job)],
     sources: [],
     result: "running",
     dropped: [],
@@ -398,14 +439,18 @@ export async function runResearch(
 
   try {
     let found: z.infer<typeof searchOut> = { candidates: [] };
-    try {
-      found = searchOut.parse(
-        await step("search", () =>
-          ask(searchMaterial(job), deps.prompts.search, SEARCH_SCHEMA, true),
-        ),
-      );
-    } catch (e) {
-      claudeFailed(e);
+    if (job.url) {
+      found = { candidates: [{ title: "", url: job.url }] }; // 관리자가 넣은 주소: 찾기를 건너뛴다
+    } else {
+      try {
+        found = searchOut.parse(
+          await step("search", () =>
+            ask(searchMaterial(job), deps.prompts.search, SEARCH_SCHEMA, true),
+          ),
+        );
+      } catch (e) {
+        claudeFailed(e);
+      }
     }
     const seen = new Set<string>();
     const targets = found.candidates.slice(0, MAX_CANDIDATES).filter((c) => {
@@ -435,7 +480,11 @@ export async function runResearch(
   } else if (record.sources.length > 0) record.result = "found";
   else record.result = broken ? "error" : "empty";
   writeRecord(deps.dir, record);
-  refreshDigest(deps, now());
+  try {
+    refreshDigest(deps, now());
+  } catch {
+    deps.log("research_off", { code: "need_error" }); // 요약을 못 세도 찾기 결과는 그대로 돌려준다
+  }
   deps.log("research_done", {
     researchId: id,
     result: record.result,
@@ -478,6 +527,63 @@ async function judgeGap(
   return { kind, exitKind };
 }
 
+const kindOut = z.object({ kind: z.enum(GAP_KINDS) });
+
+/**
+ * 가족 요청의 빈칸 종류 고르기(도구 없음): 판정 호출과 같은 재료·출력 틀이고 gap 값은 쓰지 않는다.
+ * 한계 줄은 이 호출에만 들어가고 어디에도 남기지 않는다. 실패하면 kind=null.
+ */
+async function pickKind(
+  deps: ResearchDeps,
+  job: QueuedJob,
+  signal: AbortSignal,
+): Promise<{ kind: GapKind | null; exitKind?: ExitKind | undefined }> {
+  try {
+    const r = await deps.runClaude(
+      {
+        model: deps.model,
+        prompt: judgeMaterial(job),
+        systemPromptFile: deps.prompts.judge,
+        schemaJson: JUDGE_SCHEMA,
+      },
+      AbortSignal.any([signal, AbortSignal.timeout(Math.min(JUDGE_TIMEOUT_MS, deps.timeoutMs))]),
+    );
+    const v = kindOut.safeParse(r.output);
+    return { kind: v.success ? v.data.kind : null };
+  } catch (e) {
+    return { kind: null, exitKind: e instanceof ClaudeError ? e.exitKind : undefined };
+  }
+}
+
+/** finish 로 보낼 결과. sources 는 code 가 found 일 때만 실린다. */
+interface RequestOutcome {
+  code: ResearchCode;
+  domain?: TopicDomain;
+  gapKind?: GapKind;
+  sources: UploadSource[];
+}
+
+/** 조사 기록의 통과한 출처(인용이 있는 것) → 업로드 모양. 주소가 300자를 넘으면 그 출처는 보내지 않는다. */
+function uploadSources(
+  record: ResearchRecord,
+  domain: TopicDomain,
+  gapKind: GapKind,
+): UploadSource[] {
+  return record.sources
+    .filter((s) => s.quotes.length > 0 && s.url.length <= RESEARCH_URL_MAX)
+    .slice(0, RESEARCH_SOURCES_MAX)
+    .map((s, i) => ({
+      url: s.url,
+      title: cleanWeb(s.title, 400) || `안내문 ${String(i + 1)}`,
+      org: cleanWeb(s.org, 200) || new URL(s.url).hostname,
+      domain,
+      gapKind,
+      quotes: s.quotes.slice(0, RESEARCH_QUOTES_MAX).map((x) => x.slice(0, 1000)),
+      summary: s.summaryReview === "pass" && s.summary ? s.summary.slice(0, 300) : null,
+      fetchedAt: s.fetchedAt.slice(0, 40),
+    }));
+}
+
 export interface Researcher {
   offer: (o: ResearchOffer) => void;
   /** 후속 짧은 답을 게시한 뒤. 늘 판정을 거친다. */
@@ -506,22 +612,65 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     }
   };
   /** 빈칸 종류가 정해진 건을 확보 목록에 적고 열쇠를 돌려준다. 적지 못해도 조사는 계속한다. */
-  const note = (job: QueuedJob, kind: GapKind, at: Date, search: boolean): string | null => {
+  const note = (
+    job: { domain: string; topic: string; questionId?: number | undefined },
+    kind: GapKind,
+    at: Date,
+    search: boolean,
+  ): string | null => {
     if (!deps.needsDir) return null;
+    let key: string;
     try {
       const r = recordNeed(
         deps.needsDir,
-        { domain: job.domain, gap: kind, topic: job.topic, search },
+        { domain: job.domain, gap: kind, topic: job.topic, search, questionId: job.questionId },
         at,
       );
       if (!r) return null;
       deps.log("research_step", { step: "need", code: r.code });
-      refreshDigest(deps, at);
-      return r.key;
+      key = r.key;
     } catch {
       deps.log("research_off", { code: "need_error" });
       return null;
     }
+    try {
+      refreshDigest(deps, at); // 요약 다시 세기가 실패해도 워커 파일은 이미 썼으니 찾기 결과는 이어서 적는다
+    } catch {
+      deps.log("research_off", { code: "need_error" });
+    }
+    return key;
+  };
+  // ── 확보할 자료 올리기(docs/12 §10-4): 마지막으로 올린 값과 다른 것만 보낸다. 실패하면 반영하지 않아 다음 차례에 다시 보낸다.
+  const uploaded = new Map<string, string>();
+  let lastSyncAt = 0;
+  const syncNeeds = async (signal?: AbortSignal): Promise<void> => {
+    const api = deps.api;
+    if (!api || !deps.needsDir || signal?.aborted) return;
+    lastSyncAt = now().getTime();
+    let items: NeedItem[];
+    try {
+      items = needStatusItems(deps.needsDir, deps.useResearch === true);
+    } catch {
+      return;
+    }
+    const idOf = (i: NeedItem) => `${String(i.questionId)}|${i.domain}|${i.gapKind}`;
+    const todo = items.filter((i) => uploaded.get(idOf(i)) !== i.status);
+    if (todo.length === 0) return;
+    let ok = true;
+    for (let n = 0; ok && n < todo.length; n += RESEARCH_NEEDS_MAX) {
+      const chunk = todo.slice(n, n + RESEARCH_NEEDS_MAX);
+      try {
+        await api.researchNeeds(chunk, signal);
+        for (const i of chunk) uploaded.set(idOf(i), i.status);
+      } catch {
+        ok = false;
+      }
+    }
+    deps.log("research_step", {
+      step: "needs_sync",
+      code: ok ? "ok" : "failed",
+      count: todo.length,
+    });
   };
   const result = (key: string | null, last: NeedResult): void => {
     if (!key || !deps.needsDir) return;
@@ -547,75 +696,246 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       push(replyJobOf(o, deps.denylist()));
     },
     async runOne(signal) {
+      let out: { ran: boolean; authFailed: boolean } = { ran: false, authFailed: false };
       try {
-        for (let job = queue.shift(); job && !signal.aborted; job = queue.shift()) {
-          deps.log("research_step", { step: "taken" });
-          const at = now();
-          const records = readRecords(deps.dir);
-          const { domain, topic } = job;
-          const recent = (k: GapKind) =>
-            researchedRecently(records, topicKey(domain, topic, k), at);
-          const paused = pausedDay === localDay(at);
-          /** 그날을 멈출지 정하고 이번 차례의 결과를 만든다. */
-          const done = (exitKind: ExitKind | undefined) => {
-            if (exitKind === "usage_limit" || exitKind === "overloaded") pausedDay = localDay(at);
-            return { ran: true, authFailed: exitKind === "auth" };
-          };
-          // 찾기는 그날 멈춤이 아니고, 조사 하루 상한에 닿지 않고, 이 종류를 30일 안에 조사하지 않았을 때만
-          const skips = (k: GapKind) =>
-            paused || startedToday(records, at) >= deps.dailyMax || recent(k);
-          let kind = job.kind;
-          let key: string | null = null;
-          let judgeExit: ExitKind | undefined;
-          if (kind) {
-            key = note(job, kind, at, !skips(kind)); // 「일반 권고」는 이미 빈칸이다: 꺼내면서 적는다
-          } else {
-            if (paused) {
-              dropped("paused");
-              continue;
-            }
-            // 종류를 모르면 다섯 가지를 모두 조사한 주제만 판정 전에 거를 수 있다
-            if (GAP_KINDS.every(recent)) {
-              dropped("all_recent");
-              continue;
-            }
-            if (judgeDay !== localDay(at)) {
-              judgeDay = localDay(at);
-              judgeCount = 0;
-            }
-            if (judgeCount >= deps.judgeDailyMax) {
-              dropped("judge_cap");
-              continue;
-            }
-            judgeCount += 1;
-            const judged = await judgeGap(deps, job, signal);
-            // 판정을 불렀으면 조사하지 않아도 이번 차례는 끝(기다리는 질문을 먼저 본다)
-            if (!judged.kind) return done(judged.exitKind);
-            kind = judged.kind;
-            judgeExit = judged.exitKind;
-            key = note(job, kind, at, !skips(kind));
-          }
-          if (skips(kind)) {
-            if (job.kind) continue;
-            return done(judgeExit);
-          }
-          // 판정이 길었어도 「집 PC 켜짐」이 끊기지 않게
-          if (!job.kind) deps.ping?.().catch(() => undefined);
-          let last: NeedResult = "error";
-          let exitKind: ExitKind | undefined;
-          try {
-            const out = await runResearch(deps, { domain, topic, kind }, signal);
-            exitKind = out.exitKind;
-            last = out.record.result === "running" ? "error" : out.record.result;
-          } finally {
-            result(key, last);
-          }
-          return done(exitKind);
-        }
+        const req = await takeRequest(signal);
+        out = req ? await handleRequest(req, signal) : await runQueued(signal);
       } catch {
         deps.log("research_off", { code: "internal_error" });
       }
-      return { ran: false, authFailed: false };
+      // 한 차례가 끝난 뒤, 쉬는 차례에는 60초에 한 번(워커를 시작한 뒤 첫 쉬는 차례에 전부 한 번 올린다)
+      if (out.ran || now().getTime() - lastSyncAt >= NEEDS_SYNC_MS) await syncNeeds(signal);
+      return out;
     },
   };
+
+  /** 요청 한 건을 집는다. 꺼짐·없음·오류는 null(대기줄 차례로 넘어간다). */
+  async function takeRequest(signal: AbortSignal): Promise<ResearchClaim | null> {
+    if (!deps.api || signal.aborted) return null;
+    try {
+      return await deps.api.researchClaim(signal);
+    } catch {
+      return null;
+    }
+  }
+
+  /** 요청 한 건: 가족 요청(확장·종류 고르기·30일 규칙·조사)이나 관리자 주소 넣기. 끝나면 finish 한다. */
+  async function handleRequest(
+    req: ResearchClaim,
+    signal: AbortSignal,
+  ): Promise<{ ran: boolean; authFailed: boolean }> {
+    const api = deps.api;
+    if (!api) return { ran: false, authFailed: false };
+    const beat = setInterval(() => {
+      api.researchProgress(req.id, req.attempts).catch(() => undefined);
+    }, deps.pingMs ?? RESEARCH_PING_MS);
+    let outcome: RequestOutcome | "auth" | "aborted";
+    try {
+      outcome = await runRequest(req, signal);
+    } catch {
+      outcome = { code: "error", sources: [] };
+    } finally {
+      clearInterval(beat);
+    }
+    if (signal.aborted) return { ran: true, authFailed: false }; // 워커 종료: 리스가 끝나면 서버가 다시 대기로 돌린다
+    if (outcome === "auth") {
+      deps.log("research_step", { step: "request", code: "auth" });
+      return { ran: true, authFailed: true }; // finish 하지 않고 일시정지로 들어간다
+    }
+    if (outcome === "aborted") {
+      deps.log("research_step", { step: "request", code: "aborted" });
+      return { ran: true, authFailed: false }; // 서버가 이 요청을 이미 닫았다: finish 하지 않는다
+    }
+    const body = ResearchFinishSchema.safeParse({
+      code: outcome.code,
+      ...(outcome.domain ? { domain: outcome.domain } : {}),
+      ...(outcome.gapKind ? { gapKind: outcome.gapKind } : {}),
+      sources: outcome.code === "found" ? outcome.sources : [],
+    });
+    const send: ResearchFinish = body.success ? body.data : { code: "error", sources: [] };
+    let code: string = send.code;
+    for (let i = 1; ; i++) {
+      try {
+        await api.researchFinish(req.id, send, signal, req.attempts);
+        break;
+      } catch (e) {
+        if (e instanceof NetworkError && i < 3) {
+          await new Promise((r) => setTimeout(r, (deps.retryMs ?? 2_000) * i));
+          continue;
+        }
+        code =
+          e instanceof ApiError && (e.status === 409 || e.status === 404)
+            ? "dropped"
+            : "upload_failed";
+        break;
+      }
+    }
+    deps.log("research_step", { step: "request", code });
+    return { ran: true, authFailed: false };
+  }
+
+  async function runRequest(
+    req: ResearchClaim,
+    signal: AbortSignal,
+  ): Promise<RequestOutcome | "auth" | "aborted"> {
+    const at = now();
+    /** 찾기 직전에 리스를 한 번 늘린다. 409(질문 삭제·위급 잠금·이미 닫힘)면 false, 그 밖의 오류는 이어 간다. */
+    const stillOpen = async (): Promise<boolean> => {
+      try {
+        await deps.api?.researchProgress(req.id, req.attempts);
+        return true;
+      } catch (e) {
+        return !(e instanceof ApiError && e.status === 409);
+      }
+    };
+    const isPaused = () => pausedDay === localDay(at);
+    const stopDay = (k: ExitKind | undefined) => {
+      if (k === "usage_limit" || k === "overloaded") pausedDay = localDay(at);
+    };
+    if (req.source === "admin") {
+      const domain = domainSchema.safeParse(req.domain);
+      if (!req.url || !domain.success) return { code: "error", sources: [] };
+      if (!allowedUrl(req.url, deps.allow))
+        return { code: "not_allowed", domain: domain.data, sources: [] };
+      if (isPaused()) return { code: "paused", domain: domain.data, sources: [] };
+      if (!(await stillOpen())) return "aborted";
+      const out = await runResearch(
+        deps,
+        { domain: domain.data, topic: "", kind: GAP_KIND, url: req.url },
+        signal,
+      );
+      return finished(out, domain.data, GAP_KIND);
+    }
+    // 가족 요청: 질문 확장을 다시 돌리고, 빈칸 종류를 도구 없는 호출로 고른다
+    if (isPaused()) return { code: "paused", sources: [] };
+    if (!req.question || !deps.expand) return { code: "error", sources: [] };
+    const exp = await deps.expand(
+      { body: req.question.body, askedBy: "가족", redFlag: false },
+      signal,
+    );
+    if (!exp.ok) return { code: "error", sources: [] };
+    const domainName = researchDomain(exp.expansion.domains);
+    const domain = domainSchema.safeParse(domainName);
+    const topic = checkTopic(exp.expansion.topic, deps.denylist());
+    if (!domain.success) return { code: "error", sources: [] };
+    if (domainName === "other" && topic === "")
+      return { code: "empty", domain: domain.data, sources: [] };
+    const picked = await pickKind(
+      deps,
+      { domain: domainName, topic, kind: null, limits: req.limits ?? "", rows: [] },
+      signal,
+    );
+    if (picked.exitKind === "auth") return "auth";
+    stopDay(picked.exitKind);
+    if (isPaused()) return { code: "paused", domain: domain.data, sources: [] };
+    const kind = picked.kind ?? GAP_KIND;
+    const entry = { domain: domainName, topic, questionId: req.question.id };
+    if (researchedRecently(readRecords(deps.dir), topicKey(domainName, topic, kind), at, true)) {
+      if (note(entry, kind, at, false)) await syncNeeds(signal); // 질문 번호만 더한다(찾지 않는다)
+      return { code: "recent", domain: domain.data, gapKind: kind, sources: [] };
+    }
+    if (!(await stillOpen())) return "aborted";
+    const key = note(entry, kind, at, true);
+    if (key) await syncNeeds(signal);
+    let last: NeedResult = "error";
+    let out: Awaited<ReturnType<typeof runResearch>>;
+    try {
+      out = await runResearch(deps, { domain: domainName, topic, kind }, signal);
+      last = out.record.result === "running" ? "error" : out.record.result;
+    } finally {
+      result(key, last);
+    }
+    return finished(out, domain.data, kind);
+  }
+
+  /** 조사 결과 → finish 재료. 로그인 만료는 알리고, 사용량 한도·과부하면 그날을 멈춘다. */
+  function finished(
+    out: Awaited<ReturnType<typeof runResearch>>,
+    domain: TopicDomain,
+    gapKind: GapKind,
+  ): RequestOutcome | "auth" {
+    if (out.exitKind === "auth") return "auth";
+    if (out.exitKind === "usage_limit" || out.exitKind === "overloaded") {
+      pausedDay = localDay(now());
+      return { code: "paused", domain, gapKind, sources: [] };
+    }
+    const r = out.record.result;
+    const sources = uploadSources(out.record, domain, gapKind);
+    if (r === "found" && sources.length === 0) return { code: "empty", domain, gapKind, sources };
+    return { code: r === "running" ? "error" : r, domain, gapKind, sources };
+  }
+
+  /** 대기줄에서 한 건. 던지지 않는다. */
+  async function runQueued(signal: AbortSignal): Promise<{ ran: boolean; authFailed: boolean }> {
+    try {
+      for (let job = queue.shift(); job && !signal.aborted; job = queue.shift()) {
+        deps.log("research_step", { step: "taken" });
+        const at = now();
+        const records = readRecords(deps.dir);
+        const { domain, topic } = job;
+        const recent = (k: GapKind) => researchedRecently(records, topicKey(domain, topic, k), at);
+        const paused = pausedDay === localDay(at);
+        /** 그날을 멈출지 정하고 이번 차례의 결과를 만든다. */
+        const done = (exitKind: ExitKind | undefined) => {
+          if (exitKind === "usage_limit" || exitKind === "overloaded") pausedDay = localDay(at);
+          return { ran: true, authFailed: exitKind === "auth" };
+        };
+        // 찾기는 그날 멈춤이 아니고, 조사 하루 상한에 닿지 않고, 이 종류를 30일 안에 조사하지 않았을 때만
+        const skips = (k: GapKind) =>
+          paused || startedToday(records, at) >= deps.dailyMax || recent(k);
+        let kind = job.kind;
+        let key: string | null = null;
+        let judgeExit: ExitKind | undefined;
+        if (kind) {
+          key = note(job, kind, at, !skips(kind)); // 「일반 권고」는 이미 빈칸이다: 꺼내면서 적는다
+          if (key) await syncNeeds(signal);
+        } else {
+          if (paused) {
+            dropped("paused");
+            continue;
+          }
+          // 종류를 모르면 다섯 가지를 모두 조사한 주제만 판정 전에 거를 수 있다
+          if (GAP_KINDS.every(recent)) {
+            dropped("all_recent");
+            continue;
+          }
+          if (judgeDay !== localDay(at)) {
+            judgeDay = localDay(at);
+            judgeCount = 0;
+          }
+          if (judgeCount >= deps.judgeDailyMax) {
+            dropped("judge_cap");
+            continue;
+          }
+          judgeCount += 1;
+          const judged = await judgeGap(deps, job, signal);
+          // 판정을 불렀으면 조사하지 않아도 이번 차례는 끝(기다리는 질문을 먼저 본다)
+          if (!judged.kind) return done(judged.exitKind);
+          kind = judged.kind;
+          judgeExit = judged.exitKind;
+          key = note(job, kind, at, !skips(kind));
+          if (key) await syncNeeds(signal);
+        }
+        if (skips(kind)) {
+          if (job.kind) continue;
+          return done(judgeExit);
+        }
+        // 판정이 길었어도 「집 PC 켜짐」이 끊기지 않게
+        if (!job.kind) deps.ping?.().catch(() => undefined);
+        let last: NeedResult = "error";
+        let exitKind: ExitKind | undefined;
+        try {
+          const out = await runResearch(deps, { domain, topic, kind }, signal);
+          exitKind = out.exitKind;
+          last = out.record.result === "running" ? "error" : out.record.result;
+        } finally {
+          result(key, last);
+        }
+        return done(exitKind);
+      }
+    } catch {
+      deps.log("research_off", { code: "internal_error" });
+    }
+    return { ran: false, authFailed: false };
+  }
 }
