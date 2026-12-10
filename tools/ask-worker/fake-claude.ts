@@ -67,6 +67,7 @@ export function makeFakeClaude(): FakeClaude {
   homes.push(home);
   const plan = join(home, "plan.json");
   const calls = join(home, "calls.json");
+  const lock = join(home, "plan.lock");
   const script = join(home, "fake.mjs");
   // 호출마다 파일 하나: 동시에 뜬 프로세스가 같은 파일을 읽고 쓰면 깨진 JSON 을 읽고 죽는다
   const seen = join(home, "seen");
@@ -77,14 +78,34 @@ export function makeFakeClaude(): FakeClaude {
   writeFileSync(
     script,
     `import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-const plan = JSON.parse(readFileSync(${JSON.stringify(plan)}, "utf8"));
-const step = plan.shift() ?? "ok";
-writeFileSync(${JSON.stringify(plan)}, JSON.stringify(plan));
-const calls = JSON.parse(readFileSync(${JSON.stringify(calls)}, "utf8"));
-calls.push(step);
-writeFileSync(${JSON.stringify(calls)}, JSON.stringify(calls));
+// plan·calls 를 읽고 고쳐 쓰는 구간은 한 번에 한 프로세스만(mkdir 잠금). 죽은 프로세스가 남긴 잠금은 오래되면 걷는다.
+const lock = ${JSON.stringify(lock)};
+const nap = new Int32Array(new SharedArrayBuffer(4));
+for (;;) {
+  try {
+    mkdirSync(lock);
+    break;
+  } catch (e) {
+    if (e.code !== "EEXIST" && e.code !== "EPERM" && e.code !== "EACCES") throw e;
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > 5000) rmdirSync(lock);
+    } catch {}
+    Atomics.wait(nap, 0, 0, 5);
+  }
+}
+let step;
+try {
+  const plan = JSON.parse(readFileSync(${JSON.stringify(plan)}, "utf8"));
+  step = plan.shift() ?? "ok";
+  writeFileSync(${JSON.stringify(plan)}, JSON.stringify(plan));
+  const calls = JSON.parse(readFileSync(${JSON.stringify(calls)}, "utf8"));
+  calls.push(step);
+  writeFileSync(${JSON.stringify(calls)}, JSON.stringify(calls));
+} finally {
+  rmdirSync(lock);
+}
 const i = step.indexOf(":");
 const kind = i < 0 ? step : step.slice(0, i);
 const text = i < 0 ? "" : step.slice(i + 1);
