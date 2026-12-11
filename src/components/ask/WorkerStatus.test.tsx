@@ -57,7 +57,7 @@ describe("WorkerStatus 시간 흐름", () => {
     render(
       <WorkerStatus detail={detail({ waitSince: null })} medianTotalMs={null} checkedAt={0} />,
     );
-    expect(screen.getByText("집 PC가 켜져 있어요.")).toBeInTheDocument();
+    expect(screen.getByText("집 PC가 켜져 있어요. 곧 질문을 가져가요.")).toBeInTheDocument();
     expect(screen.queryByText(/기다린 시간/)).toBeNull();
     expect(screen.queryByTestId("ask-checked")).toBeNull();
   });

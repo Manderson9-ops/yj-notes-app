@@ -1,31 +1,9 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
-import { Fragment } from "react";
 import { POLL_MS, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
-import {
-  checkedLine,
-  elapsedMs,
-  lastSeenLine,
-  progressLine,
-  startedLine,
-  usualLine,
-  waitedLine,
-} from "../../lib/ask/format";
+import { agoKo, durationKo, lastSeenLine } from "../../lib/ask/format";
 import { useNow } from "../../lib/useNow";
 import { Notice } from "../Notice";
-
-function Lines({ items }: { items: string[] }) {
-  return (
-    <>
-      {items.map((s, i) => (
-        <Fragment key={String(i)}>
-          {i > 0 && <br />}
-          <span>{s}</span>
-        </Fragment>
-      ))}
-    </>
-  );
-}
 
 /**
  * 진행 상황 아래의 집 PC 상태(T-WS1): 켜짐·꺼짐, 기다린 시간, 작업 경과, 화면이 살아 있다는 표시.
@@ -50,49 +28,38 @@ export function WorkerStatus({
   const { status, workerOnline: online } = detail;
   if (status === "done" || status === "failed") return null;
 
-  const waited = elapsedMs(detail.waitSince, now);
-  const started = elapsedMs(detail.claimedAt, now);
-  const progressed = elapsedMs(detail.progressAt, now);
-  const waitLine = waited === null ? [] : [waitedLine(waited)];
-  const offWait = status === "pending" && !online;
-
-  // 꺼진 대기의 「기다린 시간」은 아래 경고 상자 안에 들어간다
-  const rows =
-    status === "pending"
-      ? offWait
-        ? []
-        : waitLine
-      : [
-          ...(started === null ? [] : [startedLine(started)]),
-          ...(medianTotalMs === null ? [] : [usualLine(medianTotalMs)]),
-          ...(progressed === null ? [] : [progressLine(progressed)]),
-        ];
+  const waiting = status === "pending";
+  const wait = agoKo(detail.waitSince, now);
+  const started = agoKo(detail.claimedAt, now);
+  const progressed = agoKo(detail.progressAt, now);
+  // 꺼진 대기의 「기다린 시간」은 경고 상자 안에 들어간다
+  const rows: string[] = [];
+  if (waiting && online && wait) rows.push(`기다린 시간 ${wait}`);
+  if (!waiting && started) rows.push(`작성 시작 ${started} 전`);
+  if (!waiting && medianTotalMs !== null) {
+    rows.push(`보통 약 ${String(Math.max(1, Math.round(medianTotalMs / 60_000)))}분 걸려요`);
+  }
+  if (!waiting && progressed) rows.push(`마지막 진행 신호 ${progressed} 전`);
 
   return (
     <div className="ask-ws" data-fb="ask-detail.worker" data-testid="ask-worker-status">
-      {offWait && (
+      {waiting && !online && (
         <Notice tone="warn">
-          <Lines
-            items={[
-              COPY.wsOffTitle,
-              lastSeenLine(detail.workerSeenAt, now),
-              COPY.wsOffKeep1,
-              COPY.wsOffKeep2,
-              ...waitLine,
-            ]}
-          />
+          {COPY.wsOff}
+          <br />
+          {lastSeenLine(detail.workerSeenAt, now)}
+          <br />
+          {COPY.wsKeep}
+          {wait && (
+            <>
+              <br />
+              기다린 시간 {wait}
+            </>
+          )}
         </Notice>
       )}
-      {status === "pending" && online && (
-        <p className="ask-ws-lead">
-          <span>{COPY.wsOn1}</span> <span>{COPY.wsOn2}</span>
-        </p>
-      )}
-      {status !== "pending" && !online && (
-        <Notice tone="warn">
-          <span>{COPY.wsCut1}</span> · <span>{COPY.wsCut2}</span>
-        </Notice>
-      )}
+      {waiting && online && <p className="ask-ws-lead">{COPY.wsOn}</p>}
+      {!waiting && !online && <Notice tone="warn">{COPY.wsCut}</Notice>}
       {rows.length > 0 && (
         <ul className="ask-ws-list">
           {rows.map((s, i) => (
@@ -102,7 +69,7 @@ export function WorkerStatus({
       )}
       {checkedAt > 0 && (
         <p className="meta" data-testid="ask-checked" data-volatile="1">
-          {checkedLine(now - checkedAt, POLL_MS / 1000)}
+          {durationKo(now - checkedAt)} 전 확인 · {POLL_MS / 1000}초마다 새로 봐요
         </p>
       )}
     </div>

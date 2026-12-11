@@ -32,16 +32,12 @@ function draftOf(state: unknown): string {
 const deletedOf = (state: unknown): boolean =>
   typeof state === "object" && state !== null && "deleted" in state && state.deleted === true;
 
-/** 꺼짐 안내의 「마지막 신호 …」 한 줄(30초마다 「n시간 전」을 다시 센다). */
-function OffSeen({ seenAt }: { seenAt: string }) {
-  const now = useNow(30_000);
-  return <span data-testid="ask-off-seen">{lastSeenLine(seenAt, now)}</span>;
-}
-
 export default function AskPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const overview = useOverview();
+  // 꺼짐 안내의 「n시간 전」을 다시 센다
+  const now = useNow(30_000);
   const create = useCreateAsk();
   const list = useAskList();
   const [recorder, setRecorder] = useState(() => getDefaultRecorder() ?? "");
@@ -87,7 +83,7 @@ export default function AskPage() {
           {worker.seenAt !== null && (
             <>
               <br />
-              <OffSeen seenAt={worker.seenAt} />
+              <span data-testid="ask-off-seen">{lastSeenLine(worker.seenAt, now)}</span>
             </>
           )}
         </Notice>

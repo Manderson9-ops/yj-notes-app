@@ -21,7 +21,7 @@ import { ThemePicker } from "../components/ThemePicker";
 import "../styles/ask.css";
 import type { CSSProperties } from "react";
 import { previewAnswer } from "./previewAnswer";
-import { PREVIEW_NOW, previewWorkerCases } from "./previewWorker";
+import { PREVIEW_NOW, PREVIEW_WORKER } from "./previewWorker";
 import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
 
 // S91 디자인 미리보기. 합성 자료만 쓴다: 이름은 테스트아이·교사A·친구A, 날짜는 2020-01-15 근처.
@@ -190,11 +190,11 @@ export function DesignPreview() {
       <section aria-labelledby="pv-ws">
         <h2 id="pv-ws">집 PC 상태</h2>
         <div className="card-stack">
-          {previewWorkerCases(PREVIEW_NOW).map((c) => (
-            <div key={c.name}>
-              <p className="meta">{c.name} (예시)</p>
+          {PREVIEW_WORKER.map(([name, detail]) => (
+            <div key={name}>
+              <p className="meta">{name} (예시)</p>
               <WorkerStatus
-                detail={c.detail}
+                detail={detail}
                 medianTotalMs={180_000}
                 checkedAt={PREVIEW_NOW}
                 nowMs={PREVIEW_NOW}

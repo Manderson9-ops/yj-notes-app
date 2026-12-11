@@ -1,17 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  checkedLine,
+  agoKo,
   durationKo,
-  elapsedMs,
   lastSeenLine,
   oldAnswerLine,
-  progressLine,
   reaskByLine,
   reaskLeftLine,
-  startedLine,
   subjectParticle,
-  usualLine,
-  waitedLine,
 } from "./format";
 
 describe("지난 시간 문구(T-WS1)", () => {
@@ -29,20 +24,10 @@ describe("지난 시간 문구(T-WS1)", () => {
     expect(durationKo(49 * H + 30 * M)).toBe("2일 1시간");
     expect(durationKo(-5 * S)).toBe("0초");
   });
-  it("elapsedMs: 읽을 수 없거나 없으면 null", () => {
-    expect(elapsedMs(null, 1)).toBeNull();
-    expect(elapsedMs("x", 1)).toBeNull();
-    expect(elapsedMs("2020-01-01T00:00:10.000Z", Date.parse("2020-01-01T00:01:00.000Z"))).toBe(
-      50 * S,
-    );
-  });
-  it("줄 문구는 API 시각에서 계산한다", () => {
-    expect(waitedLine(12 * M)).toBe("기다린 시간 12분");
-    expect(startedLine(3 * M)).toBe("작성 시작 3분 전");
-    expect(progressLine(20 * S)).toBe("마지막 진행 신호 20초 전");
-    expect(usualLine(150_000)).toBe("보통 약 3분 걸려요");
-    expect(usualLine(10_000)).toBe("보통 약 1분 걸려요");
-    expect(checkedLine(5 * S, 5)).toBe("5초 전 확인 · 5초마다 새로 봐요");
+  it("agoKo: 읽을 수 없거나 없으면 null", () => {
+    expect(agoKo(null, 1)).toBeNull();
+    expect(agoKo("x", 1)).toBeNull();
+    expect(agoKo("2020-01-01T00:00:10.000Z", Date.parse("2020-01-01T00:01:00.000Z"))).toBe("50초");
   });
   it("lastSeenLine: 한국 시간 날짜·시각과 몇 시간 전, 없으면 신호 없음", () => {
     const seen = "2020-12-10T14:45:00.000Z"; // 한국 12월 10일 23:45
