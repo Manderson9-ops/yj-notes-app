@@ -15,6 +15,15 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+/** 잠금 파일에 내 pid 가 들어 있을 때만 지운다. */
+export function releaseIfOwn(path: string, pid: number = process.pid): void {
+  try {
+    if (readFileSync(path, "utf8").trim() === String(pid)) unlinkSync(path);
+  } catch {
+    // 이미 없음
+  }
+}
+
 export function acquireLock(
   path: string,
   pid: number = process.pid,
@@ -26,11 +35,7 @@ export function acquireLock(
       writeFileSync(path, String(pid), { flag: "wx" });
       return {
         release() {
-          try {
-            if (readFileSync(path, "utf8").trim() === String(pid)) unlinkSync(path);
-          } catch {
-            // 이미 없음
-          }
+          releaseIfOwn(path, pid);
         },
       };
     } catch (e) {

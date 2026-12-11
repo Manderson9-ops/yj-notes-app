@@ -43,7 +43,7 @@ import { MIRROR_FILE, readMirror, refreshMirror } from "./research-mirror.ts";
 import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import { createLogger, pruneLogs } from "./logger.ts";
-import { acquireLock } from "./lock.ts";
+import { acquireLock, releaseIfOwn } from "./lock.ts";
 import { loadEmergencyMd } from "./emergency.ts";
 import { expandQuery } from "./expand.ts";
 import { buildPack } from "./pack.ts";
@@ -358,7 +358,8 @@ export async function main(args: string[]): Promise<number> {
   const home = askHome();
   const log = createLogger(join(home, "logs"), undefined, process.stdout.isTTY);
   pruneLogs(join(home, "logs"), cfg.logKeepDays);
-  log("effort_env", { present: effortEnvPresent() });
+  const rev = codeRev();
+  log("effort_env", { present: effortEnvPresent(), ...(rev ? { rev } : {}) });
   const lock = acquireLock(join(home, "worker.lock"));
   if (!lock) {
     log("already_running");
@@ -450,16 +451,36 @@ export async function main(args: string[]): Promise<number> {
 
 const WHERE_RE = /^\s*at\s.*tools[\\/]ask-worker[\\/]([^\\/:()\s]+):(\d+)/m;
 
-/** 치명 오류에서 로그에 남길 것: 종류·코드·tools/ask-worker 안의 첫 프레임(파일명:줄). message·stack 전체는 버린다. */
+/** 치명 오류에서 로그에 남길 것: 종류·코드(없으면 cause 의 코드)·tools/ask-worker 안의 첫 프레임(파일명:줄). message·stack 전체는 버린다. */
 export function fatalFields(e: unknown): { kind: string; code?: string; where?: string } {
   const o = typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {};
   // 프레임(「at …」 줄)에서만 찾는다: 첫 줄의 message 글자는 보지 않는다
   const where = typeof o.stack === "string" ? WHERE_RE.exec(o.stack) : null;
+  const cause =
+    typeof o.cause === "object" && o.cause !== null ? (o.cause as Record<string, unknown>) : {};
+  const code =
+    typeof o.code === "string" ? o.code : typeof cause.code === "string" ? cause.code : undefined;
   return {
     kind: typeof o.name === "string" && o.name !== "" ? o.name : "unknown",
-    ...(typeof o.code === "string" ? { code: o.code } : {}),
+    ...(code !== undefined ? { code } : {}),
     ...(where ? { where: `${where[1] ?? ""}:${where[2] ?? ""}` } : {}),
   };
+}
+
+/** 코드 버전: 저장소 HEAD 앞 7자. git 을 읽을 수 없으면 undefined(시작 로그에서 뺀다). */
+export function codeRev(root: string = REPO_ROOT): string | undefined {
+  try {
+    const r = spawnSync("git", ["rev-parse", "--short=7", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 3000,
+      windowsHide: true,
+    });
+    const rev = r.status === 0 ? r.stdout.trim() : "";
+    return /^[0-9a-f]{7}$/.test(rev) ? rev : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 종료 전에 「fatal」 한 줄을 남긴다. 기록이 실패해도 던지지 않는다(종료코드 1 은 호출한 쪽이 지킨다). */
@@ -471,15 +492,33 @@ export function logFatal(e: unknown): void {
   }
 }
 
-function dieFatal(e: unknown): never {
+/** 비정상 종료 직전 정리: fatal 한 줄 + 내 pid 가 든 worker.lock 삭제(pid 재사용으로 새 워커가 already_running 이 되지 않게). 던지지 않는다. */
+export function fatalCleanup(e: unknown): void {
   logFatal(e);
-  // 메시지에는 경로·설정 안내만 담긴다(질문·토큰 없음)
+  try {
+    releaseIfOwn(join(askHome(), "worker.lock"));
+  } catch {
+    // 정리 실패가 종료를 막지 않게 한다
+  }
+}
+
+/** 예기치 못한 예외: 메시지는 출력하지 않고 종류·위치만(질문 글자가 섞일 수 있다). */
+function dieUncaught(e: unknown): never {
+  fatalCleanup(e);
+  const f = fatalFields(e);
+  console.error(`워커 오류: ${f.kind}${f.where ? ` (${f.where})` : ""}`);
+  process.exit(1);
+}
+
+/** main 이 던진 설정 오류: 메시지에는 경로·설정 안내만 담겨 그대로 보여 준다. */
+function dieConfig(e: unknown): never {
+  fatalCleanup(e);
   console.error(e instanceof Error ? e.message : "워커 오류");
   process.exit(1);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  process.on("uncaughtException", dieFatal);
-  process.on("unhandledRejection", dieFatal);
-  main(process.argv.slice(2)).then((code) => process.exit(code), dieFatal);
+  process.on("uncaughtException", dieUncaught);
+  process.on("unhandledRejection", dieUncaught);
+  main(process.argv.slice(2)).then((code) => process.exit(code), dieConfig);
 }

@@ -6,10 +6,11 @@ import { detectRedFlag } from "../../../server/ask/redflags";
 import { ApiError } from "../../lib/api";
 import { useAskTurn, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
-import { turnCountLine } from "../../lib/ask/format";
+import { lastSeenLine, turnCountLine } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
 import { cardChange, continueDraft, lockKind, turnLimitReached } from "../../lib/ask/thread";
 import { getDefaultRecorder } from "../../lib/logs/ids";
+import { useNow } from "../../lib/useNow";
 import { Notice } from "../Notice";
 import { ChatInput } from "./ChatInput";
 import { TurnBubble } from "./ChatBubble";
@@ -39,6 +40,7 @@ export function Conversation({
   const id = detail.question.id;
   const navigate = useNavigate();
   const send = useAskTurn(id);
+  const now = useNow(30_000);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
   const red = detectRedFlag(text).redFlag;
@@ -89,6 +91,8 @@ export function Conversation({
       {!detail.workerOnline && (
         <Notice tone="info">
           <span data-testid="ask-chat-offline">{COPY.chatOffline}</span>
+          <br />
+          <span data-testid="ask-chat-seen">{lastSeenLine(detail.workerSeenAt, now)}</span>
         </Notice>
       )}
       {detail.turns.length === 0 ? (

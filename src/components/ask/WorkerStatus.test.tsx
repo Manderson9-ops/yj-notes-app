@@ -37,7 +37,7 @@ describe("WorkerStatus 시간 흐름", () => {
     expect(screen.getByTestId("ask-checked")).toHaveTextContent("1분 전 확인");
   });
 
-  it("작업 중의 마지막 진행 신호 초가 올라간다", () => {
+  it("작업 중의 집 PC 마지막 응답 초가 올라간다", () => {
     const progressAt = new Date(T0 - 10_000).toISOString();
     render(
       <WorkerStatus
@@ -46,18 +46,18 @@ describe("WorkerStatus 시간 흐름", () => {
         checkedAt={T0}
       />,
     );
-    expect(screen.getByText("마지막 진행 신호 10초 전")).toBeInTheDocument();
+    expect(screen.getByText("집 PC 마지막 응답 10초 전")).toBeInTheDocument();
     act(() => {
       vi.advanceTimersByTime(5_000);
     });
-    expect(screen.getByText("마지막 진행 신호 15초 전")).toBeInTheDocument();
+    expect(screen.getByText("집 PC 마지막 응답 15초 전")).toBeInTheDocument();
   });
 
   it("옛 서버 응답(시각 필드 null)이면 시간 줄을 그리지 않고 켜짐 안내만", () => {
     render(
       <WorkerStatus detail={detail({ waitSince: null })} medianTotalMs={null} checkedAt={0} />,
     );
-    expect(screen.getByText("집 PC가 켜져 있어요. 곧 질문을 가져가요.")).toBeInTheDocument();
+    expect(screen.getByText("집 PC가 켜져 있어요. 차례가 되면 가져가요.")).toBeInTheDocument();
     expect(screen.queryByText(/기다린 시간/)).toBeNull();
     expect(screen.queryByTestId("ask-checked")).toBeNull();
   });

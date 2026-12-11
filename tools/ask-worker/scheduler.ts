@@ -1,5 +1,6 @@
 // Windows 작업 스케줄러 등록 (관리자 권한 불필요: 현재 사용자의 로그온 트리거, 최소 권한).
-// 창은 wscript 런처(숨김)로 띄우고, 비정상 종료 시 런처가 60초 뒤 다시 띄운다(RestartOnFailure 는 시작 실패용으로만 둔다).
+// 창은 wscript 런처(숨김)로 띄우고, 비정상 종료 시 런처가 60초 뒤 다시 띄운다.
+// 2026-12-10 관측: RestartOnFailure 는 종료코드 1 뒤에 다시 시작하지 않았다(설정은 그대로 두고 런처 루프에 맡긴다).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,16 +25,27 @@ export function vbsQuote(s: string): string {
 
 /**
  * wscript 로 node 를 창 없이 실행하는 런처(VBScript). 종료 코드 0(정상 종료·already_running)이면 끝내고,
- * 0 이 아니면 60초 쉬고 다시 띄운다.
+ * 0 이 아니면 60초 쉬고 다시 띄운다. node 가 끝날 때마다 logs\launcher.log 에 「현지시각 rc=종료코드」 한 줄을 붙인다(실패해도 계속한다).
  */
 export function buildLauncherVbs(nodePath: string, scriptPath: string, cwd: string): string {
   const cmd = `"${nodePath}" "${scriptPath}"`;
   return [
     'Set sh = CreateObject("WScript.Shell")',
     `sh.CurrentDirectory = ${vbsQuote(cwd)}`,
-    "' 작업 스케줄러의 RestartOnFailure 는 작업 시작 실패에만 걸리고 프로세스의 0 아닌 종료코드에는 걸리지 않아, 재시작은 이 루프가 한다.",
+    "' 2026-12-10 관측: 작업 스케줄러의 RestartOnFailure 는 종료코드 1 뒤에 다시 시작하지 않았다. 재시작은 이 루프가 한다.",
+    "Function Pad(n)",
+    'Pad = Right("0" & n, 2)',
+    "End Function",
+    "Sub Note(code)",
+    "On Error Resume Next",
+    'Set fso = CreateObject("Scripting.FileSystemObject")',
+    'Set f = fso.OpenTextFile(sh.ExpandEnvironmentStrings("%USERPROFILE%") & "\\.yj-ask\\logs\\launcher.log", 8, True)',
+    'f.WriteLine Year(Now) & "-" & Pad(Month(Now)) & "-" & Pad(Day(Now)) & "T" & Pad(Hour(Now)) & ":" & Pad(Minute(Now)) & ":" & Pad(Second(Now)) & " rc=" & code',
+    "f.Close",
+    "End Sub",
     "Do",
     `rc = sh.Run(${vbsQuote(cmd)}, 0, True)`,
+    "Note rc",
     "If rc = 0 Then Exit Do",
     "WScript.Sleep 60000",
     "Loop",
@@ -75,6 +87,11 @@ export function buildTaskXml(user: string, vbsPath: string): string {
 
 export function utf16le(text: string): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
+}
+
+/** utf16le(BOM 포함)로 쓴 런처 파일을 글자로 읽는다. */
+export function utf16Text(buf: Buffer): string {
+  return buf.subarray(buf[0] === 0xff && buf[1] === 0xfe ? 2 : 0).toString("utf16le");
 }
 
 function schtasks(args: string[]): { status: number; out: string } {
@@ -134,6 +151,11 @@ export function status(): number {
         ),
       );
     console.log(keep.join("\n"));
+  }
+  const vbs = join(home, "run-worker.vbs");
+  if (existsSync(vbs)) {
+    const loops = utf16Text(readFileSync(vbs)).includes("Exit Do");
+    console.log(`런처: ${loops ? "재시작 반복 있음" : "옛 런처(install 다시 필요)"}`);
   }
   const lock = join(home, "worker.lock");
   if (existsSync(lock)) {

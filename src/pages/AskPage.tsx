@@ -32,12 +32,16 @@ function draftOf(state: unknown): string {
 const deletedOf = (state: unknown): boolean =>
   typeof state === "object" && state !== null && "deleted" in state && state.deleted === true;
 
+// 꺼짐 안내의 마지막 신호 줄. 「n시간 전」을 이 줄만 30초마다 다시 센다(화면 전체가 다시 그려지지 않게).
+function OffSeen({ seenAt }: { seenAt: string }) {
+  const now = useNow(30_000);
+  return <span data-testid="ask-off-seen">{lastSeenLine(seenAt, now)}</span>;
+}
+
 export default function AskPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const overview = useOverview();
-  // 꺼짐 안내의 「n시간 전」을 다시 센다
-  const now = useNow(30_000);
   const create = useCreateAsk();
   const list = useAskList();
   const [recorder, setRecorder] = useState(() => getDefaultRecorder() ?? "");
@@ -83,7 +87,7 @@ export default function AskPage() {
           {worker.seenAt !== null && (
             <>
               <br />
-              <span data-testid="ask-off-seen">{lastSeenLine(worker.seenAt, now)}</span>
+              <OffSeen seenAt={worker.seenAt} />
             </>
           )}
         </Notice>

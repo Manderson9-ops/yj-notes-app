@@ -360,7 +360,9 @@ function Body({
               {reaskByLine(detail.reask.by ?? "", reaskChoice)}
             </p>
           )}
-          <WorkerStatus detail={detail} medianTotalMs={medianTotalMs} checkedAt={checkedAt} />
+          {status !== "failed" && (
+            <WorkerStatus detail={detail} medianTotalMs={medianTotalMs} checkedAt={checkedAt} />
+          )}
           {status === "failed" && (
             <>
               <Notice tone="alert">

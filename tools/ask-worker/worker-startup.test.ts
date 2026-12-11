@@ -1,10 +1,18 @@
 // T-Q4a: 로그 보관 일수(pruneLogs 에 넘기는 값)와 시작 로그의 CLAUDE_CODE_EFFORT_LEVEL 유무.
-import { mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pruneLogs } from "./logger.ts";
-import { effortEnvPresent, fatalFields, logFatal } from "./worker.ts";
+import { codeRev, effortEnvPresent, fatalCleanup, fatalFields, logFatal } from "./worker.ts";
 
 describe("로그 보관 일수", () => {
   it("보관 일수 안의 파일은 남기고 지난 파일만 지운다(14 → 30일 전 삭제, 120 → 유지)", () => {
@@ -51,6 +59,33 @@ describe("치명 오류 기록(T-WS1)", () => {
     expect(fatalFields({ name: "", code: 2, stack: "Error\n    at x (/other/a.ts:1:1)" })).toEqual({
       kind: "unknown",
     });
+  });
+
+  it("fatalFields: code 가 없으면 cause.code 를 쓴다(fetch 실패의 ECONNREFUSED 등)", () => {
+    const e = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("x"), { code: "ECONNREFUSED" }),
+    });
+    expect(fatalFields(e)).toMatchObject({ kind: "TypeError", code: "ECONNREFUSED" });
+    const own = Object.assign(new Error("x", { cause: { code: "INNER" } }), { code: "OUTER" });
+    expect(fatalFields(own).code).toBe("OUTER");
+  });
+
+  it("fatalCleanup: 내 pid 가 든 worker.lock 은 지우고 남의 pid 는 둔다", () => {
+    const home = mkdtempSync(join(tmpdir(), "yj-fatal-"));
+    vi.stubEnv("USERPROFILE", home);
+    const lock = join(home, ".yj-ask", "worker.lock");
+    mkdirSync(join(home, ".yj-ask"), { recursive: true });
+    writeFileSync(lock, String(process.pid));
+    fatalCleanup(new Error("합성"));
+    expect(existsSync(lock)).toBe(false);
+    writeFileSync(lock, String(process.pid + 1));
+    fatalCleanup(new Error("합성"));
+    expect(readFileSync(lock, "utf8")).toBe(String(process.pid + 1));
+  });
+
+  it("codeRev: 저장소면 소문자 16진 7자, git 이 아닌 곳이면 undefined", () => {
+    expect(codeRev()).toMatch(/^[0-9a-f]{7}$/);
+    expect(codeRev(mkdtempSync(join(tmpdir(), "yj-norepo-")))).toBeUndefined();
   });
 
   it("logFatal: 오늘 로그에 fatal 한 줄(kind·where)을 남기고 message 는 남기지 않는다", () => {

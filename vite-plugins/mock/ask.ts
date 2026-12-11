@@ -76,7 +76,7 @@ interface Q {
   answerAt: string;
   deleted: boolean;
   turns: Turn[];
-  /** 집 PC 켜짐(false 면 앱이 「집 PC가 켜지면 답변해요」를 보인다). */
+  /** 집 PC 켜짐(false 면 앱이 「집 PC 응답이 없어요」·「집 PC가 켜지면 답변해요」를 보인다). */
   workerOnline: boolean;
   redLock: boolean;
   /** 실제로 갱신된 카드 수(한도 3). */
@@ -232,6 +232,21 @@ function seed(): Q[] {
 /** 시각을 2020-01-15 안의 분 단위로(합성). */
 const at = (min: number): string =>
   new Date(Date.UTC(2020, 0, 15, 7, 0, 0) + min * 60_000).toISOString();
+
+/**
+ * 상세의 워커 상태 시각 4개(합성). 화면 그림이 날마다 바뀌지 않게 「지금」 기준 분 단위 간격으로 만든다
+ * (조회마다 다시 계산하므로 화면에는 늘 같은 「n분」). 꺼진 집 PC 는 신호가 없는 것으로 둔다.
+ */
+function workerTimes(q: Q) {
+  const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
+  const working = q.status === "claimed" || q.status === "answering" || q.status === "reviewing";
+  return {
+    workerSeenAt: q.workerOnline ? ago(1) : null,
+    claimedAt: working || q.status === "done" ? ago(3) : null,
+    waitSince: ago(q.workerOnline ? 2 : 90),
+    progressAt: working ? ago(1) : null,
+  };
+}
 
 function replyFor(body: string, cardWanted: boolean) {
   return {
@@ -600,6 +615,7 @@ async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
           })),
           reask: q.reask,
           workerOnline: q.workerOnline,
+          ...workerTimes(q),
           threadActive: q.turns.some(isActive),
           redLock: q.redLock || q.redFlag,
           cardUpdates: { used: q.cardUsed, max: CARD_MAX },

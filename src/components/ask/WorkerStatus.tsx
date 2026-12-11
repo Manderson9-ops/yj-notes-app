@@ -7,7 +7,7 @@ import { Notice } from "../Notice";
 
 /**
  * 진행 상황 아래의 집 PC 상태(T-WS1): 켜짐·꺼짐, 기다린 시간, 작업 경과, 화면이 살아 있다는 표시.
- * 숫자는 전부 API 시각으로 계산한다. aria-live 는 쓰지 않는다(1초 단위 변화가 읽히지 않게 — 읽는 줄은 위의 진행 줄 하나).
+ * 숫자는 전부 API 시각으로 계산한다. 끝난 질문(done·failed)에는 부모가 그리지 않는다(1초 시계가 돌지 않게). aria-live 는 쓰지 않는다(1초 단위 변화가 읽히지 않게 — 읽는 줄은 위의 진행 줄 하나).
  */
 export function WorkerStatus({
   detail,
@@ -25,10 +25,8 @@ export function WorkerStatus({
 }) {
   const tick = useNow(1000);
   const now = nowMs ?? tick;
-  const { status, workerOnline: online } = detail;
-  if (status === "done" || status === "failed") return null;
-
-  const waiting = status === "pending";
+  const { workerOnline: online } = detail;
+  const waiting = detail.status === "pending";
   const wait = agoKo(detail.waitSince, now);
   const started = agoKo(detail.claimedAt, now);
   const progressed = agoKo(detail.progressAt, now);
@@ -39,7 +37,7 @@ export function WorkerStatus({
   if (!waiting && medianTotalMs !== null) {
     rows.push(`보통 약 ${String(Math.max(1, Math.round(medianTotalMs / 60_000)))}분 걸려요`);
   }
-  if (!waiting && progressed) rows.push(`마지막 진행 신호 ${progressed} 전`);
+  if (!waiting && progressed) rows.push(`집 PC 마지막 응답 ${progressed} 전`);
 
   return (
     <div className="ask-ws" data-fb="ask-detail.worker" data-testid="ask-worker-status">

@@ -267,7 +267,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
       );
     renderAt("/ask/7");
     const box = await screen.findByTestId("ask-worker-status");
-    expect(box).toHaveTextContent("집 PC가 켜져 있어요. 곧 질문을 가져가요.");
+    expect(box).toHaveTextContent("집 PC가 켜져 있어요. 차례가 되면 가져가요.");
     expect(box).toHaveTextContent("기다린 시간 4분");
     expect(box.querySelector(".notice")).toBeNull();
   });
@@ -279,7 +279,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(await screen.findByTestId("ask-worker-status")).toHaveTextContent("아직 신호가 없어요");
   });
 
-  it("작업 중: 작성 시작 경과·보통 걸리는 시간(overview)·마지막 진행 신호, 꺼짐이면 끊김 경고", async () => {
+  it("작업 중: 작성 시작 경과·보통 걸리는 시간(overview)·집 PC 마지막 응답, 꺼짐이면 끊김 경고", async () => {
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     routes["GET /overview"] = () => {
       const o = overview(true);
@@ -300,7 +300,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     await waitFor(() => {
       expect(box).toHaveTextContent("보통 약 3분 걸려요");
     });
-    expect(box).toHaveTextContent(/마지막 진행 신호 \d+초 전/);
+    expect(box).toHaveTextContent(/집 PC 마지막 응답 \d+초 전/);
     expect(box.querySelector(".notice")).toBeNull();
   });
 

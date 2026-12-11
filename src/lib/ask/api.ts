@@ -139,7 +139,7 @@ const detailBase = z.object({
   claimedAt: z.string().nullable().default(null),
   /** 지금 상태의 대기를 세는 시작(다시 답변이면 그 요청 시각). */
   waitSince: z.string().nullable().default(null),
-  /** 진행 보고가 갱신하는 시각. 작업 중(claimed~reviewing)일 때만 「마지막 진행 신호」다. */
+  /** 진행 보고가 갱신하는 시각. 작업 중(claimed~reviewing)일 때만 「집 PC 마지막 응답」이다. */
   progressAt: z.string().nullable().default(null),
   threadActive: z.boolean().default(false),
   redLock: z.boolean().default(false),

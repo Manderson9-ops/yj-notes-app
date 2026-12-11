@@ -493,6 +493,7 @@ describe("집 PC 꺼짐·위급 실패·질문 실패", () => {
         200,
         detail({
           workerOnline: false,
+          workerSeenAt: "2020-01-15T05:00:00.000Z",
           threadActive: true,
           turnsUsed: 1,
           turns: [turn({ status: "pending", reply: null })],
@@ -502,6 +503,7 @@ describe("집 PC 꺼짐·위급 실패·질문 실패", () => {
     expect(await screen.findByTestId("ask-chat-offline")).toHaveTextContent(
       "집 PC가 켜지면 답변해요.",
     );
+    expect(screen.getByTestId("ask-chat-seen")).toHaveTextContent(/^마지막 신호: .+ 전\)$/);
     expect(sendBtn()).toBeDisabled();
   });
 

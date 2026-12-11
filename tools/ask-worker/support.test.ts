@@ -7,7 +7,7 @@ import { parseGolden, savedLevel } from "./eval.ts";
 import { renderMarkdown, summarize, type EvalItem } from "./eval-stats.ts";
 import { acquireLock } from "./lock.ts";
 import { createLogger, sanitizeFields } from "./logger.ts";
-import { buildLauncherVbs, buildTaskXml, utf16le, xmlEscape } from "./scheduler.ts";
+import { buildLauncherVbs, buildTaskXml, utf16le, utf16Text, xmlEscape } from "./scheduler.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "yj-ask-t-"));
 
@@ -146,11 +146,25 @@ describe("scheduler 생성물", () => {
     const at = (s: string) => lines.findIndex((l) => l.startsWith(s));
     expect(at("Do")).toBeGreaterThan(-1);
     expect(at("rc = sh.Run(")).toBeGreaterThan(at("Do"));
-    expect(at("If rc = 0 Then Exit Do")).toBeGreaterThan(at("rc = sh.Run("));
+    expect(at("Note rc")).toBeGreaterThan(at("rc = sh.Run("));
+    expect(at("If rc = 0 Then Exit Do")).toBeGreaterThan(at("Note rc"));
     expect(at("WScript.Sleep 60000")).toBeGreaterThan(at("If rc = 0 Then Exit Do"));
     expect(at("Loop")).toBeGreaterThan(at("WScript.Sleep 60000"));
     expect(at("WScript.Quit rc")).toBeGreaterThan(at("Loop"));
-    expect(lines.some((l) => l.startsWith("'") && l.includes("RestartOnFailure"))).toBe(true);
+    expect(
+      lines.some(
+        (l) => l.startsWith("'") && l.includes("2026-12-10 관측") && l.includes("RestartOnFailure"),
+      ),
+    ).toBe(true);
+  });
+  it("런처: node 가 끝날 때마다 launcher.log 에 「시각 rc=코드」 한 줄을 붙이고, 실패해도 계속한다", () => {
+    const lines = buildLauncherVbs("C:\\n\\node.exe", "C:\\r\\worker.ts", "C:\\r").split("\r\n");
+    const sub = lines.slice(lines.indexOf("Sub Note(code)"), lines.indexOf("End Sub"));
+    expect(sub).toContain("On Error Resume Next");
+    expect(sub.join("\n")).toContain(String.raw`\.yj-ask\logs\launcher.log", 8, True)`);
+    expect(sub.join("\n")).toContain(String.raw`" rc=" & code`);
+    expect(sub.join("\n")).toContain("Scripting.FileSystemObject");
+    expect(utf16Text(utf16le(lines.join("\r\n"))).includes("Exit Do")).toBe(true);
   });
   it("XML·VBS 이스케이프", () => {
     expect(xmlEscape(`a&b<c>"d"`)).toBe("a&amp;b&lt;c&gt;&quot;d&quot;");
