@@ -8,11 +8,21 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXIT_ALREADY_RUNNING } from "./lock.ts";
 import { pruneLogs } from "./logger.ts";
-import { codeRev, effortEnvPresent, fatalCleanup, fatalFields, logFatal } from "./worker.ts";
+import {
+  alreadyLoggedToday,
+  codeRev,
+  effortEnvPresent,
+  fatalCleanup,
+  fatalFields,
+  logFatal,
+  main,
+} from "./worker.ts";
 
 describe("로그 보관 일수", () => {
   it("보관 일수 안의 파일은 남기고 지난 파일만 지운다(14 → 30일 전 삭제, 120 → 유지)", () => {
@@ -114,6 +124,50 @@ describe("치명 오류 기록(T-WS1)", () => {
     expect(() => {
       logFatal(new Error("합성"));
     }).not.toThrow();
+  });
+});
+
+describe("already_running(T-WS1)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("alreadyLoggedToday: 오늘 로그에 그 줄이 있을 때만 true", () => {
+    const dir = mkdtempSync(join(tmpdir(), "yj-ar-"));
+    const now = new Date("2020-03-05T01:02:03Z");
+    expect(alreadyLoggedToday(dir, now)).toBe(false);
+    writeFileSync(join(dir, "worker-2020-03-05.log"), '{"event":"effort_env"}\n');
+    expect(alreadyLoggedToday(dir, now)).toBe(false);
+    writeFileSync(join(dir, "worker-2020-03-05.log"), '{"event":"already_running"}\n', {
+      flag: "a",
+    });
+    expect(alreadyLoggedToday(dir, now)).toBe(true);
+    expect(alreadyLoggedToday(dir, new Date("2020-03-06T00:00:00Z"))).toBe(false);
+  });
+
+  it("잠금을 쥔 워커가 살아 있으면 main 은 종료코드 3 으로 끝나고, 로그 줄은 하루에 한 번만", async () => {
+    const home = mkdtempSync(join(tmpdir(), "yj-ar-"));
+    vi.stubEnv("USERPROFILE", home);
+    const ask = join(home, ".yj-ask");
+    mkdirSync(ask, { recursive: true });
+    writeFileSync(
+      join(ask, "worker.env"),
+      `APP_ORIGIN=http://localhost:9\nASK_WORKER_TOKEN=0123456789abcdef0123\nDATA_DIR=${home}\n`,
+    );
+    const holder = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], { stdio: "ignore" });
+    try {
+      writeFileSync(join(ask, "worker.lock"), String(holder.pid));
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      expect(await main([])).toBe(EXIT_ALREADY_RUNNING);
+      expect(await main([])).toBe(EXIT_ALREADY_RUNNING);
+      const [file] = readdirSync(join(ask, "logs"));
+      const text = readFileSync(join(ask, "logs", file ?? ""), "utf8");
+      expect(text.split('"event":"already_running"')).toHaveLength(2); // 정확히 한 줄
+      expect(readFileSync(join(ask, "worker.lock"), "utf8")).toBe(String(holder.pid)); // 남의 잠금은 그대로
+    } finally {
+      holder.kill();
+      vi.restoreAllMocks();
+    }
   });
 });
 

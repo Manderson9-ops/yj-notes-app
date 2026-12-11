@@ -7,6 +7,9 @@ export const LOCK_BEAT_MS = 30_000;
 /** mtime 이 이보다 오래된 잠금은 pid 가 살아 있어도 낡은 것으로 본다(pid 재사용 대비). 갱신 간격의 4배. */
 export const LOCK_STALE_MS = 120_000;
 
+/** 이미 다른 워커가 잠금을 쥐고 있어 시작하지 않고 끝낼 때의 종료 코드. 런처는 이 코드면 끝내지 않고 60초 뒤 다시 시도한다(대기 감시자). */
+export const EXIT_ALREADY_RUNNING = 3;
+
 export interface Lock {
   release(): void;
 }

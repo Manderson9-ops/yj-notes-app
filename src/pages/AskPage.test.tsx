@@ -249,7 +249,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(box).toHaveTextContent("집 PC 응답이 없어요");
     expect(box).toHaveTextContent(/마지막 신호: .+ \(12시간 전\)/);
     expect(box).toHaveTextContent("질문은 저장돼 있어요.");
-    expect(box).toHaveTextContent("집 PC가 다시 연결되면 순서대로 답해요.");
+    expect(box).toHaveTextContent("집 PC가 다시 연결되고 차례가 되면 답해요.");
     expect(box).toHaveTextContent("기다린 시간 13시간");
     expect(screen.queryByText("집 PC가 켜지면 답변해요.")).toBeNull();
     expect(box.querySelector(".notice")).toHaveAttribute("data-tone", "warn");

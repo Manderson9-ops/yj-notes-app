@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { claudeArgs, createClaudeRunner, parseEnvelope } from "./claude.ts";
 import { parseGolden, savedLevel } from "./eval.ts";
 import { renderMarkdown, summarize, type EvalItem } from "./eval-stats.ts";
-import { acquireLock, LOCK_STALE_MS, lockOwner } from "./lock.ts";
+import { acquireLock, EXIT_ALREADY_RUNNING, LOCK_STALE_MS, lockOwner } from "./lock.ts";
 import { createLogger, sanitizeFields } from "./logger.ts";
 import {
   buildLauncherVbs,
@@ -200,6 +200,15 @@ describe("scheduler 생성물", () => {
         (l) => l.startsWith("'") && l.includes("2026-12-10 관측") && l.includes("RestartOnFailure"),
       ),
     ).toBe(true);
+  });
+  it("런처: 종료코드 3(already_running)은 기록하지 않고 끝내지도 않고 60초 뒤 다시 한다", () => {
+    const lines = buildLauncherVbs("C:\\n\\node.exe", "C:\\r\\worker.ts", "C:\\r").split("\r\n");
+    expect(EXIT_ALREADY_RUNNING).toBe(3);
+    const elseIf = lines.indexOf("ElseIf rc <> 3 Then");
+    expect(elseIf).toBeGreaterThan(-1);
+    expect(lines[elseIf + 1]).toBe('Note "rc=" & rc');
+    // 끝내는 줄은 rc = 0 하나뿐이다
+    expect(lines.filter((l) => l.includes("Exit Do"))).toEqual(["If rc = 0 Then Exit Do"]);
   });
   it("런처: node 를 띄우지 못하면(Run 오류) run_error 를 적고 rc=1 로 60초 뒤 다시 한다", () => {
     const lines = buildLauncherVbs("C:\\n\\node.exe", "C:\\r\\worker.ts", "C:\\r").split("\r\n");

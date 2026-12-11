@@ -43,7 +43,7 @@ import { MIRROR_FILE, readMirror, refreshMirror } from "./research-mirror.ts";
 import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import { createLogger, pruneLogs } from "./logger.ts";
-import { acquireLock, releaseIfOwn } from "./lock.ts";
+import { acquireLock, EXIT_ALREADY_RUNNING, releaseIfOwn } from "./lock.ts";
 import { loadEmergencyMd } from "./emergency.ts";
 import { expandQuery } from "./expand.ts";
 import { buildPack } from "./pack.ts";
@@ -350,6 +350,16 @@ async function dryRun(args: string[]): Promise<number> {
   return 0;
 }
 
+/** 오늘 로그에 already_running 줄이 이미 있는지(UTC 날짜 파일, 로거와 같은 기준). */
+export function alreadyLoggedToday(dir: string, now: Date = new Date()): boolean {
+  try {
+    const f = join(dir, `worker-${now.toISOString().slice(0, 10)}.log`);
+    return readFileSync(f, "utf8").includes('"event":"already_running"');
+  } catch {
+    return false;
+  }
+}
+
 export async function main(args: string[]): Promise<number> {
   if (flag(args, "--dry-run")) return await dryRun(args);
   const cfgFile = opt(args, "--config");
@@ -362,9 +372,10 @@ export async function main(args: string[]): Promise<number> {
   log("effort_env", { present: effortEnvPresent(), ...(rev ? { rev } : {}) });
   const lock = acquireLock(join(home, "worker.lock"));
   if (!lock) {
-    log("already_running");
+    // 대기 감시자(런처)가 60초마다 다시 오므로 같은 날 첫 번째만 남긴다
+    if (!alreadyLoggedToday(join(home, "logs"))) log("already_running");
     console.error("이미 실행 중인 워커가 있어요.");
-    return 0; // 작업 스케줄러가 재시작 루프를 돌지 않게 정상 종료
+    return EXIT_ALREADY_RUNNING;
   }
   const ac = new AbortController();
   const stop = () => {

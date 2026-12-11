@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askHome } from "./config.ts";
-import { lockOwner } from "./lock.ts";
+import { EXIT_ALREADY_RUNNING, lockOwner } from "./lock.ts";
 
 export const TASK_NAME = "YJ-AskWorker";
 
@@ -27,8 +27,8 @@ export function vbsQuote(s: string): string {
 export const LAUNCHER_LOG_MAX = 1_048_576;
 
 /**
- * wscript 로 node 를 창 없이 실행하는 런처(VBScript). 종료 코드 0(정상 종료·already_running)이면 끝내고,
- * 0 이 아니면(또는 node 를 띄우지 못하면) 60초 쉬고 다시 띄운다.
+ * wscript 로 node 를 창 없이 실행하는 런처(VBScript). 종료 코드 0(정상 종료)일 때만 끝내고,
+ * 그 밖(already_running 의 3 포함, node 를 띄우지 못함)이면 60초 쉬고 다시 띄운다. rc=3 은 기록하지 않는다(대기 감시자).
  * 한 번 돌 때마다 logs\launcher.log 에 「UTC시각Z rc=종료코드」(띄우기 실패는 run_error) 한 줄을 붙인다(기록이 실패해도 계속한다).
  * 시각은 레지스트리 ActiveTimeBias 로 UTC 를 맞추고(워커 로그와 같은 기준), 읽지 못하면 현지 시각 뒤에 L 을 붙인다.
  * 1MB 를 넘으면 launcher.old.log 로 바꿔 쓴다.
@@ -80,7 +80,7 @@ export function buildLauncherVbs(nodePath: string, scriptPath: string, cwd: stri
     "If failed <> 0 Then",
     'Note "run_error"',
     "rc = 1",
-    "Else",
+    `ElseIf rc <> ${String(EXIT_ALREADY_RUNNING)} Then`,
     'Note "rc=" & rc',
     "End If",
     "If rc = 0 Then Exit Do",
