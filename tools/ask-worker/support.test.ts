@@ -141,6 +141,17 @@ describe("scheduler 생성물", () => {
     expect(xml).toContain("wscript.exe");
     expect(xml).not.toContain("HighestAvailable");
   });
+  it("런처: 종료코드 0 이면 끝내고, 아니면 60초 쉬고 다시 띄운다", () => {
+    const lines = buildLauncherVbs("C:\\n\\node.exe", "C:\\r\\worker.ts", "C:\\r").split("\r\n");
+    const at = (s: string) => lines.findIndex((l) => l.startsWith(s));
+    expect(at("Do")).toBeGreaterThan(-1);
+    expect(at("rc = sh.Run(")).toBeGreaterThan(at("Do"));
+    expect(at("If rc = 0 Then Exit Do")).toBeGreaterThan(at("rc = sh.Run("));
+    expect(at("WScript.Sleep 60000")).toBeGreaterThan(at("If rc = 0 Then Exit Do"));
+    expect(at("Loop")).toBeGreaterThan(at("WScript.Sleep 60000"));
+    expect(at("WScript.Quit rc")).toBeGreaterThan(at("Loop"));
+    expect(lines.some((l) => l.startsWith("'") && l.includes("RestartOnFailure"))).toBe(true);
+  });
   it("XML·VBS 이스케이프", () => {
     expect(xmlEscape(`a&b<c>"d"`)).toBe("a&amp;b&lt;c&gt;&quot;d&quot;");
     const vbs = buildLauncherVbs(
@@ -151,7 +162,6 @@ describe("scheduler 생성물", () => {
     expect(vbs).toContain(
       String.raw`rc = sh.Run("""C:\Program Files\nodejs\node.exe"" ""C:\r p\worker.ts""", 0, True)`,
     );
-    expect(vbs).toContain("WScript.Quit rc");
     expect(utf16le("a").subarray(0, 2)).toEqual(Buffer.from([0xff, 0xfe]));
   });
 });

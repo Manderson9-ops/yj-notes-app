@@ -448,13 +448,38 @@ export async function main(args: string[]): Promise<number> {
   }
 }
 
+const WHERE_RE = /^\s*at\s.*tools[\\/]ask-worker[\\/]([^\\/:()\s]+):(\d+)/m;
+
+/** 치명 오류에서 로그에 남길 것: 종류·코드·tools/ask-worker 안의 첫 프레임(파일명:줄). message·stack 전체는 버린다. */
+export function fatalFields(e: unknown): { kind: string; code?: string; where?: string } {
+  const o = typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {};
+  // 프레임(「at …」 줄)에서만 찾는다: 첫 줄의 message 글자는 보지 않는다
+  const where = typeof o.stack === "string" ? WHERE_RE.exec(o.stack) : null;
+  return {
+    kind: typeof o.name === "string" && o.name !== "" ? o.name : "unknown",
+    ...(typeof o.code === "string" ? { code: o.code } : {}),
+    ...(where ? { where: `${where[1] ?? ""}:${where[2] ?? ""}` } : {}),
+  };
+}
+
+/** 종료 전에 「fatal」 한 줄을 남긴다. 기록이 실패해도 던지지 않는다(종료코드 1 은 호출한 쪽이 지킨다). */
+export function logFatal(e: unknown): void {
+  try {
+    createLogger(join(askHome(), "logs"))("fatal", fatalFields(e));
+  } catch {
+    // 로그 실패가 종료를 막지 않게 한다
+  }
+}
+
+function dieFatal(e: unknown): never {
+  logFatal(e);
+  // 메시지에는 경로·설정 안내만 담긴다(질문·토큰 없음)
+  console.error(e instanceof Error ? e.message : "워커 오류");
+  process.exit(1);
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main(process.argv.slice(2)).then(
-    (code) => process.exit(code),
-    (e: unknown) => {
-      // 메시지에는 경로·설정 안내만 담긴다(질문·토큰 없음)
-      console.error(e instanceof Error ? e.message : "워커 오류");
-      process.exit(1);
-    },
-  );
+  process.on("uncaughtException", dieFatal);
+  process.on("unhandledRejection", dieFatal);
+  main(process.argv.slice(2)).then((code) => process.exit(code), dieFatal);
 }

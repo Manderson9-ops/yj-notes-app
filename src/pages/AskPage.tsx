@@ -10,10 +10,11 @@ import { Screen } from "../components/Screen";
 import { ApiError } from "../lib/api";
 import { useAskList, useCreateAsk } from "../lib/ask/api";
 import { COPY } from "../lib/ask/copy";
-import { STATUS_LABEL, whenKo } from "../lib/ask/format";
+import { lastSeenLine, STATUS_LABEL, whenKo } from "../lib/ask/format";
 import { RECORDERS, getDefaultRecorder, setDefaultRecorder } from "../lib/logs/ids";
 import * as MC from "../lib/motionCopy";
 import { useOverview } from "../lib/notesApi";
+import { useNow } from "../lib/useNow";
 import { detectRedFlag } from "../../server/ask/redflags";
 import "../styles/notes.css";
 import "../styles/ask.css";
@@ -30,6 +31,12 @@ function draftOf(state: unknown): string {
 /** 질문을 지우고 넘어온 화면이면 결과 한 줄을 보인다(T-MO1 M36-22). */
 const deletedOf = (state: unknown): boolean =>
   typeof state === "object" && state !== null && "deleted" in state && state.deleted === true;
+
+/** 꺼짐 안내의 「마지막 신호 …」 한 줄(30초마다 「n시간 전」을 다시 센다). */
+function OffSeen({ seenAt }: { seenAt: string }) {
+  const now = useNow(30_000);
+  return <span data-testid="ask-off-seen">{lastSeenLine(seenAt, now)}</span>;
+}
 
 export default function AskPage() {
   const navigate = useNavigate();
@@ -77,6 +84,12 @@ export default function AskPage() {
       {worker && !worker.online && (
         <Notice tone="info">
           <span>{COPY.off1}</span> <span>{COPY.off2}</span>
+          {worker.seenAt !== null && (
+            <>
+              <br />
+              <OffSeen seenAt={worker.seenAt} />
+            </>
+          )}
         </Notice>
       )}
 

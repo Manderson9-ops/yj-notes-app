@@ -31,6 +31,7 @@ describe("DesignPreview", () => {
       "알림장 검색",
       "자료",
       "물어보기",
+      "집 PC 상태",
       "대화",
       "앱 의견",
       "안내 상자",
@@ -43,8 +44,9 @@ describe("DesignPreview", () => {
 
   it("has four notices, a serious checkup card, and highlighted matches", () => {
     const { container } = renderPreview();
-    // 안내 상자 4개 + 물어보기의 위급 경고 카드 1개 + 대화 시안의 카드 갱신·한도 안내 2개 + 상태 표시의 지운 결과 한 줄 1개
-    expect(container.querySelectorAll(".notice")).toHaveLength(8);
+    // 안내 상자 4개 + 물어보기의 위급 경고 카드 1개 + 집 PC 상태 시안의 경고 상자 2개(대기·꺼짐, 작업 중·꺼짐)
+    // + 대화 시안의 카드 갱신·한도 안내 2개 + 상태 표시의 지운 결과 한 줄 1개
+    expect(container.querySelectorAll(".notice")).toHaveLength(10);
     expect(container.querySelector('.card[data-tone="serious"]')).not.toBeNull();
     expect(container.querySelectorAll("mark").length).toBeGreaterThanOrEqual(2);
   });

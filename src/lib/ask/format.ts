@@ -32,7 +32,7 @@ export function stepIndex(status: AskStatusValue): number {
 
 /** 지금 상태를 한 줄로(aria-live 로 읽힌다). */
 export const STATUS_LINE: Record<AskStatusValue, string> = {
-  pending: "질문을 받았어요. 집 PC가 곧 집어요.",
+  pending: "질문을 받았어요.",
   claimed: "집 PC가 질문을 받았어요.",
   answering: "답을 쓰는 중이에요.",
   reviewing: "쓴 답을 검토하는 중이에요.",
@@ -52,6 +52,44 @@ export function whenKo(iso: string): string {
   }).format(t);
   return `${formatShortKo(date)} ${timeKo(hm)}`;
 }
+
+/** 지난 시간을 「45초」「12분」「3시간 5분」「2일 4시간」로(내림). 음수(시계 차이)는 0초. */
+export function durationKo(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${String(s)}초`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${String(m)}분`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 === 0 ? `${String(h)}시간` : `${String(h)}시간 ${String(m % 60)}분`;
+  const d = Math.floor(h / 24);
+  return h % 24 === 0 ? `${String(d)}일` : `${String(d)}일 ${String(h % 24)}시간`;
+}
+
+/** ISO 시각이 nowMs 보다 얼마나 전인지(밀리초). 읽을 수 없는 시각이면 null. */
+export function elapsedMs(iso: string | null, nowMs: number): number | null {
+  if (iso === null) return null;
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? null : nowMs - t;
+}
+
+/** 「기다린 시간 12분」 */
+export const waitedLine = (ms: number): string => `기다린 시간 ${durationKo(ms)}`;
+/** 「작성 시작 3분 전」 */
+export const startedLine = (ms: number): string => `작성 시작 ${durationKo(ms)} 전`;
+/** 「보통 약 3분 걸려요」(API 중앙값을 분으로 반올림, 1분 아래는 1분) */
+export const usualLine = (medianMs: number): string =>
+  `보통 약 ${String(Math.max(1, Math.round(medianMs / 60_000)))}분 걸려요`;
+/** 「마지막 진행 신호 20초 전」 */
+export const progressLine = (ms: number): string => `마지막 진행 신호 ${durationKo(ms)} 전`;
+/** 「마지막 신호: 12월 10일 (목) 오후 11:45 (12시간 전)」, 신호가 없으면 「아직 신호가 없어요」 */
+export function lastSeenLine(seenAt: string | null, nowMs: number): string {
+  const ms = elapsedMs(seenAt, nowMs);
+  if (seenAt === null || ms === null) return "아직 신호가 없어요";
+  return `마지막 신호: ${whenKo(seenAt)} (${durationKo(ms)} 전)`;
+}
+/** 「5초 전 확인 · 5초마다 새로 봐요」 */
+export const checkedLine = (ms: number, everySec: number): string =>
+  `${durationKo(ms)} 전 확인 · ${String(everySec)}초마다 새로 봐요`;
 
 /** 받침이 있으면 이, 없으면 가(이름 뒤 주격 조사). 한글이 아니면 「가」. */
 export function subjectParticle(name: string): "이" | "가" {

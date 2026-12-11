@@ -5,6 +5,7 @@ import { LevelBadge } from "../components/ask/LevelBadge";
 import { TurnBubble } from "../components/ask/ChatBubble";
 import { ChatInput } from "../components/ask/ChatInput";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
+import { WorkerStatus } from "../components/ask/WorkerStatus";
 import { ChangeNum, NewDot, ResultLine, Skeleton, Stepper } from "../components/motion";
 import { Chip } from "../components/Chip";
 import { CheckIcon } from "../components/icons";
@@ -20,6 +21,7 @@ import { ThemePicker } from "../components/ThemePicker";
 import "../styles/ask.css";
 import type { CSSProperties } from "react";
 import { previewAnswer } from "./previewAnswer";
+import { PREVIEW_NOW, previewWorkerCases } from "./previewWorker";
 import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
 
 // S91 디자인 미리보기. 합성 자료만 쓴다: 이름은 테스트아이·교사A·친구A, 날짜는 2020-01-15 근처.
@@ -182,6 +184,23 @@ export function DesignPreview() {
             answer={previewAnswer(5, "방법을 바꿔 보며 1주 적어 봐요 (예시)")}
           />
           <AnswerCard level={10} answer={previewAnswer(10, "지금 바로 연락이 필요해요 (예시)")} />
+        </div>
+      </section>
+
+      <section aria-labelledby="pv-ws">
+        <h2 id="pv-ws">집 PC 상태</h2>
+        <div className="card-stack">
+          {previewWorkerCases(PREVIEW_NOW).map((c) => (
+            <div key={c.name}>
+              <p className="meta">{c.name} (예시)</p>
+              <WorkerStatus
+                detail={c.detail}
+                medianTotalMs={180_000}
+                checkedAt={PREVIEW_NOW}
+                nowMs={PREVIEW_NOW}
+              />
+            </div>
+          ))}
         </div>
       </section>
 

@@ -40,6 +40,7 @@ const NAMES: Readonly<Record<string, string>> = {
   "ask-detail.vote": "도움 투표 영역",
   "ask-detail.vote.down": "도움 안 됐어요 칩",
   "ask-detail.vote.up": "도움 됐어요 칩",
+  "ask-detail.worker": "집 PC 상태 영역",
   "ask.body": "질문 입력칸",
   "ask.empty": "질문 없음 안내",
   "ask.more": "질문 더 보기",

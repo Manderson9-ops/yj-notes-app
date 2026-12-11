@@ -545,6 +545,61 @@ describe("workerOnline — 리스가 살아 있는 작업도 온라인", () => {
   });
 });
 
+describe("GET /api/ask/:id — 워커 상태 필드(T-WS1)", () => {
+  interface Ws {
+    status: string;
+    workerOnline: boolean;
+    workerSeenAt: string | null;
+    claimedAt: string | null;
+    waitSince: string;
+    progressAt: string;
+    question: { createdAt: string };
+  }
+  const ws = async (id: number): Promise<Ws> =>
+    (await call("GET", `/api/ask/${String(id)}`)).json<Ws>();
+  const iso = (): string => new Date(h.clock.t).toISOString();
+
+  it("접수: 워커 신호·claim 이 없으면 null, waitSince 는 질문 시각", async () => {
+    const id = (await (await ask("합성 질문")).json<{ id: number }>()).id;
+    const d = await ws(id);
+    expect(d.status).toBe("pending");
+    expect(d).toMatchObject({ workerSeenAt: null, claimedAt: null, workerOnline: false });
+    expect(d.waitSince).toBe(d.question.createdAt);
+    expect(d.progressAt).toBe(d.question.createdAt);
+  });
+
+  it("claim 하면 claimedAt·workerSeenAt 이 생기고, 진행 보고가 progressAt 을 갱신한다", async () => {
+    const id = (await (await ask("합성 질문")).json<{ id: number }>()).id;
+    h.clock.t += 5_000;
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const claimed = iso();
+    const a = await ws(id);
+    expect(a).toMatchObject({ status: "claimed", claimedAt: claimed, progressAt: claimed });
+    expect(a.workerSeenAt).toBe(claimed);
+    h.clock.t += 60_000;
+    const r = await workerCall(h, "POST", `/api/worker/ask/${String(id)}/progress`, {
+      status: "answering",
+    });
+    expect(r.status).toBe(204);
+    const b = await ws(id);
+    expect(b).toMatchObject({ status: "answering", claimedAt: claimed, progressAt: iso() });
+    expect(b.workerOnline).toBe(true);
+  });
+
+  it("다시 답변이면 waitSince 가 reask_at 으로 바뀌고, 워커가 사라지면 seenAt 만 남는다", async () => {
+    const id = await doneQuestion();
+    const seen = (await ws(id)).workerSeenAt;
+    expect(seen).not.toBeNull();
+    h.clock.t += 3 * 3_600_000; // 3시간 뒤: seen 이 낡았다
+    sql("UPDATE ask_question SET reask_at = ?, reask_count = 1, status = 'pending'", iso());
+    const d = await ws(id);
+    expect(d.waitSince).toBe(iso());
+    expect(d.waitSince).not.toBe(d.question.createdAt);
+    expect(d.workerOnline).toBe(false);
+    expect(d.workerSeenAt).toBe(seen);
+  });
+});
+
 describe("GET /api/overview — 대화 반영", () => {
   interface Ov {
     ask: { pending: number; redUnhandled: number; medianTotalMs7d: number | null };

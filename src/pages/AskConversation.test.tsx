@@ -167,7 +167,7 @@ describe("말풍선", () => {
 
   it("짧은 답을 만드는 중이면 진행 단계 문장이 말풍선 안에 보인다(pending·answering·reviewing)", async () => {
     const cases = [
-      ["pending", "질문을 받았어요. 집 PC가 곧 집어요."],
+      ["pending", "질문을 받았어요."],
       ["answering", "답을 쓰는 중이에요."],
       ["reviewing", "쓴 답을 검토하는 중이에요."],
     ] as const;

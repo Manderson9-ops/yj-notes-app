@@ -201,6 +201,18 @@ describe("AskPage (S50 입력·목록)", () => {
     routes["GET /overview"] = () => json(200, overview(false));
     renderAt("/ask");
     expect(await screen.findByText("집 PC가 꺼져 있어요.")).toBeInTheDocument();
+    expect(screen.queryByTestId("ask-off-seen")).toBeNull(); // 신호 기록이 없으면 줄을 더하지 않는다
+  });
+
+  it("꺼짐 안내에 마지막 신호 한 줄(overview worker.seenAt)", async () => {
+    const o = overview(false);
+    const seenAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    routes["GET /overview"] = () =>
+      json(200, { ...o, ask: { ...o.ask, worker: { online: false, seenAt } } });
+    renderAt("/ask");
+    expect(await screen.findByTestId("ask-off-seen")).toHaveTextContent(
+      /^마지막 신호: .+ \(3시간 전\)$/,
+    );
   });
 });
 
@@ -220,20 +232,110 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(await screen.findByText("합성 질문 본문")).toBeInTheDocument();
     const steps = screen.getByRole("list", { name: "진행 단계" });
     expect(steps.querySelector("[aria-current='step']")?.textContent).toContain("접수");
-    expect(screen.getByText("질문을 받았어요. 집 PC가 곧 집어요.")).toHaveAttribute(
-      "aria-live",
-      "polite",
-    );
+    expect(screen.getByText("질문을 받았어요.")).toHaveAttribute("aria-live", "polite");
     expect(await screen.findByText("합성 알림장 발췌")).toBeInTheDocument();
     expect(screen.getByText("합성 자료 제목")).toBeInTheDocument();
     expect(screen.queryByText("답변")).toBeNull();
   });
 
-  it("집 PC 가 꺼져 있고 대기 중이면 「집 PC가 켜지면 답변해요」", async () => {
-    routes["GET /overview"] = () => json(200, overview(false));
+  it("대기 + 집 PC 꺼짐(상세의 workerOnline 기준): 경고 상자에 마지막 신호·저장 안내·기다린 시간", async () => {
+    const seenAt = new Date(Date.now() - 12 * 3_600_000).toISOString();
+    const waitSince = new Date(Date.now() - 13 * 3_600_000).toISOString();
+    routes["GET /overview"] = () => json(200, overview(true)); // 목록용 값이 켜짐이어도 상세 값을 따른다
+    routes["GET /ask/7"] = () =>
+      json(200, detail("pending", { workerOnline: false, workerSeenAt: seenAt, waitSince }));
+    renderAt("/ask/7");
+    const box = await screen.findByTestId("ask-worker-status");
+    expect(box).toHaveTextContent("집 PC 응답이 없어요");
+    expect(box).toHaveTextContent(/마지막 신호: .+ \(12시간 전\)/);
+    expect(box).toHaveTextContent("질문은 저장돼 있어요.");
+    expect(box).toHaveTextContent("집 PC가 다시 연결되면 순서대로 답해요.");
+    expect(box).toHaveTextContent("기다린 시간 13시간");
+    expect(screen.queryByText("집 PC가 켜지면 답변해요.")).toBeNull();
+    expect(box.querySelector(".notice")).toHaveAttribute("data-tone", "warn");
+  });
+
+  it("대기 + 집 PC 켜짐: 켜져 있다는 안내와 기다린 시간(API 시각으로 계산)", async () => {
+    routes["GET /overview"] = () => json(200, overview(false)); // 목록용 값이 꺼짐이어도 상세 값을 따른다
+    routes["GET /ask/7"] = () =>
+      json(
+        200,
+        detail("pending", {
+          workerOnline: true,
+          waitSince: new Date(Date.now() - 4 * 60_000).toISOString(),
+        }),
+      );
+    renderAt("/ask/7");
+    const box = await screen.findByTestId("ask-worker-status");
+    expect(box).toHaveTextContent("집 PC가 켜져 있어요. 곧 질문을 가져가요.");
+    expect(box).toHaveTextContent("기다린 시간 4분");
+    expect(box.querySelector(".notice")).toBeNull();
+  });
+
+  it("신호가 한 번도 없으면 「아직 신호가 없어요」", async () => {
+    routes["GET /ask/7"] = () =>
+      json(200, detail("pending", { workerOnline: false, workerSeenAt: null }));
+    renderAt("/ask/7");
+    expect(await screen.findByTestId("ask-worker-status")).toHaveTextContent("아직 신호가 없어요");
+  });
+
+  it("작업 중: 작성 시작 경과·보통 걸리는 시간(overview)·마지막 진행 신호, 꺼짐이면 끊김 경고", async () => {
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    routes["GET /overview"] = () => {
+      const o = overview(true);
+      return json(200, { ...o, ask: { ...o.ask, medianTotalMs7d: 180_000 } });
+    };
+    routes["GET /ask/7"] = () =>
+      json(
+        200,
+        detail("answering", {
+          workerOnline: true,
+          claimedAt: ago(5 * 60_000),
+          progressAt: ago(20_000),
+        }),
+      );
+    renderAt("/ask/7");
+    const box = await screen.findByTestId("ask-worker-status");
+    expect(box).toHaveTextContent("작성 시작 5분 전");
+    await waitFor(() => {
+      expect(box).toHaveTextContent("보통 약 3분 걸려요");
+    });
+    expect(box).toHaveTextContent(/마지막 진행 신호 \d+초 전/);
+    expect(box.querySelector(".notice")).toBeNull();
+  });
+
+  it("작업 중 + 꺼짐: 「집 PC 신호가 끊겼어요 · 다시 연결되면 이어서 처리해요」", async () => {
+    routes["GET /ask/7"] = () =>
+      json(
+        200,
+        detail("reviewing", {
+          workerOnline: false,
+          claimedAt: new Date(Date.now() - 60_000).toISOString(),
+        }),
+      );
+    renderAt("/ask/7");
+    const box = await screen.findByTestId("ask-worker-status");
+    expect(box.querySelector(".notice")).toHaveTextContent(
+      "집 PC 신호가 끊겼어요 · 다시 연결되면 이어서 처리해요",
+    );
+    expect(box).not.toHaveTextContent("보통 약"); // 중앙값 없음(overview 값 null)
+  });
+
+  it("맨 아래 「n초 전 확인 · 5초마다 새로 봐요」, 진행 줄 말고는 aria-live 가 없다", async () => {
     routes["GET /ask/7"] = () => json(200, detail("pending"));
     renderAt("/ask/7");
-    expect(await screen.findByText("집 PC가 켜지면 답변해요.")).toBeInTheDocument();
+    const box = await screen.findByTestId("ask-worker-status");
+    expect(within(box).getByTestId("ask-checked")).toHaveTextContent(
+      /^\d+초 전 확인 · 5초마다 새로 봐요$/,
+    );
+    expect(box.querySelector("[aria-live], [role='status'], [role='alert']")).toBeNull();
+  });
+
+  it("끝난 질문·실패한 질문에는 상태 구역이 없다", async () => {
+    routes["GET /ask/7"] = () => json(200, detail("failed"));
+    renderAt("/ask/7");
+    await screen.findByText("답을 만들지 못한 질문이에요.");
+    expect(screen.queryByTestId("ask-worker-status")).toBeNull();
   });
 
   it("작성 중·검토 중 상태가 현재 단계로 표시된다", async () => {

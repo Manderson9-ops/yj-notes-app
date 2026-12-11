@@ -1,5 +1,5 @@
 // Windows 작업 스케줄러 등록 (관리자 권한 불필요: 현재 사용자의 로그온 트리거, 최소 권한).
-// 창은 wscript 런처(숨김)로 띄우고, 비정상 종료 시 1분 후 재시작(RestartOnFailure)한다.
+// 창은 wscript 런처(숨김)로 띄우고, 비정상 종료 시 런처가 60초 뒤 다시 띄운다(RestartOnFailure 는 시작 실패용으로만 둔다).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,13 +22,21 @@ export function vbsQuote(s: string): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-/** wscript 로 node 를 창 없이 실행하고 종료 코드를 그대로 돌려주는 런처(VBScript). */
+/**
+ * wscript 로 node 를 창 없이 실행하는 런처(VBScript). 종료 코드 0(정상 종료·already_running)이면 끝내고,
+ * 0 이 아니면 60초 쉬고 다시 띄운다.
+ */
 export function buildLauncherVbs(nodePath: string, scriptPath: string, cwd: string): string {
   const cmd = `"${nodePath}" "${scriptPath}"`;
   return [
     'Set sh = CreateObject("WScript.Shell")',
     `sh.CurrentDirectory = ${vbsQuote(cwd)}`,
+    "' 작업 스케줄러의 RestartOnFailure 는 작업 시작 실패에만 걸리고 프로세스의 0 아닌 종료코드에는 걸리지 않아, 재시작은 이 루프가 한다.",
+    "Do",
     `rc = sh.Run(${vbsQuote(cmd)}, 0, True)`,
+    "If rc = 0 Then Exit Do",
+    "WScript.Sleep 60000",
+    "Loop",
     "WScript.Quit rc",
     "",
   ].join("\r\n");
