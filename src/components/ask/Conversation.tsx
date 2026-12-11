@@ -26,6 +26,18 @@ export function turnErrorLine(e: unknown): string {
   return COPY.sendFail;
 }
 
+// 꺼짐 안내: 마지막 신호의 「n시간 전」을 이 안내만 30초마다 다시 센다(대화 전체가 다시 그려지지 않게)
+function OfflineNote({ seenAt }: { seenAt: string | null }) {
+  const now = useNow(30_000);
+  return (
+    <Notice tone="info">
+      <span data-testid="ask-chat-offline">{COPY.chatOffline}</span>
+      <br />
+      <span data-testid="ask-chat-seen">{lastSeenLine(seenAt, now)}</span>
+    </Notice>
+  );
+}
+
 /**
  * 답 카드 아래의 대화: 말풍선 목록 + 입력창. 질문이 끝나(done) 있을 때만 쓴다.
  * 한도(10번)를 넘으면 입력창 대신 「새 질문으로 이어가기」(원 질문 링크가 들어간 초안으로 /ask 이동).
@@ -40,7 +52,6 @@ export function Conversation({
   const id = detail.question.id;
   const navigate = useNavigate();
   const send = useAskTurn(id);
-  const now = useNow(30_000);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
   const red = detectRedFlag(text).redFlag;
@@ -88,13 +99,7 @@ export function Conversation({
       <p className="meta" data-testid="ask-turn-count">
         {turnCountLine(detail.turnsUsed, ASK_TURN_MAX)}
       </p>
-      {!detail.workerOnline && (
-        <Notice tone="info">
-          <span data-testid="ask-chat-offline">{COPY.chatOffline}</span>
-          <br />
-          <span data-testid="ask-chat-seen">{lastSeenLine(detail.workerSeenAt, now)}</span>
-        </Notice>
-      )}
+      {!detail.workerOnline && <OfflineNote seenAt={detail.workerSeenAt} />}
       {detail.turns.length === 0 ? (
         <p className="muted">{COPY.chatEmpty}</p>
       ) : (

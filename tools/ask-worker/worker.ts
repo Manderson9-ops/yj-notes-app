@@ -467,7 +467,7 @@ export function fatalFields(e: unknown): { kind: string; code?: string; where?: 
   };
 }
 
-/** 코드 버전: 저장소 HEAD 앞 7자. git 을 읽을 수 없으면 undefined(시작 로그에서 뺀다). */
+/** 코드 버전: 저장소 HEAD 앞 7자(겹치면 git 이 더 길게, 최대 12자). git 을 읽을 수 없으면 undefined(시작 로그에서 뺀다). */
 export function codeRev(root: string = REPO_ROOT): string | undefined {
   try {
     const r = spawnSync("git", ["rev-parse", "--short=7", "HEAD"], {
@@ -477,7 +477,7 @@ export function codeRev(root: string = REPO_ROOT): string | undefined {
       windowsHide: true,
     });
     const rev = r.status === 0 ? r.stdout.trim() : "";
-    return /^[0-9a-f]{7}$/.test(rev) ? rev : undefined;
+    return /^[0-9a-f]{7,12}$/.test(rev) ? rev : undefined;
   } catch {
     return undefined;
   }
@@ -486,7 +486,11 @@ export function codeRev(root: string = REPO_ROOT): string | undefined {
 /** 종료 전에 「fatal」 한 줄을 남긴다. 기록이 실패해도 던지지 않는다(종료코드 1 은 호출한 쪽이 지킨다). */
 export function logFatal(e: unknown): void {
   try {
-    createLogger(join(askHome(), "logs"))("fatal", fatalFields(e));
+    const rev = codeRev();
+    createLogger(join(askHome(), "logs"))("fatal", {
+      ...fatalFields(e),
+      ...(rev ? { rev } : {}),
+    });
   } catch {
     // 로그 실패가 종료를 막지 않게 한다
   }
@@ -510,8 +514,8 @@ function dieUncaught(e: unknown): never {
   process.exit(1);
 }
 
-/** main 이 던진 설정 오류: 메시지에는 경로·설정 안내만 담겨 그대로 보여 준다. */
-function dieConfig(e: unknown): never {
+/** main 이 거부한 오류(설정 오류 등): 메시지를 콘솔에 그대로 찍는다(숨김 런처에서는 버려진다). */
+function dieMain(e: unknown): never {
   fatalCleanup(e);
   console.error(e instanceof Error ? e.message : "워커 오류");
   process.exit(1);
@@ -520,5 +524,5 @@ function dieConfig(e: unknown): never {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   process.on("uncaughtException", dieUncaught);
   process.on("unhandledRejection", dieUncaught);
-  main(process.argv.slice(2)).then((code) => process.exit(code), dieConfig);
+  main(process.argv.slice(2)).then((code) => process.exit(code), dieMain);
 }

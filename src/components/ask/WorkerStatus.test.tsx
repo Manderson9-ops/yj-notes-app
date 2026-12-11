@@ -53,13 +53,14 @@ describe("WorkerStatus 시간 흐름", () => {
     expect(screen.getByText("집 PC 마지막 응답 15초 전")).toBeInTheDocument();
   });
 
-  it("옛 서버 응답(시각 필드 null)이면 시간 줄을 그리지 않고 켜짐 안내만", () => {
+  it("옛 서버 응답(시각 필드 null)이면 시간 줄을 그리지 않고 켜짐 안내와 확인 줄만", () => {
+    // 옛 서버라도 상세를 받았으니 dataUpdatedAt 은 0 보다 크다
     render(
-      <WorkerStatus detail={detail({ waitSince: null })} medianTotalMs={null} checkedAt={0} />,
+      <WorkerStatus detail={detail({ waitSince: null })} medianTotalMs={null} checkedAt={T0} />,
     );
     expect(screen.getByText("집 PC가 켜져 있어요. 차례가 되면 가져가요.")).toBeInTheDocument();
     expect(screen.queryByText(/기다린 시간/)).toBeNull();
-    expect(screen.queryByTestId("ask-checked")).toBeNull();
+    expect(screen.getByTestId("ask-checked")).toBeInTheDocument();
   });
 
   it("nowMs 를 주면 시간이 흘러도 그 시각에 고정된다(S91 미리보기)", () => {

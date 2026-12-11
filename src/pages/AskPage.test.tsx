@@ -304,20 +304,21 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(box.querySelector(".notice")).toBeNull();
   });
 
-  it("작업 중 + 꺼짐: 「집 PC 신호가 끊겼어요 · 다시 연결되면 이어서 처리해요」", async () => {
+  it("작업 중 + 꺼짐: 「집 PC 신호가 끊겼어요 · 다시 연결되면 다시 시도해요」와 마지막 신호 줄", async () => {
     routes["GET /ask/7"] = () =>
       json(
         200,
         detail("reviewing", {
           workerOnline: false,
+          workerSeenAt: "2020-01-15T05:00:00.000Z",
           claimedAt: new Date(Date.now() - 60_000).toISOString(),
         }),
       );
     renderAt("/ask/7");
     const box = await screen.findByTestId("ask-worker-status");
-    expect(box.querySelector(".notice")).toHaveTextContent(
-      "집 PC 신호가 끊겼어요 · 다시 연결되면 이어서 처리해요",
-    );
+    const warn = box.querySelector(".notice");
+    expect(warn).toHaveTextContent("집 PC 신호가 끊겼어요 · 다시 연결되면 다시 시도해요");
+    expect(warn).toHaveTextContent(/마지막 신호: .+ 전\)/);
     expect(box).not.toHaveTextContent("보통 약"); // 중앙값 없음(overview 값 null)
   });
 
@@ -336,6 +337,18 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     renderAt("/ask/7");
     await screen.findByText("답을 만들지 못한 질문이에요.");
     expect(screen.queryByTestId("ask-worker-status")).toBeNull();
+  });
+
+  it("끝난 질문(done)에도 상태 구역이 없다", async () => {
+    routes["GET /ask/7"] = () =>
+      json(
+        200,
+        detail("done", { answer: { level: 5, answer: ANSWER, createdAt: "x", totalMs: 1 } }),
+      );
+    renderAt("/ask/7");
+    await screen.findByRole("article", { name: "답변" });
+    expect(screen.queryByTestId("ask-worker-status")).toBeNull();
+    expect(screen.queryByTestId("ask-checked")).toBeNull();
   });
 
   it("작성 중·검토 중 상태가 현재 단계로 표시된다", async () => {

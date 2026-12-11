@@ -57,7 +57,13 @@ export function WorkerStatus({
         </Notice>
       )}
       {waiting && online && <p className="ask-ws-lead">{COPY.wsOn}</p>}
-      {!waiting && !online && <Notice tone="warn">{COPY.wsCut}</Notice>}
+      {!waiting && !online && (
+        <Notice tone="warn">
+          {COPY.wsCut}
+          <br />
+          {lastSeenLine(detail.workerSeenAt, now)}
+        </Notice>
+      )}
       {rows.length > 0 && (
         <ul className="ask-ws-list">
           {rows.map((s, i) => (

@@ -105,8 +105,8 @@ npm run ask-worker:uninstall
 설치는 관리자 권한이 필요 없다(현재 사용자, 최소 권한, 로그온 트리거). `wscript` 런처(`%USERPROFILE%\.yj-ask\run-worker.vbs`)가
 창 없이 node 를 실행하는 반복문이다(T-WS1): 종료 코드 0(정상 종료·`already_running`)이면 끝내고, 0 이 아니면 60초 쉬고 node 를 다시 띄운다.
 작업 XML 의 `RestartOnFailure`(1분·999회)는 그대로 두지만, 2026-12-10 관측: 워커가 종료 코드 1 로 죽은 뒤 다음 로그온까지 다시 시작되지 않았다. 그래서 재시작은 런처 반복문이 맡는다.
-런처는 node 가 끝날 때마다 `%USERPROFILE%\.yj-ask\logs\launcher.log` 에 한 줄 `현지시각 rc=종료코드`(예 `2026-12-11T09:30:05 rc=1`)를 붙인다(쓰지 못해도 반복은 계속한다). 읽는 법: 줄이 한 번도 없으면 런처가 새 판이 아니거나 node 가 아직 한 번도 끝나지 않은 것, `rc=0` 이 마지막이면 정상 종료·`already_running` 으로 런처도 끝난 것, `rc=1` 이 60초 간격으로 쌓이면 워커가 시작하자마자 죽는 중이다(아래 「같은 `fatal` 줄이 60초마다 쌓이면」).
-단일 인스턴스 잠금(`%USERPROFILE%\.yj-ask\worker.lock`)이 있어 중복 실행되지 않는다. 처리되지 않은 예외로 종료할 때도 워커가 자기 pid 가 든 잠금은 지우고 끝난다(pid 재사용으로 새 워커가 `already_running`(종료 코드 0)으로 끝나 런처까지 끝나는 일을 막는다).
+런처는 node 가 끝날 때마다 `%USERPROFILE%\.yj-ask\logs\launcher.log` 에 한 줄 `UTC시각Z rc=종료코드`(예 `2026-12-11T00:30:05Z rc=1`, 워커 로그와 같은 UTC 기준)를 붙인다. node 를 아예 띄우지 못하면(`node` 경로 없음 등) `rc=` 대신 `run_error` 를 적고 60초 뒤 다시 시도한다. 시각은 레지스트리 `ActiveTimeBias` 로 맞추고 읽지 못하면 현지 시각 뒤에 `Z` 대신 `L` 이 붙는다. 1MB 를 넘으면 `launcher.old.log` 로 바꿔 쓴다. 쓰지 못해도 반복은 계속한다. 읽는 법: 줄이 한 번도 없으면 런처가 새 판이 아니거나 node 가 아직 한 번도 끝나지 않은 것, `rc=0` 이 마지막이면 정상 종료·`already_running` 으로 런처도 끝난 것, `rc=1` 이 60초 간격으로 쌓이면 워커가 시작하자마자 죽는 중이다(아래 「시작 직후 반복 종료」). `run_error` 가 쌓이면 런처가 `node` 를 못 찾는 것이다(`ask-worker:install` 을 다시 실행하면 지금 node 경로로 다시 쓴다).
+단일 인스턴스 잠금(`%USERPROFILE%\.yj-ask\worker.lock`)이 있어 중복 실행되지 않는다. 잠금을 쥔 동안 워커가 30초마다 잠금 파일의 mtime 을 갱신하고(생존 신호, 처리 중에도), 새 워커는 pid 가 살아 있어도 mtime 이 120초보다 오래면 낡은 잠금으로 보고 가져간다(상수 `LOCK_BEAT_MS`·`LOCK_STALE_MS`, `lock.ts`). `taskkill /F`·재부팅·메모리 부족처럼 JS 를 거치지 않고 죽어 잠금이 남고 그 pid 를 다른 프로세스가 쓰게 돼도 새 워커가 `already_running`(종료 코드 0)으로 끝나 런처까지 끝나는 일이 없다. 처리되지 않은 예외로 종료할 때는 워커가 자기 pid 가 든 잠금을 바로 지우고 끝난다. 한계: 워커가 동기 호출로 2분 넘게 막히면 신호가 끊겨 보일 수 있다(그 사이 다른 워커가 시작될 때만 문제).
 
 ### 3-1. 코드를 바꾼 뒤 집 PC 에 반영하는 순서 (런처·워커 갱신 때마다)
 
@@ -115,9 +115,9 @@ npm run ask-worker:uninstall
 3. `worker.lock` 의 pid 가 살아 있으면 node 도 끝낸다: `taskkill /PID <pid> /T /F` (pid 는 `%USERPROFILE%\.yj-ask\worker.lock` 안의 숫자, `npm run ask-worker:status` 의 「실행 중 (pid …)」).
 4. 집 PC 의 워커 복사본에서 `git -C <워커 복사본 경로> pull --ff-only`
 5. `npm run ask-worker:install` (`run-worker.vbs` 를 새로 쓰고 작업을 덮은 뒤 한 번 시작한다)
-6. `npm run ask-worker:status` 로 「런처: 재시작 반복 있음」과 새 pid 를 확인한다(「옛 런처(install 다시 필요)」면 5번을 다시). 로그의 `effort_env` 줄 `rev` 가 방금 받은 커밋 앞 7자와 같은지도 본다.
+6. `npm run ask-worker:status` 로 「런처 파일(디스크 기준): 재시작 반복 있음」과 새 pid 를 확인하고, 새 런처로 돌고 있는지는 다음 종료 때 `launcher.log` 줄이 생기는지로 본다(「옛 런처(install 다시 필요)」면 5번을 다시). 로그의 `effort_env` 줄 `rev` 가 방금 받은 커밋 앞 7자와 같은지도 본다.
 
-**워커를 멈추는 법**: 작업을 끝내는 것(`schtasks /End /TN YJ-AskWorker`)과 node 를 끝내는 것(`taskkill /PID <pid> /T /F`)을 **둘 다** 한다. node 만 끝내면 런처가 60초 뒤 다시 띄운다. 아예 없애려면 `npm run ask-worker:uninstall`.
+**워커를 멈추는 법**: 작업을 끝내는 것(`schtasks /End /TN YJ-AskWorker`)과 node 를 끝내는 것(`taskkill /PID <pid> /T /F`)을 **둘 다** 한다. node 만 끝내면 런처가 60초 뒤 다시 띄운다. `npm run ask-worker:uninstall` 은 작업을 끝내고 지운 뒤, 잠금을 쥔(살아 있고 신호가 최근인) 워커 node 도 `taskkill /T /F` 로 끝낸다.
 
 ## 4. 로그와 상태
 
@@ -136,7 +136,7 @@ npm run ask-worker:uninstall
   | `fail_report_error` | `turnId` | `/fail` 자체가 실패(리스 만료가 정리한다) |
 
 - 주요 줄(`event`): `claimed`·`stage`(`id`·`stage`·`ms`)·`answered`·`failed`(`id`·`code`·`ms`, claude 실패면 `exitKind`), 시작 때 `effort_env`(`present` — 환경변수 `CLAUDE_CODE_EFFORT_LEVEL` 이 있는지만. 있으면 자식 claude 가 그 값을 쓴다. `rev` — 코드 버전, 저장소 git HEAD 앞 7자, 읽을 수 없으면 필드가 없다)·`loop_start`, 로그인 만료 때 `auth_paused`·`auth_resumed`, 시작 시험 실패 때 `probe_failed`(`exitKind`).
-- **치명 오류 `fatal`**(T-WS1): `main` 이 거부되거나 처리되지 않은 예외·거부(`uncaughtException`·`unhandledRejection`)가 나면 종료 코드 1 로 끝나기 전에 로그에 한 줄 남긴다. 필드는 `kind`(오류 `name`, 없으면 `unknown`)·`code`(오류 `code` 가 글자일 때, 없으면 `cause.code`)·`where`(stack 에서 `tools/ask-worker` 안의 첫 프레임 `파일명:줄`)뿐이다. 오류 메시지·stack 전체·질문 글은 남기지 않는다. 런처가 창을 숨겨 stderr 가 버려지므로 이 줄이 유일한 흔적이다. 로그를 쓰지 못해도 종료 코드는 그대로 1 이다. 종료 직전에 `worker.lock` 에 든 pid 가 자기 것이면 지운다. 콘솔(stderr)에는 처리되지 않은 예외일 때 종류·위치만 찍고(메시지에 질문 글이 섞일 수 있다), `main` 이 던진 설정 오류만 메시지를 그대로 찍는다. 잡아 보는 법: `Select-String '"event":"fatal"' $env:USERPROFILE\.yj-ask\logs\worker-*.log`.
+- **치명 오류 `fatal`**(T-WS1): `main` 이 거부되거나 처리되지 않은 예외·거부(`uncaughtException`·`unhandledRejection`)가 나면 종료 코드 1 로 끝나기 전에 로그에 한 줄 남긴다. 필드는 `kind`(오류 `name`, 없으면 `unknown`)·`code`(오류 `code` 가 글자일 때, 없으면 `cause.code`)·`where`(stack 에서 `tools/ask-worker` 안의 첫 프레임 `파일명:줄`)·`rev`(코드 버전, 읽을 수 없으면 없음)뿐이다. 오류 메시지·stack 전체·질문 글은 남기지 않는다. 런처가 창을 숨겨 stderr 가 버려지므로 이 줄이 유일한 흔적이다. 로그를 쓰지 못해도 종료 코드는 그대로 1 이다. 종료 직전에 `worker.lock` 에 든 pid 가 자기 것이면 지운다. 콘솔(stderr)에는 처리되지 않은 예외일 때 종류·위치만 찍고(메시지에 질문 글이 섞일 수 있다), `main` 이 거부한 오류는 `message` 를 그대로 찍는다(숨김 런처에서는 버려진다). 잡아 보는 법: `Select-String '"event":"fatal"' $env:USERPROFILE\.yj-ask\logs\worker-*.log`.
 - `exitKind`: claude 가 비정상 종료(`claude_exit`)하거나 오류 봉투(`claude_error`)를 내면 stderr·봉투의 `result` 문구를 정규식으로만 분류해 `usage_limit`(사용량 한도)·`auth`(로그인 만료)·`overloaded`(과부하)·`other` 중 하나를 남긴다. 문구 자체는 저장하지 않는다. CLI 문구가 바뀌어 맞는 것이 없으면 `other`(동작은 그 전과 같다).
 - **로그인 만료 일시정지**(`ASK_AUTH_PAUSE=1`, 기본): 워커는 시작할 때 질문 자료 없는 합성 프롬프트로 시험 호출(시간 상한 60초)을 한 번 하고, **성공한 뒤에만 claim 한다**. 시험이 `auth` 로 실패하면 일시정지, 그 밖의 실패(네트워크가 아직 없는 부팅 직후 등)면 60초 뒤 다시 시험한다. 처리 중 작성·검토·재작성·재검토 어느 단계든 `auth` 가 나면 그 질문의 나머지 단계와 2초 재실행을 하지 않고 지금 코드(`claude_exit`, 오류 봉투면 `claude_error`)로 fail 한 뒤 일시정지한다(그 질문은 시도 1회를 쓴다. 질문 확장은 실패를 삼키므로 그 auth 는 작성 단계에서 잡힌다). `--once` 도 시험 호출이 성공해야 claim 한다. 일시정지 중에는 claim 하지 않고 10분마다 시험 호출을 해서 **성공했을 때만** 푼다(사용량 한도·시간 초과로 실패하면 계속 멈춰 있다). 프로세스는 끝나지 않는다. 다시 로그인한 뒤 워커를 다시 시작하면 시작 시험이 바로 풀어 준다. `ASK_AUTH_PAUSE=0` 이면 시험·일시정지·재실행 생략을 모두 하지 않고 `exitKind` 기록만 남는다.
 - 근거 묶음 캐시: `%USERPROFILE%\.yj-ask\cache\child-<export run id>.json` (export 가 새로 올라온 run 으로 바뀔 때만 다시 만든다).
@@ -229,8 +229,9 @@ overview 에 7일 중앙값(`medianTotalMs7d`)을 낸다.
 | `checks_failed` / `low_score` | 근거 묶음에 질문 관련 자료가 거의 없거나 모델이 반복 위반. 같은 질문이 3회 실패하면 서버가 failed 처리. `ask-worker:eval` 로 확인 |
 | `already_running` | 이미 워커가 떠 있음(`ask-worker:status`). 죽은 pid 의 낡은 잠금은 자동으로 인수 |
 | 작업 등록 "액세스 거부" | 회사/학교 정책으로 작업 생성이 막힌 PC. 시작프로그램 폴더에 `run-worker.vbs` 바로가기를 두는 대안 사용 |
-| 앱에 "집 PC 응답이 없어요"(또는 대화 칸의 "집 PC가 켜지면 답변해요") | 워커 미실행 또는 2분 이상 신호 없음. `status` 확인(「런처: 옛 런처」면 §3-1 순서), 로그에 `fatal` 줄(§4)이 있으면 그 `kind`·`where` 로 원인을 본다. `logs\launcher.log` 의 마지막 `rc=` 로 런처가 살아 있는지 본다. 런처 반복문이 60초 뒤 다시 띄우므로 계속 없으면 `run-worker.vbs` 가 최신인지(`ask-worker:install` 다시 실행) 확인 |
-| 같은 `fatal` 줄이 60초마다 쌓인다(`launcher.log` 에 `rc=1` 이 60초 간격) | 설정 오류다(`worker.env`·`DATA_DIR`·토큰 등, 보통 `where` 가 `config.ts`). 다시 띄워도 같은 자리에서 죽으므로 설정을 고치기 전에는 끝나지 않는다. 멈추려면 §3-1 의 멈추는 법 |
+| 앱에 "집 PC 응답이 없어요"(또는 대화 칸의 "집 PC가 켜지면 답변해요") | 워커 미실행 또는 2분 이상 신호 없음. `status` 확인(「런처 파일(디스크 기준): 옛 런처」면 §3-1 순서. 이 줄은 디스크의 `run-worker.vbs` 만 본 것이라 지금 돌고 있는 런처와 다를 수 있다. 「런처 기록 마지막 줄」은 `launcher.log` 의 끝 줄), 로그에 `fatal` 줄(§4)이 있으면 그 `kind`·`where` 로 원인을 본다. `logs\launcher.log` 의 마지막 `rc=` 로 런처가 살아 있는지 본다. 런처 반복문이 60초 뒤 다시 띄우므로 계속 없으면 `run-worker.vbs` 가 최신인지(`ask-worker:install` 다시 실행) 확인 |
+| 시작 직후 반복 종료(`fatal` 줄이 60초마다 쌓이고 `launcher.log` 에 `rc=1` 이 60초 간격) | 대개 설정 오류다(`worker.env`·`DATA_DIR`·토큰 등, 보통 `where` 가 `config.ts`). `kind`·`where`·`code` 로 확인한다. 다시 띄워도 같은 자리에서 죽으므로 원인을 고치기 전에는 끝나지 않는다. 멈추려면 §3-1 의 멈추는 법 |
+| 로그인 만료 일시정지 중에 앱이 「집 PC 응답이 없어요」 | 일시정지(§4) 중에는 신호를 보내지 않아 화면이 응답 없음으로 보인다(새 상태 API 는 범위 밖). 원인이 로그인 만료일 수 있다: 워커 로그의 `auth_paused` 를 확인하고 다시 로그인한다 |
 | 로그에 `turn_abandoned` 가 `409`·`404`·`hb_409`·`hb_404` | 정상: 그 턴이 이미 끝났거나(409) 질문이 삭제됐거나(404) 위급 턴이 카드 대기를 정리해서 작업을 버린 것. `/fail` 은 보내지 않는다 |
 | 위급 턴이 `turn_failed` code `redflag_level` 반복 | 위급 턴의 카드가 10단계가 아니라고 서버가 거절. 3번 실패하면 앱이 위급 경고를 고정한다. `check_issues`·`turn_check_issues` 의 `h:redflag` 와 `ask-worker:eval` 로 확인 |
 

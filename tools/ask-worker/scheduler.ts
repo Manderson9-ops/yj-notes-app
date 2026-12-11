@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askHome } from "./config.ts";
-import { pidAlive } from "./lock.ts";
+import { lockOwner } from "./lock.ts";
 
 export const TASK_NAME = "YJ-AskWorker";
 
@@ -23,9 +23,15 @@ export function vbsQuote(s: string): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
+/** launcher.log 가 이 크기를 넘으면 launcher.old.log 로 바꿔 쓴다(바이트). */
+export const LAUNCHER_LOG_MAX = 1_048_576;
+
 /**
  * wscript 로 node 를 창 없이 실행하는 런처(VBScript). 종료 코드 0(정상 종료·already_running)이면 끝내고,
- * 0 이 아니면 60초 쉬고 다시 띄운다. node 가 끝날 때마다 logs\launcher.log 에 「현지시각 rc=종료코드」 한 줄을 붙인다(실패해도 계속한다).
+ * 0 이 아니면(또는 node 를 띄우지 못하면) 60초 쉬고 다시 띄운다.
+ * 한 번 돌 때마다 logs\launcher.log 에 「UTC시각Z rc=종료코드」(띄우기 실패는 run_error) 한 줄을 붙인다(기록이 실패해도 계속한다).
+ * 시각은 레지스트리 ActiveTimeBias 로 UTC 를 맞추고(워커 로그와 같은 기준), 읽지 못하면 현지 시각 뒤에 L 을 붙인다.
+ * 1MB 를 넘으면 launcher.old.log 로 바꿔 쓴다.
  */
 export function buildLauncherVbs(nodePath: string, scriptPath: string, cwd: string): string {
   const cmd = `"${nodePath}" "${scriptPath}"`;
@@ -36,16 +42,47 @@ export function buildLauncherVbs(nodePath: string, scriptPath: string, cwd: stri
     "Function Pad(n)",
     'Pad = Right("0" & n, 2)',
     "End Function",
-    "Sub Note(code)",
+    "Function Stamp(t)",
+    'Stamp = Year(t) & "-" & Pad(Month(t)) & "-" & Pad(Day(t)) & "T" & Pad(Hour(t)) & ":" & Pad(Minute(t)) & ":" & Pad(Second(t))',
+    "End Function",
+    "Function NowStamp()",
+    "On Error Resume Next",
+    'bias = sh.RegRead("HKLM\\System\\CurrentControlSet\\Control\\TimeZoneInformation\\ActiveTimeBias")',
+    "If Err.Number <> 0 Then",
+    "Err.Clear",
+    'NowStamp = Stamp(Now) & "L"',
+    "Else",
+    "If bias > 720 Then bias = bias - 4294967296",
+    'NowStamp = Stamp(DateAdd("n", bias, Now)) & "Z"',
+    "End If",
+    "End Function",
+    "Sub Note(text)",
     "On Error Resume Next",
     'Set fso = CreateObject("Scripting.FileSystemObject")',
-    'Set f = fso.OpenTextFile(sh.ExpandEnvironmentStrings("%USERPROFILE%") & "\\.yj-ask\\logs\\launcher.log", 8, True)',
-    'f.WriteLine Year(Now) & "-" & Pad(Month(Now)) & "-" & Pad(Day(Now)) & "T" & Pad(Hour(Now)) & ":" & Pad(Minute(Now)) & ":" & Pad(Second(Now)) & " rc=" & code',
+    'logPath = sh.ExpandEnvironmentStrings("%USERPROFILE%") & "\\.yj-ask\\logs\\launcher.log"',
+    'oldPath = sh.ExpandEnvironmentStrings("%USERPROFILE%") & "\\.yj-ask\\logs\\launcher.old.log"',
+    "If fso.FileExists(logPath) Then",
+    `If fso.GetFile(logPath).Size > ${String(LAUNCHER_LOG_MAX)} Then`,
+    "If fso.FileExists(oldPath) Then fso.DeleteFile oldPath",
+    "fso.MoveFile logPath, oldPath",
+    "End If",
+    "End If",
+    "Set f = fso.OpenTextFile(logPath, 8, True)",
+    'f.WriteLine NowStamp() & " " & text',
     "f.Close",
     "End Sub",
     "Do",
+    "On Error Resume Next",
     `rc = sh.Run(${vbsQuote(cmd)}, 0, True)`,
-    "Note rc",
+    "failed = Err.Number",
+    "Err.Clear",
+    "On Error GoTo 0",
+    "If failed <> 0 Then",
+    'Note "run_error"',
+    "rc = 1",
+    "Else",
+    'Note "rc=" & rc',
+    "End If",
     "If rc = 0 Then Exit Do",
     "WScript.Sleep 60000",
     "Loop",
@@ -131,8 +168,24 @@ export function install(): number {
   return 0;
 }
 
+/** launcher.log 의 마지막 줄(없으면 null). */
+export function lastLine(text: string): string | null {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
+  return lines.at(-1) ?? null;
+}
+
 export function uninstall(): number {
   schtasks(["/End", "/TN", TASK_NAME]);
+  // 작업을 끝내도 node 가 남을 수 있다: 잠금을 쥔(살아 있고 신호가 최근인) 워커만 끝낸다
+  const pid = lockOwner(join(askHome(), "worker.lock"));
+  if (pid !== null && pid !== process.pid) {
+    const k = spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+    console.log(
+      k.status === 0
+        ? `워커 프로세스를 끝냈어요 (pid ${String(pid)})`
+        : `워커 프로세스(pid ${String(pid)})를 끝내지 못했어요`,
+    );
+  }
   const r = schtasks(["/Delete", "/TN", TASK_NAME, "/F"]);
   console.log(r.status === 0 ? "작업을 삭제했어요" : "등록된 작업이 없어요");
   return 0;
@@ -155,13 +208,19 @@ export function status(): number {
   const vbs = join(home, "run-worker.vbs");
   if (existsSync(vbs)) {
     const loops = utf16Text(readFileSync(vbs)).includes("Exit Do");
-    console.log(`런처: ${loops ? "재시작 반복 있음" : "옛 런처(install 다시 필요)"}`);
+    // 디스크의 파일만 본다: 지금 돌고 있는 런처가 이 파일보다 옛 것일 수 있다(install 뒤 작업을 다시 시작해야 바뀐다)
+    console.log(
+      `런처 파일(디스크 기준): ${loops ? "재시작 반복 있음" : "옛 런처(install 다시 필요)"}`,
+    );
   }
+  const launcherLog = join(home, "logs", "launcher.log");
+  const last = existsSync(launcherLog) ? lastLine(readFileSync(launcherLog, "utf8")) : null;
+  console.log(`런처 기록 마지막 줄: ${last ?? "없음"}`);
   const lock = join(home, "worker.lock");
   if (existsSync(lock)) {
-    const pid = Number(readFileSync(lock, "utf8").trim());
+    const pid = lockOwner(lock);
     console.log(
-      `워커 프로세스: ${Number.isInteger(pid) && pidAlive(pid) ? `실행 중 (pid ${pid})` : "잠금만 남음(실행 안 됨)"}`,
+      `워커 프로세스: ${pid !== null ? `실행 중 (pid ${String(pid)})` : "잠금만 남음(실행 안 됨 — pid 가 없거나 신호가 2분 넘게 끊김)"}`,
     );
   } else console.log("워커 프로세스: 실행 안 됨");
   const logDir = join(home, "logs");

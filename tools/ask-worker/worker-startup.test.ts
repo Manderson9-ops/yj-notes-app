@@ -83,8 +83,8 @@ describe("치명 오류 기록(T-WS1)", () => {
     expect(readFileSync(lock, "utf8")).toBe(String(process.pid + 1));
   });
 
-  it("codeRev: 저장소면 소문자 16진 7자, git 이 아닌 곳이면 undefined", () => {
-    expect(codeRev()).toMatch(/^[0-9a-f]{7}$/);
+  it("codeRev: 저장소면 소문자 16진 7~12자, git 이 아닌 곳이면 undefined", () => {
+    expect(codeRev()).toMatch(/^[0-9a-f]{7,12}$/);
     expect(codeRev(mkdtempSync(join(tmpdir(), "yj-norepo-")))).toBeUndefined();
   });
 
@@ -101,6 +101,7 @@ describe("치명 오류 기록(T-WS1)", () => {
       event: "fatal",
       kind: "RangeError",
       where: "pipeline.ts:7",
+      rev: expect.stringMatching(/^[0-9a-f]{7,12}$/) as unknown,
     });
     expect(text).not.toContain("합성");
   });

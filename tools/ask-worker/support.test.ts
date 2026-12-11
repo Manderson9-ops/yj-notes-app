@@ -1,13 +1,29 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { claudeArgs, createClaudeRunner, parseEnvelope } from "./claude.ts";
 import { parseGolden, savedLevel } from "./eval.ts";
 import { renderMarkdown, summarize, type EvalItem } from "./eval-stats.ts";
-import { acquireLock } from "./lock.ts";
+import { acquireLock, LOCK_STALE_MS, lockOwner } from "./lock.ts";
 import { createLogger, sanitizeFields } from "./logger.ts";
-import { buildLauncherVbs, buildTaskXml, utf16le, utf16Text, xmlEscape } from "./scheduler.ts";
+import {
+  buildLauncherVbs,
+  buildTaskXml,
+  LAUNCHER_LOG_MAX,
+  lastLine,
+  utf16le,
+  utf16Text,
+  xmlEscape,
+} from "./scheduler.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "yj-ask-t-"));
 
@@ -96,6 +112,34 @@ describe("lock", () => {
     expect(existsSync(f)).toBe(false);
     a?.release(); // 이미 남의 것이 아니므로 아무 일 없음
   });
+  it("pid 가 살아 있어도 mtime 이 LOCK_STALE_MS 보다 오래면 낡은 잠금으로 가져가고, 최근이면 null", () => {
+    const f = join(tmp(), "worker.lock");
+    const a = acquireLock(f, 111, () => true);
+    expect(a).not.toBeNull();
+    const ago = (ms: number) => new Date(Date.now() - ms);
+    const old = ago(LOCK_STALE_MS + 5_000);
+    utimesSync(f, old, old);
+    expect(lockOwner(f, () => true)).toBeNull();
+    const b = acquireLock(f, 222, () => true); // pid 111 이 「살아 있어도」 신호가 끊긴 잠금
+    expect(b).not.toBeNull();
+    expect(readFileSync(f, "utf8")).toBe("222");
+    const fresh = ago(LOCK_STALE_MS - 5_000);
+    utimesSync(f, fresh, fresh);
+    expect(lockOwner(f, () => true)).toBe(222);
+    expect(acquireLock(f, 333, () => true)).toBeNull();
+    b?.release();
+    a?.release();
+  });
+  it("잠금을 쥔 동안 타이머가 mtime 을 갱신한다(release 뒤에는 멈춘다)", async () => {
+    const f = join(tmp(), "worker.lock");
+    const a = acquireLock(f, 1, () => true, Date.now, 20);
+    const old = new Date(Date.now() - 600_000);
+    utimesSync(f, old, old);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(Date.now() - statSync(f).mtimeMs).toBeLessThan(LOCK_STALE_MS);
+    a?.release();
+    expect(existsSync(f)).toBe(false);
+  });
   it("release 는 자기 잠금만 지운다", () => {
     const f = join(tmp(), "w.lock");
     const a = acquireLock(f, 1, () => true);
@@ -146,8 +190,8 @@ describe("scheduler 생성물", () => {
     const at = (s: string) => lines.findIndex((l) => l.startsWith(s));
     expect(at("Do")).toBeGreaterThan(-1);
     expect(at("rc = sh.Run(")).toBeGreaterThan(at("Do"));
-    expect(at("Note rc")).toBeGreaterThan(at("rc = sh.Run("));
-    expect(at("If rc = 0 Then Exit Do")).toBeGreaterThan(at("Note rc"));
+    expect(at('Note "rc=" & rc')).toBeGreaterThan(at("rc = sh.Run("));
+    expect(at("If rc = 0 Then Exit Do")).toBeGreaterThan(at('Note "rc=" & rc'));
     expect(at("WScript.Sleep 60000")).toBeGreaterThan(at("If rc = 0 Then Exit Do"));
     expect(at("Loop")).toBeGreaterThan(at("WScript.Sleep 60000"));
     expect(at("WScript.Quit rc")).toBeGreaterThan(at("Loop"));
@@ -157,13 +201,34 @@ describe("scheduler 생성물", () => {
       ),
     ).toBe(true);
   });
-  it("런처: node 가 끝날 때마다 launcher.log 에 「시각 rc=코드」 한 줄을 붙이고, 실패해도 계속한다", () => {
+  it("런처: node 를 띄우지 못하면(Run 오류) run_error 를 적고 rc=1 로 60초 뒤 다시 한다", () => {
     const lines = buildLauncherVbs("C:\\n\\node.exe", "C:\\r\\worker.ts", "C:\\r").split("\r\n");
-    const sub = lines.slice(lines.indexOf("Sub Note(code)"), lines.indexOf("End Sub"));
+    const run = lines.findIndex((l) => l.startsWith("rc = sh.Run("));
+    expect(lines[run - 1]).toBe("On Error Resume Next");
+    expect(lines.slice(run + 1, run + 4)).toEqual([
+      "failed = Err.Number",
+      "Err.Clear",
+      "On Error GoTo 0",
+    ]);
+    const err = lines.indexOf('Note "run_error"');
+    expect(err).toBeGreaterThan(run);
+    expect(lines[err + 1]).toBe("rc = 1");
+  });
+  it("런처: launcher.log 한 줄 기록은 UTC(Z)·읽기 실패 시 현지(L)·1MB 회전·실패해도 계속", () => {
+    const lines = buildLauncherVbs("C:\\n\\node.exe", "C:\\r\\worker.ts", "C:\\r").split("\r\n");
+    const text = lines.join("\n");
+    const sub = lines.slice(lines.indexOf("Sub Note(text)"), lines.indexOf("End Sub")).join("\n");
     expect(sub).toContain("On Error Resume Next");
-    expect(sub.join("\n")).toContain(String.raw`\.yj-ask\logs\launcher.log", 8, True)`);
-    expect(sub.join("\n")).toContain(String.raw`" rc=" & code`);
-    expect(sub.join("\n")).toContain("Scripting.FileSystemObject");
+    expect(sub).toContain(String.raw`\.yj-ask\logs\launcher.log"`);
+    expect(sub).toContain("Scripting.FileSystemObject");
+    expect(sub).toContain("OpenTextFile(logPath, 8, True)");
+    expect(sub).toContain(`.Size > ${String(LAUNCHER_LOG_MAX)}`);
+    expect(LAUNCHER_LOG_MAX).toBe(1024 * 1024);
+    expect(sub).toContain(String.raw`\launcher.old.log"`);
+    expect(sub).toContain("fso.MoveFile logPath, oldPath");
+    expect(text).toContain(String.raw`TimeZoneInformation\ActiveTimeBias`);
+    expect(text).toContain('DateAdd("n", bias, Now)) & "Z"');
+    expect(text).toContain('Stamp(Now) & "L"');
     expect(utf16Text(utf16le(lines.join("\r\n"))).includes("Exit Do")).toBe(true);
   });
   it("XML·VBS 이스케이프", () => {
@@ -177,6 +242,13 @@ describe("scheduler 생성물", () => {
       String.raw`rc = sh.Run("""C:\Program Files\nodejs\node.exe"" ""C:\r p\worker.ts""", 0, True)`,
     );
     expect(utf16le("a").subarray(0, 2)).toEqual(Buffer.from([0xff, 0xfe]));
+  });
+});
+
+describe("status 보조", () => {
+  it("lastLine: 마지막 비어 있지 않은 줄, 없으면 null", () => {
+    expect(lastLine("a\r\nb rc=1\r\n\r\n")).toBe("b rc=1");
+    expect(lastLine("")).toBeNull();
   });
 });
 

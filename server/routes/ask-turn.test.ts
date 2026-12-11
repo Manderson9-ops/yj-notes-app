@@ -586,7 +586,8 @@ describe("GET /api/ask/:id — 워커 상태 필드(T-WS1)", () => {
     expect(b.workerOnline).toBe(true);
   });
 
-  it("다시 답변이면 waitSince 가 reask_at 으로 바뀌고, 워커가 사라지면 seenAt 만 남는다", async () => {
+  // 옛 서버 호환 갈래: 지금 서버는 다시 답변에서 질문을 done 으로 둔 채 reask_at 만 쓰므로(docs/05) 이 상태는 SQL 로만 만든다.
+  it("옛 서버 호환 갈래: pending + reask_at 이면 waitSince 가 reask_at 이고, 워커가 사라지면 seenAt 만 남는다", async () => {
     const id = await doneQuestion();
     const seen = (await ws(id)).workerSeenAt;
     expect(seen).not.toBeNull();
