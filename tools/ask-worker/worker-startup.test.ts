@@ -127,6 +127,9 @@ describe("치명 오류 기록(T-WS1)", () => {
   });
 });
 
+// 합성 시험 값(다른 시험의 관례: config.test.ts·loop-auth.test.ts)
+const TOKEN = "x".repeat(32);
+
 describe("already_running(T-WS1)", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -152,7 +155,7 @@ describe("already_running(T-WS1)", () => {
     mkdirSync(ask, { recursive: true });
     writeFileSync(
       join(ask, "worker.env"),
-      `APP_ORIGIN=http://localhost:9\nASK_WORKER_TOKEN=0123456789abcdef0123\nDATA_DIR=${home}\n`,
+      `APP_ORIGIN=http://localhost:9\nASK_WORKER_TOKEN=${TOKEN}\nDATA_DIR=${home}\n`,
     );
     const holder = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], { stdio: "ignore" });
     try {

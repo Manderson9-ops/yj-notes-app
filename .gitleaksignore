@@ -1,0 +1,2 @@
+# T-WS1: 시험용 가짜 토큰 리터럴(합성 숫자열)이 한 커밋에 있었다. 다음 커밋에서 변수(TOKEN)로 바꿨고, 이력은 강제 push 없이 이 지문으로만 허용한다.
+5d033d2177ae328b1bae10ef76d1601deeb73b59:tools/ask-worker/worker-startup.test.ts:generic-api-key:155
