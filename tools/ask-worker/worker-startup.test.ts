@@ -55,7 +55,7 @@ describe("치명 오류 기록(T-WS1)", () => {
     e.stack = [
       "TypeError: 합성 질문 본문이 든 메시지 (tools/ask-worker/fake.ts:1)",
       "    at node:internal/x (node:internal/x:1:1)",
-      "    at read (C:\\Users\\syn user\\repo\\tools\\ask-worker\\loop.ts:42:9)",
+      "    at read (D:\\syn work\\repo\\tools\\ask-worker\\loop.ts:42:9)",
       "    at main (file:///C:/repo/tools/ask-worker/worker.ts:358:9)",
     ].join("\n");
     const f = fatalFields(e);
