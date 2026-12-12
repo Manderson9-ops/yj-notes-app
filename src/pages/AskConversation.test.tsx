@@ -167,7 +167,7 @@ describe("말풍선", () => {
 
   it("짧은 답을 만드는 중이면 진행 단계 문장이 말풍선 안에 보인다(pending·answering·reviewing)", async () => {
     const cases = [
-      ["pending", "질문을 받았어요. 집 PC가 곧 집어요."],
+      ["pending", "질문을 받았어요."],
       ["answering", "답을 쓰는 중이에요."],
       ["reviewing", "쓴 답을 검토하는 중이에요."],
     ] as const;
@@ -493,6 +493,7 @@ describe("집 PC 꺼짐·위급 실패·질문 실패", () => {
         200,
         detail({
           workerOnline: false,
+          workerSeenAt: "2020-01-15T05:00:00.000Z",
           threadActive: true,
           turnsUsed: 1,
           turns: [turn({ status: "pending", reply: null })],
@@ -502,6 +503,7 @@ describe("집 PC 꺼짐·위급 실패·질문 실패", () => {
     expect(await screen.findByTestId("ask-chat-offline")).toHaveTextContent(
       "집 PC가 켜지면 답변해요.",
     );
+    expect(screen.getByTestId("ask-chat-seen")).toHaveTextContent(/^마지막 신호: .+ 전\)$/);
     expect(sendBtn()).toBeDisabled();
   });
 

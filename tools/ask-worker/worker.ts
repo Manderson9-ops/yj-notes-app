@@ -43,7 +43,7 @@ import { MIRROR_FILE, readMirror, refreshMirror } from "./research-mirror.ts";
 import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import { createLogger, pruneLogs } from "./logger.ts";
-import { acquireLock } from "./lock.ts";
+import { acquireLock, EXIT_ALREADY_RUNNING, releaseIfOwn } from "./lock.ts";
 import { loadEmergencyMd } from "./emergency.ts";
 import { expandQuery } from "./expand.ts";
 import { buildPack } from "./pack.ts";
@@ -350,6 +350,16 @@ async function dryRun(args: string[]): Promise<number> {
   return 0;
 }
 
+/** 오늘 로그에 already_running 줄이 이미 있는지(UTC 날짜 파일, 로거와 같은 기준). */
+export function alreadyLoggedToday(dir: string, now: Date = new Date()): boolean {
+  try {
+    const f = join(dir, `worker-${now.toISOString().slice(0, 10)}.log`);
+    return readFileSync(f, "utf8").includes('"event":"already_running"');
+  } catch {
+    return false;
+  }
+}
+
 export async function main(args: string[]): Promise<number> {
   if (flag(args, "--dry-run")) return await dryRun(args);
   const cfgFile = opt(args, "--config");
@@ -358,12 +368,14 @@ export async function main(args: string[]): Promise<number> {
   const home = askHome();
   const log = createLogger(join(home, "logs"), undefined, process.stdout.isTTY);
   pruneLogs(join(home, "logs"), cfg.logKeepDays);
-  log("effort_env", { present: effortEnvPresent() });
+  const rev = codeRev();
+  log("effort_env", { present: effortEnvPresent(), ...(rev ? { rev } : {}) });
   const lock = acquireLock(join(home, "worker.lock"));
   if (!lock) {
-    log("already_running");
+    // 대기 감시자(런처)가 60초마다 다시 오므로 같은 날 첫 번째만 남긴다
+    if (!alreadyLoggedToday(join(home, "logs"))) log("already_running");
     console.error("이미 실행 중인 워커가 있어요.");
-    return 0; // 작업 스케줄러가 재시작 루프를 돌지 않게 정상 종료
+    return EXIT_ALREADY_RUNNING;
   }
   const ac = new AbortController();
   const stop = () => {
@@ -448,13 +460,80 @@ export async function main(args: string[]): Promise<number> {
   }
 }
 
+const WHERE_RE = /^\s*at\s.*tools[\\/]ask-worker[\\/]([^\\/:()\s]+):(\d+)/m;
+
+/** 치명 오류에서 로그에 남길 것: 종류·코드(없으면 cause 의 코드)·tools/ask-worker 안의 첫 프레임(파일명:줄). message·stack 전체는 버린다. */
+export function fatalFields(e: unknown): { kind: string; code?: string; where?: string } {
+  const o = typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {};
+  // 프레임(「at …」 줄)에서만 찾는다: 첫 줄의 message 글자는 보지 않는다
+  const where = typeof o.stack === "string" ? WHERE_RE.exec(o.stack) : null;
+  const cause =
+    typeof o.cause === "object" && o.cause !== null ? (o.cause as Record<string, unknown>) : {};
+  const code =
+    typeof o.code === "string" ? o.code : typeof cause.code === "string" ? cause.code : undefined;
+  return {
+    kind: typeof o.name === "string" && o.name !== "" ? o.name : "unknown",
+    ...(code !== undefined ? { code } : {}),
+    ...(where ? { where: `${where[1] ?? ""}:${where[2] ?? ""}` } : {}),
+  };
+}
+
+/** 코드 버전: 저장소 HEAD 앞 7자(겹치면 git 이 더 길게, 최대 12자). git 을 읽을 수 없으면 undefined(시작 로그에서 뺀다). */
+export function codeRev(root: string = REPO_ROOT): string | undefined {
+  try {
+    const r = spawnSync("git", ["rev-parse", "--short=7", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 3000,
+      windowsHide: true,
+    });
+    const rev = r.status === 0 ? r.stdout.trim() : "";
+    return /^[0-9a-f]{7,12}$/.test(rev) ? rev : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 종료 전에 「fatal」 한 줄을 남긴다. 기록이 실패해도 던지지 않는다(종료코드 1 은 호출한 쪽이 지킨다). */
+export function logFatal(e: unknown): void {
+  try {
+    const rev = codeRev();
+    createLogger(join(askHome(), "logs"))("fatal", {
+      ...fatalFields(e),
+      ...(rev ? { rev } : {}),
+    });
+  } catch {
+    // 로그 실패가 종료를 막지 않게 한다
+  }
+}
+
+/** 비정상 종료 직전 정리: fatal 한 줄 + 내 pid 가 든 worker.lock 삭제(pid 재사용으로 새 워커가 already_running 이 되지 않게). 던지지 않는다. */
+export function fatalCleanup(e: unknown): void {
+  logFatal(e);
+  try {
+    releaseIfOwn(join(askHome(), "worker.lock"));
+  } catch {
+    // 정리 실패가 종료를 막지 않게 한다
+  }
+}
+
+/** 예기치 못한 예외: 메시지는 출력하지 않고 종류·위치만(질문 글자가 섞일 수 있다). */
+function dieUncaught(e: unknown): never {
+  fatalCleanup(e);
+  const f = fatalFields(e);
+  console.error(`워커 오류: ${f.kind}${f.where ? ` (${f.where})` : ""}`);
+  process.exit(1);
+}
+
+/** main 이 거부한 오류(설정 오류 등): 메시지를 콘솔에 그대로 찍는다(숨김 런처에서는 버려진다). */
+function dieMain(e: unknown): never {
+  fatalCleanup(e);
+  console.error(e instanceof Error ? e.message : "워커 오류");
+  process.exit(1);
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main(process.argv.slice(2)).then(
-    (code) => process.exit(code),
-    (e: unknown) => {
-      // 메시지에는 경로·설정 안내만 담긴다(질문·토큰 없음)
-      console.error(e instanceof Error ? e.message : "워커 오류");
-      process.exit(1);
-    },
-  );
+  process.on("uncaughtException", dieUncaught);
+  process.on("unhandledRejection", dieUncaught);
+  main(process.argv.slice(2)).then((code) => process.exit(code), dieMain);
 }

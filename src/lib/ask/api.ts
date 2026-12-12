@@ -134,6 +134,13 @@ const detailBase = z.object({
     .default({ count: 0, reason: null, by: null }),
   /** T-Q5 대화. 옛 서버 응답에는 없으므로 모두 기본값을 둔다(활성 턴 없음·집 PC 켜짐으로 읽는다). */
   workerOnline: z.boolean().default(true),
+  /** T-WS1 워커 상태 시각들(ISO). 옛 서버 응답에는 없으므로 null(화면은 해당 줄을 그리지 않는다). */
+  workerSeenAt: z.string().nullable().default(null),
+  claimedAt: z.string().nullable().default(null),
+  /** 지금 상태의 대기를 세는 시작(다시 답변이면 그 요청 시각). */
+  waitSince: z.string().nullable().default(null),
+  /** 진행 보고가 갱신하는 시각. 작업 중(claimed~reviewing)일 때만 「집 PC 마지막 응답」이다. */
+  progressAt: z.string().nullable().default(null),
   threadActive: z.boolean().default(false),
   redLock: z.boolean().default(false),
   cardUpdates: z.object({ used: z.number().int(), max: z.number().int() }).optional(),

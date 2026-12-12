@@ -156,6 +156,18 @@ describe("progress", () => {
     });
   });
 
+  it("진행 보고도 워커 신호(ask_worker_seen_at)를 갱신한다", async () => {
+    const id = await ask("합성 질문");
+    await claim();
+    h.clock.t += 90_000;
+    await workerCall(h, "POST", `/api/worker/ask/${String(id)}/progress`, { status: "answering" });
+    const seen = rows<{ value: string }>(
+      h,
+      "SELECT value FROM app_setting WHERE key = 'ask_worker_seen_at'",
+    )[0]?.value;
+    expect(seen).toBe(new Date(h.clock.t).toISOString());
+  });
+
   it("검증·상태 충돌: 잘못된 상태 422, 대기 중/완료/없는 번호는 409·404", async () => {
     const id = await ask("합성 질문");
     const path = `/api/worker/ask/${String(id)}/progress`;

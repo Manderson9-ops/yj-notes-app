@@ -6,10 +6,11 @@ import { detectRedFlag } from "../../../server/ask/redflags";
 import { ApiError } from "../../lib/api";
 import { useAskTurn, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
-import { turnCountLine } from "../../lib/ask/format";
+import { lastSeenLine, turnCountLine } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
 import { cardChange, continueDraft, lockKind, turnLimitReached } from "../../lib/ask/thread";
 import { getDefaultRecorder } from "../../lib/logs/ids";
+import { useNow } from "../../lib/useNow";
 import { Notice } from "../Notice";
 import { ChatInput } from "./ChatInput";
 import { TurnBubble } from "./ChatBubble";
@@ -23,6 +24,18 @@ export function turnErrorLine(e: unknown): string {
     if (e.code === "question_busy") return COPY.turnNotDone;
   }
   return COPY.sendFail;
+}
+
+// 꺼짐 안내: 마지막 신호의 「n시간 전」을 이 안내만 30초마다 다시 센다(대화 전체가 다시 그려지지 않게)
+function OfflineNote({ seenAt }: { seenAt: string | null }) {
+  const now = useNow(30_000);
+  return (
+    <Notice tone="info">
+      <span data-testid="ask-chat-offline">{COPY.chatOffline}</span>
+      <br />
+      <span data-testid="ask-chat-seen">{lastSeenLine(seenAt, now)}</span>
+    </Notice>
+  );
 }
 
 /**
@@ -86,11 +99,7 @@ export function Conversation({
       <p className="meta" data-testid="ask-turn-count">
         {turnCountLine(detail.turnsUsed, ASK_TURN_MAX)}
       </p>
-      {!detail.workerOnline && (
-        <Notice tone="info">
-          <span data-testid="ask-chat-offline">{COPY.chatOffline}</span>
-        </Notice>
-      )}
+      {!detail.workerOnline && <OfflineNote seenAt={detail.workerSeenAt} />}
       {detail.turns.length === 0 ? (
         <p className="muted">{COPY.chatEmpty}</p>
       ) : (

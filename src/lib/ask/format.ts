@@ -32,7 +32,7 @@ export function stepIndex(status: AskStatusValue): number {
 
 /** 지금 상태를 한 줄로(aria-live 로 읽힌다). */
 export const STATUS_LINE: Record<AskStatusValue, string> = {
-  pending: "질문을 받았어요. 집 PC가 곧 집어요.",
+  pending: "질문을 받았어요.",
   claimed: "집 PC가 질문을 받았어요.",
   answering: "답을 쓰는 중이에요.",
   reviewing: "쓴 답을 검토하는 중이에요.",
@@ -51,6 +51,34 @@ export function whenKo(iso: string): string {
     minute: "2-digit",
   }).format(t);
   return `${formatShortKo(date)} ${timeKo(hm)}`;
+}
+
+/** 지난 시간을 「45초」「12분」「3시간 5분」「2일 4시간」로(내림). 음수(시계 차이)는 0초. */
+export function durationKo(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60);
+  const h = Math.floor(m / 60);
+  const d = Math.floor(h / 24);
+  const [x, xu, y, yu] = d
+    ? [d, "일", h % 24, "시간"]
+    : h
+      ? [h, "시간", m % 60, "분"]
+      : m
+        ? [m, "분", 0, ""]
+        : [s, "초", 0, ""];
+  return `${String(x)}${xu}${y ? ` ${String(y)}${yu}` : ""}`;
+}
+
+/** ISO 시각이 nowMs 보다 얼마나 전인지 「12분」 꼴로. 없거나 읽을 수 없는 시각이면 null. */
+export function agoKo(iso: string | null, nowMs: number): string | null {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isNaN(t) ? null : durationKo(nowMs - t);
+}
+
+/** 「마지막 신호: 12월 10일 (목) 오후 11:45 (12시간 전)」, 신호가 없으면 「아직 신호가 없어요」 */
+export function lastSeenLine(seenAt: string | null, nowMs: number): string {
+  const ago = agoKo(seenAt, nowMs);
+  return seenAt && ago ? `마지막 신호: ${whenKo(seenAt)} (${ago} 전)` : "아직 신호가 없어요";
 }
 
 /** 받침이 있으면 이, 없으면 가(이름 뒤 주격 조사). 한글이 아니면 「가」. */

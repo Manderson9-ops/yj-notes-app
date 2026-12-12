@@ -51,6 +51,7 @@ export const FEEDBACK_ANCHORS = {
   "ask-detail.vote": { label: "도움 투표 영역", src: "src/components/ask/VoteBar.tsx" },
   "ask-detail.vote.down": { label: "도움 안 됐어요 칩", src: "src/components/ask/VoteBar.tsx" },
   "ask-detail.vote.up": { label: "도움 됐어요 칩", src: "src/components/ask/VoteBar.tsx" },
+  "ask-detail.worker": { label: "집 PC 상태 영역", src: "src/components/ask/WorkerStatus.tsx" },
   "ask.body": { label: "질문 입력칸", src: "src/pages/AskPage.tsx" },
   "ask.empty": { label: "질문 없음 안내", src: "src/pages/AskPage.tsx" },
   "ask.more": { label: "질문 더 보기", src: "src/pages/AskPage.tsx" },

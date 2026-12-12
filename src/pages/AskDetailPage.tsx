@@ -4,6 +4,7 @@ import { AnswerCard } from "../components/ask/AnswerCard";
 import { ResearchSection } from "../features/research/ResearchSection";
 import { ShareBar } from "../components/ask/ShareBar";
 import { Conversation } from "../components/ask/Conversation";
+import { WorkerStatus } from "../components/ask/WorkerStatus";
 import { VoteBar } from "../components/ask/VoteBar";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -250,7 +251,8 @@ export default function AskDetailPage() {
         <div className="reveal">
           <Body
             detail={detail.data}
-            workerOffline={overview.data ? !overview.data.ask.worker.online : false}
+            medianTotalMs={overview.data?.ask.medianTotalMs7d ?? null}
+            checkedAt={detail.dataUpdatedAt}
             onDelete={() => {
               setAsking(true);
             }}
@@ -286,15 +288,16 @@ export default function AskDetailPage() {
 
 function Body({
   detail,
-  workerOffline,
+  medianTotalMs,
+  checkedAt,
   onDelete,
 }: {
   detail: AskDetail;
-  workerOffline: boolean;
+  medianTotalMs: number | null;
+  checkedAt: number;
   onDelete: () => void;
 }) {
   const { question, status } = detail;
-  const waiting = status === "pending" || status === "claimed";
   const reasking = detail.reask.count > 0 && status !== "done" && status !== "failed";
   const [mode, setMode] = useState<ShareMode>("summary");
   // 다시 답변을 요청하면 포커스를 진행 상황으로 옮기고 알린다(알림 칸은 늘 떠 있어야 읽힌다).
@@ -357,10 +360,8 @@ function Body({
               {reaskByLine(detail.reask.by ?? "", reaskChoice)}
             </p>
           )}
-          {waiting && workerOffline && (
-            <Notice tone="info">
-              <span>{COPY.offWait}</span>
-            </Notice>
+          {status !== "failed" && (
+            <WorkerStatus detail={detail} medianTotalMs={medianTotalMs} checkedAt={checkedAt} />
           )}
           {status === "failed" && (
             <>

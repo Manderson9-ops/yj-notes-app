@@ -47,6 +47,7 @@ export default defineConfig({
           name: "tools",
           environment: "node",
           include: ["tools/**/*.test.ts"],
+          setupFiles: ["./tools/test-home.ts"],
           testTimeout: 30_000,
         },
       },

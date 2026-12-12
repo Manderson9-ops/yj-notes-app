@@ -48,7 +48,11 @@ async function preloadCssImages(page: Page) {
   })()`);
 }
 
+/** 흐르는 시간 글(data-volatile, 「n초 전 확인」)은 찍는 순간마다 달라 자리만 두고 가린다. */
+const HIDE_VOLATILE = "[data-volatile]{visibility:hidden !important}";
+
 export async function stableShot(page: Page, name: string, fullPage = false) {
+  await page.addStyleTag({ content: HIDE_VOLATILE });
   await page.emulateMedia({ reducedMotion: "reduce" });
   // html 의 scroll-padding-bottom 때문에 Playwright 가 탭바 링크를 누를 때 페이지를 아래로 스크롤해 둘 수 있다. 캡처는 항상 맨 위에서.
   await page.evaluate("window.scrollTo(0, 0)");
@@ -93,6 +97,7 @@ export async function stableShot(page: Page, name: string, fullPage = false) {
  * 놓칠 수 있으므로, 요소 단위로 더 엄격하게(threshold 0.02) 본다. 저장·비교 위치와 규칙은 stableShot 과 같다.
  */
 export async function stableElementShot(page: Page, target: Locator, name: string) {
+  await page.addStyleTag({ content: HIDE_VOLATILE });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await settle(page);
   await page.evaluate(

@@ -312,6 +312,7 @@ workerRoutes.post("/api/worker/ask/:id/progress", async (c) => {
   const parsed = WorkerProgressSchema.safeParse(await readJson(c.req.raw));
   if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
   const nowMs = c.get("deps").now();
+  await touchWorkerSeen(c.env.DB, nowMs); // 턴 진행 보고와 같게: 「마지막 응답」과 「마지막 신호」가 어긋나지 않게
   const res = await c.env.DB.prepare(
     `UPDATE ask_question SET status = ?1, lease_until = ?2, updated_at = ?3
      WHERE id = ?4 AND deleted_at IS NULL AND status IN ${ACTIVE}`,

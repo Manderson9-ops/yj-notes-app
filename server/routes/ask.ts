@@ -62,6 +62,9 @@ interface QuestionRow {
   status: AskStatus;
   red_flag: number;
   created_at: string;
+  claimed_at: string | null;
+  updated_at: string;
+  reask_at: string | null;
   reask_count: number;
   reask_reason: string | null;
   reask_by: string | null;
@@ -184,8 +187,8 @@ askRoutes.get("/api/ask", async (c) => {
 async function loadQuestion(db: D1Database, id: number): Promise<QuestionRow | null> {
   return db
     .prepare(
-      `SELECT id, asked_by, body, status, red_flag, created_at, reask_count, reask_reason, reask_by,
-              red_lock, card_updates, origin_question_id
+      `SELECT id, asked_by, body, status, red_flag, created_at, claimed_at, updated_at, reask_at,
+              reask_count, reask_reason, reask_by, red_lock, card_updates, origin_question_id
        FROM ask_question WHERE id = ?1 AND deleted_at IS NULL`,
     )
     .bind(id)
@@ -338,6 +341,11 @@ askRoutes.get("/api/ask/:id", async (c) => {
     status: q.status,
     redFlag: q.red_flag === 1,
     workerOnline: online.online,
+    workerSeenAt: online.seenAt,
+    claimedAt: q.claimed_at,
+    waitSince: q.reask_at ?? q.created_at,
+    // 진행 보고(POST /api/worker/ask/:id/progress)가 이 열을 갱신한다. 작업 중(claimed~reviewing)일 때만 진행 신호다.
+    progressAt: q.updated_at,
     threadActive,
     redLock: q.red_lock === 1 || q.red_flag === 1,
     cardUpdates: { used: q.card_updates, max: ASK_REASK_MAX },
