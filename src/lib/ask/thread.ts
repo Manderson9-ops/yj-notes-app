@@ -190,7 +190,7 @@ export function threadItems(d: AskDetail): ThreadItem[] {
     card: c,
     prev: byNo.get(c.no - 1) ?? null,
     redo: redo && c.current,
-    newer: byNo.has(c.no + 1),
+    newer: cards.some((x) => x.no > c.no),
   });
   const items: ThreadItem[] = [];
   if (d.originQuestionId !== null) items.push({ kind: "origin", id: d.originQuestionId });

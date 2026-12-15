@@ -12,7 +12,7 @@ import { isAdminDevice, useResearchMe } from "../features/research/useResearchMe
 import { ApiError } from "../lib/api";
 import { useAskDetail, useDeleteAsk, type AskDetail } from "../lib/ask/api";
 import { COPY } from "../lib/ask/copy";
-import { isBodyItem, threadItems } from "../lib/ask/thread";
+import { isBodyItem, isCardActive, isReplyActive, threadItems } from "../lib/ask/thread";
 import type { ShareMode } from "../lib/ask/share";
 import { useOverview } from "../lib/notesApi";
 import "../styles/notes.css";
@@ -168,13 +168,14 @@ function Body({
   const bodyItems = threadItems(detail).filter(isBodyItem);
   const bodyCount = bodyItems.length;
   const lastItem = bodyItems.at(-1);
+  // 글이 새로 생긴 때만 바뀌는 열쇠(집 PC 가 집어 간 것 같은 진행 단계 변화는 새 글이 아니다)
   const lastKey =
     lastItem === undefined
       ? ""
       : lastItem.kind === "card"
         ? `card-${String(lastItem.card.no)}`
         : lastItem.kind === "turn"
-          ? `turn-${String(lastItem.turn.id)}-${lastItem.turn.status}-${lastItem.turn.cardStatus}`
+          ? `turn-${String(lastItem.turn.id)}-${String(isReplyActive(lastItem.turn))}-${String(isCardActive(lastItem.turn))}`
           : lastItem.kind;
   const seen = useRef(bodyCount);
   const seenKey = useRef(lastKey);
@@ -265,6 +266,11 @@ function Body({
           ? {
               onNewBelow: () => {
                 scrollToLast(lastRef.current);
+                // 누른 버튼이 사라지므로 포커스를 새 글로 옮긴다
+                if (lastRef.current) {
+                  lastRef.current.tabIndex = -1;
+                  lastRef.current.focus({ preventScroll: true });
+                }
                 setNewBelow(false);
               },
             }

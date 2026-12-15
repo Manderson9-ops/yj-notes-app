@@ -368,3 +368,52 @@ test("시트에서 다시 답변을 보내면 시트가 닫힌 다음 「대화�
   await expect(page.locator("#ask-chat")).toBeFocused();
   await expect(page.getByTestId("ask-announce")).toContainText("다시 답변을 요청했어요");
 });
+
+test("오프라인에서 「비슷한 알림장·자료」를 열면 빈 시트 대신 이유가 보인다", async ({
+  page,
+  context,
+}) => {
+  await setup(page, "basic", false);
+  await page.goto("/ask/1");
+  await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "메뉴", exact: true }).click();
+  await page.getByRole("button", { name: "비슷한 알림장·자료" }).click();
+  await expect(page.getByTestId("ask-instant-error")).toHaveText("연결을 확인해 주세요");
+});
+
+test("아래에 새 글이 오면 불투명한 버튼이 뜨고, 누르면 그 글로 포커스가 간다", async ({ page }) => {
+  let more = false;
+  await page.route("**/api/ask/11", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { turns: Record<string, unknown>[] };
+    const last = body.turns.at(-1);
+    if (more && last)
+      body.turns.push({
+        ...last,
+        id: 9001,
+        seq: Number(last.seq) + 1,
+        body: "새로 온 말 (합성)",
+        status: "done",
+        reply: "새로 온 짧은 답 (합성)",
+        cardStatus: "none",
+        cardVersion: null,
+      });
+    await route.fulfill({ response: res, json: body });
+  });
+  await setup(page, "basic", false);
+  await page.goto("/ask/11");
+  await expect(page.getByTestId("ask-dock")).toBeVisible();
+  await settle(page);
+  await page.evaluate("window.scrollTo(0, 0)");
+  more = true;
+  const btn = page.getByTestId("ask-newbelow");
+  await expect(btn).toBeVisible({ timeout: 15_000 });
+  expect(Number(await page.evaluate("window.scrollY"))).toBe(0);
+  const bg = await btn.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).not.toMatch(/transparent|rgba\(.*, 0\)/);
+  expect((await btn.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48);
+  await btn.click();
+  await expect(btn).toBeHidden();
+  await expect(page.locator(".ask-flow > li:focus")).toContainText("새로 온 말 (합성)");
+});

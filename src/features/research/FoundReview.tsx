@@ -39,9 +39,11 @@ export function FoundReview({ questionId, ids }: { questionId: number; ids: read
   const [decided, setDecided] = useState<Record<number, EvidenceState>>({});
   return (
     <div data-testid="found-review">
-      {rows.isError && (
+      {(rows.isError || (rows.isPending && rows.isPaused)) && (
         <div role="alert" data-testid="found-review-error">
-          <Notice tone="warn">{errorLine(rows.error) ?? COPY.loadFail}</Notice>
+          <Notice tone="warn">
+            {rows.isError ? (errorLine(rows.error) ?? COPY.loadFail) : COPY.netCheck}
+          </Notice>
         </div>
       )}
       {rows.data?.length === 0 && <p className="meta">{COPY.revNone}</p>}

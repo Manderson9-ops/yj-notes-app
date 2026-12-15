@@ -119,6 +119,7 @@ export const COPY = {
   cmpNext: "그다음 답",
   loadFail: "자료를 불러오지 못했어요.",
   newBelow: "아래에 새 글이 있어요",
+  netCheck: "연결을 확인해 주세요",
   cmpNew: "새로",
   cmpLevel: "단계",
   cmpNone: "비교할 수 없는 답이에요",

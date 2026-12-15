@@ -442,6 +442,8 @@ describe("질문이 바뀔 때·처음 자리·위급 줄", () => {
     await userEvent.click(btn);
     expect(by).toHaveBeenCalled();
     expect(screen.queryByTestId("ask-newbelow")).toBeNull();
+    // 버튼이 사라져도 포커스는 새 글로 간다
+    expect(document.activeElement?.textContent).toContain("새 말");
     rect.mockRestore();
   });
 

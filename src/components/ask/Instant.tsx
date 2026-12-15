@@ -10,15 +10,16 @@ import { formatShortKo } from "../../lib/dateFormat";
 export function Instant({ id, heading = true }: { id: number; heading?: boolean }) {
   const q = useInstant(id);
   const hid = useId();
-  if (q.isPending) return null;
-  if (q.isError) {
+  // 오프라인이면 조회는 실패가 아니라 멈춤(isPaused)으로 남는다
+  if (q.isError || (q.isPending && q.isPaused)) {
     // 시트 안에서는 빈 화면 대신 이유를 보인다(기다리는 말풍선의 목록은 조용히 비운다)
     return heading ? null : (
       <p className="meta" role="alert" data-testid="ask-instant-error">
-        {errorLine(q.error) ?? COPY.loadFail}
+        {q.isError ? (errorLine(q.error) ?? COPY.loadFail) : COPY.netCheck}
       </p>
     );
   }
+  if (q.isPending) return null;
   const { notes, docs } = q.data;
   return (
     <section aria-labelledby={heading ? hid : undefined} data-testid="ask-instant">

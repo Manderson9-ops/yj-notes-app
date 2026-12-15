@@ -542,11 +542,15 @@ html:has(.shell-main--ask) {
   text-align: right;
 }
 
-.ask-newbelow {
+.btn.ask-newbelow {
   position: absolute;
   bottom: calc(100% + var(--space-2));
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  width: max-content;
+  margin-inline: auto;
   min-height: 48px;
+  /* 아래 답 글자가 비쳐 겹치지 않게 불투명하게 */
+  background: var(--c-surface);
   white-space: nowrap;
 }
