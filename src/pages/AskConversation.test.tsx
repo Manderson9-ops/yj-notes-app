@@ -136,6 +136,11 @@ function renderAt(path = "/ask/7") {
     </QueryClientProvider>,
   );
 }
+/** 아래 줄의 「메뉴」로 시트를 열고 항목을 고른다(표·다시 답변은 시트 안에 있다). */
+async function openSheet(item: string) {
+  await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
+  await userEvent.click(await screen.findByRole("button", { name: item }));
+}
 const box = () => screen.findByRole("textbox", { name: "이어서 궁금한 것" });
 const sendBtn = () => screen.getByRole("button", { name: "보내기" });
 const detailCalls = () => calls.filter((c) => c.method === "GET" && c.path === "/ask/7").length;
@@ -145,7 +150,9 @@ describe("말풍선", () => {
     routes["GET /ask/7"] = () => json(200, detail({ turns: [turn()], turnsUsed: 1 }));
     renderAt();
     const list = await screen.findByRole("list", { name: "대화" });
-    const [li] = within(list).getAllByRole("listitem");
+    const li = within(list)
+      .getAllByRole("listitem")
+      .find((x) => x.textContent.includes("밤에도 같은 방법을"));
     if (!li) throw new Error("말풍선이 없어요");
     expect(li).toHaveTextContent("엄마 · ");
     expect(li).toHaveTextContent("밤에도 같은 방법을 써도 될까요?");
@@ -217,7 +224,7 @@ describe("말풍선", () => {
     const li = live.closest("li");
     expect(li).toHaveTextContent("다시 답변 요청: 이미 해 봤어요");
     // 이전 카드는 그대로 보이고 「새로 정리되는 중」 표시가 붙는다
-    expect(screen.getByRole("article", { name: "답변" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "1번째 답" })).toBeInTheDocument();
     expect(screen.getByTestId("ask-card-redo-top")).toBeInTheDocument();
   });
 
@@ -302,9 +309,7 @@ describe("말풍선", () => {
       });
     renderAt();
     expect(await box()).toBeInTheDocument();
-    expect(
-      screen.getByText("카드를 읽고 더 궁금한 점이 있으면 이어서 물어봐 주세요."),
-    ).toBeInTheDocument();
+    await openSheet("가족 의견·공유");
     expect(await screen.findByText("다시 답변을 2번 더 받을 수 있어요.")).toBeInTheDocument();
   });
 });
@@ -411,7 +416,9 @@ describe("입력창", () => {
     routes["GET /ask"] = () => json(200, { items: [], nextBefore: null });
     renderAt();
     const go = await screen.findByRole("link", { name: "새 질문으로 이어가기" });
-    expect(screen.queryByRole("textbox", { name: "이어서 궁금한 것" })).toBeNull();
+    // 입력 줄은 남고(위급 글만 보낼 수 있다) 잠금 이유가 보인다
+    expect(screen.getByRole("textbox", { name: "이어서 궁금한 것" })).toBeInTheDocument();
+    expect(screen.getByTestId("ask-chat-lock")).toHaveTextContent("이어서 묻기를 다 썼어요");
     expect(screen.getByText("이어서 묻기는 10번까지 할 수 있어요")).toBeInTheDocument();
     expect(screen.getByTestId("ask-turn-count")).toHaveTextContent("이어서 묻기 10/10");
     await userEvent.click(go);
@@ -533,11 +540,11 @@ describe("집 PC 꺼짐·위급 실패·질문 실패", () => {
     const cards = document.querySelectorAll("[data-tone='serious']");
     expect(cards.length).toBeGreaterThan(0);
     // 이전 카드는 그대로 보인다
-    expect(screen.getByRole("article", { name: "답변" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "1번째 답" })).toBeInTheDocument();
     // 경고 카드는 답 카드보다 앞에 있다
     const [warn] = screen.getAllByText(/119/);
     if (!warn) throw new Error("경고가 없어요");
-    const article = screen.getByRole("article", { name: "답변" });
+    const article = screen.getByRole("article", { name: "1번째 답" });
     expect(warn.compareDocumentPosition(article) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -547,7 +554,9 @@ describe("집 PC 꺼짐·위급 실패·질문 실패", () => {
     expect(await screen.findByText("답을 만들지 못한 질문이에요.")).toBeInTheDocument();
     expect(screen.getByText("새 질문으로 물어봐 주세요.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "새로 질문하기" })).toHaveAttribute("href", "/ask");
-    expect(screen.queryByRole("textbox", { name: "이어서 궁금한 것" })).toBeNull();
+    // 입력 줄은 남고 잠겨 있다(첫 답이 나오기 전)
+    expect(screen.getByTestId("ask-chat-lock")).toHaveTextContent("답이 나온 뒤에");
+    expect(sendBtn()).toBeDisabled();
   });
 });
 
@@ -565,6 +574,7 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
         }),
       );
     renderAt();
+    await openSheet("가족 의견·공유");
     expect(await screen.findByText("다시 답변을 2번 더 받을 수 있어요.")).toBeInTheDocument();
   });
 
@@ -596,6 +606,7 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
       return json(200, { status: "done", reaskCount: 1, id: 1, seq: 1 });
     };
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("radio", { name: "이미 해 봤어요" }));
     await userEvent.click(screen.getByRole("button", { name: "다시 답변 받기" }));
     const heading = await screen.findByRole("heading", { name: "대화" });
@@ -612,13 +623,14 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
     ).toBeInTheDocument();
     // 진행 단계(첫 질문용)는 나오지 않고 카드는 그대로 보인다
     expect(screen.queryByRole("list", { name: "진행 단계" })).toBeNull();
-    expect(screen.getByRole("article", { name: "답변" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "1번째 답" })).toBeInTheDocument();
   });
 
   it("카드 갱신 3번을 다 쓰면 「카드는 3번까지 …」 + 버튼 숨김", async () => {
     routes["GET /ask/7"] = () =>
       json(200, detail({ votes: [vote], cardUpdates: { used: 3, max: 3 } }));
     renderAt();
+    await openSheet("가족 의견·공유");
     expect(
       await screen.findByText(
         "카드는 3번까지 다시 만들 수 있어요 · 궁금한 점은 이어서 물어봐 주세요",
@@ -630,6 +642,7 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
   it("위급 잠금이면 버튼이 비활성이고 redlock 문구가 보인다", async () => {
     routes["GET /ask/7"] = () => json(200, detail({ votes: [vote], redLock: true }));
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("radio", { name: "이미 해 봤어요" }));
     expect(screen.getByRole("button", { name: "다시 답변 받기" })).toBeDisabled();
     expect(
@@ -651,6 +664,7 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
         }),
       );
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("radio", { name: "이미 해 봤어요" }));
     expect(screen.getByRole("button", { name: "다시 답변 받기" })).toBeDisabled();
     expect(
@@ -661,6 +675,7 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
   it("후속 10번을 채웠으면 다시 답변도 막고 안내한다", async () => {
     routes["GET /ask/7"] = () => json(200, detail({ votes: [vote], turnsUsed: 10 }));
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("radio", { name: "이미 해 봤어요" }));
     expect(screen.getByRole("button", { name: "다시 답변 받기" })).toBeDisabled();
     expect(
@@ -673,6 +688,7 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
     routes["PUT /ask/7/vote"] = () => json(200, { votes: [] });
     routes["POST /ask/7/reask"] = () => json(409, { error: "turn_active", message: "" });
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("radio", { name: "이미 해 봤어요" }));
     const before = detailCalls();
     await userEvent.click(screen.getByRole("button", { name: "다시 답변 받기" }));

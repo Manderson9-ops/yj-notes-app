@@ -38,6 +38,11 @@ async function axeZero(page: Page) {
 
 const lock = (page: Page) => page.getByTestId("ask-chat-lock");
 const field = (page: Page) => page.getByRole("textbox", { name: "이어서 궁금한 것" });
+/** 아래 줄의 「메뉴」로 시트를 열고 항목을 고른다. */
+async function openSheet(page: Page, item: string) {
+  await page.getByRole("button", { name: "메뉴", exact: true }).click();
+  await page.getByRole("button", { name: item }).click();
+}
 const send = (page: Page) => page.getByRole("button", { name: "보내기", exact: true });
 
 for (const theme of THEMES) {
@@ -59,7 +64,9 @@ for (const theme of THEMES) {
       await page.goto("/ask");
       await page.getByLabel("궁금한 것").fill("합성 질문: 낮잠 전에 인형을 꼭 안아요");
       await page.getByRole("button", { name: "보내기", exact: true }).click();
-      await expect(page.getByRole("article", { name: "답변" })).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible({
+        timeout: 30_000,
+      });
       await expect(page.getByText("단계 5", { exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { level: 2, name: "대화" })).toBeVisible();
       await expect(page.getByTestId("ask-turn-count")).toHaveText("이어서 묻기 0/10");
@@ -99,11 +106,12 @@ for (const theme of THEMES) {
       await expect(lock(page)).toBeEmpty();
 
       // 4. 다시 묻기(👎 이유) → 질문은 done 그대로, 대화에 카드만 다시 만드는 턴 → 새 카드 버전
+      await openSheet(page, "가족 의견·공유");
       await page.getByRole("button", { name: "도움이 안 됐어요", exact: true }).click();
       await page.getByRole("radio", { name: "우리 상황과 달라요", exact: true }).click();
       await page.getByLabel("더 알려 주고 싶은 점(선택)").fill("우리 집은 다르게 해요");
       await page.getByRole("button", { name: "다시 답변 받기" }).click();
-      await expect(page.getByRole("article", { name: "답변" })).toBeVisible();
+      await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
       await expect(page.getByRole("list", { name: "진행 단계" })).toHaveCount(0);
       await expect(page.getByText("다시 답변 요청: 우리 상황과 달라요")).toBeVisible();
       await expect(page.getByText("카드가 새로 정리됐어요 (단계 7 → 6)")).toBeVisible({
@@ -157,7 +165,8 @@ for (const theme of THEMES) {
         await page.goto("/ask/8");
         await expect(page.getByTestId("ask-turn-count")).toHaveText("이어서 묻기 10/10");
         await expect(page.getByRole("link", { name: "새 질문으로 이어가기" })).toBeVisible();
-        await expect(field(page)).toHaveCount(0);
+        await expect(lock(page)).toHaveText("이어서 묻기를 다 썼어요 · 위급한 글만 보내요");
+        await expect(send(page)).toBeDisabled();
         await axeZero(page);
 
         // 9: 위급 후속의 카드 실패 → 이전 카드 위에 경고 고정
@@ -232,6 +241,7 @@ test("위급 후속: 진행 중 턴·한도와 상관없이 보내고, 질문은
   ).toBeVisible();
   await expect(page.getByText("단계 10", { exact: true })).toBeVisible({ timeout: 30_000 });
   // 위급 잠금: 다시 답변 버튼은 비활성
+  await openSheet(page, "가족 의견·공유");
   await page.getByRole("button", { name: "도움이 안 됐어요", exact: true }).click();
   await page.getByRole("radio", { name: "이미 해 봤어요", exact: true }).click();
   await expect(page.getByRole("button", { name: "다시 답변 받기" })).toBeDisabled();

@@ -34,7 +34,7 @@ async function askOne(page: Page) {
   await page.goto("/ask");
   await page.getByLabel("궁금한 것").fill("합성 질문: 낮잠 전에 인형을 꼭 안아요");
   await btn(page, "보내기").click();
-  await expect(page.getByRole("article", { name: "답변" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible({ timeout: 30_000 });
 }
 
 // CI e2e 30분 예산(.github/workflows/ci.yml e2e timeout-minutes)을 넘어 취소돼서, 실제 흐름 시험은 로컬 chromium 에서만 돈다(PR 전에 E2E_PORT 로 직접 돌린다).
@@ -68,6 +68,7 @@ test("기록을 지우면 목록 위에 안내 줄이 뜨고, 다음 누름에 �
 test("질문을 지우면 질문 목록 위에 안내 줄이 뜬다", async ({ page }) => {
   await login(page);
   await askOne(page);
+  await btn(page, "메뉴").click();
   await btn(page, "질문 지우기").click();
   await page.getByRole("dialog").getByRole("button", { name: "지우기" }).click();
   const recent = page.locator('section[aria-labelledby="ask-recent"]');
@@ -117,7 +118,7 @@ test("진행 중 화면에서 단계가 끝나 가면 체크가 그려진다(바
   await expect(page.locator(".ask-progress > li[data-draw]").first()).toBeAttached({
     timeout: 30_000,
   });
-  await expect(page.getByRole("article", { name: "답변" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible({ timeout: 30_000 });
 });
 
 test("새 알림장 배지가 뜨면 아래 탭 「알림장」 이름 뒤에 「새 알림장 n개」가 붙는다", async ({

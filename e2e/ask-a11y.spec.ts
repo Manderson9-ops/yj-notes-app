@@ -66,7 +66,7 @@ for (const theme of THEMES) {
 
         // 답변 카드: 단계 5 / 단계 1 / 위급 단계 10
         await page.goto("/ask/1");
-        await expect(page.getByRole("article", { name: "답변" })).toBeVisible();
+        await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
         await expect(page.getByText("단계 5", { exact: true })).toBeVisible();
         await check();
         await shot("answer5", true);
@@ -103,13 +103,19 @@ test("보내기 → 접수 → 작성 중 → 검토 중 → 답변, 의견 남�
   await expect(page.locator(".ask-status-line")).toContainText("질문을 받았어요");
   await expect(now).toContainText("작성 중", { timeout: 20_000 });
   await expect(now).toContainText("검토 중", { timeout: 20_000 });
-  await expect(page.getByRole("article", { name: "답변" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("list", { name: "진행 단계" })).toHaveCount(0);
 
+  // 표·메모는 아래 줄의 「메뉴」 시트 안에 있다
+  await page.getByRole("button", { name: "메뉴", exact: true }).click();
+  await page.getByRole("button", { name: "가족 의견·공유" }).click();
   const up = page.getByRole("button", { name: "도움이 됐어요", exact: true });
   await up.click();
   await expect(up).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("ask-vote-live")).toContainText("반영했어요");
+  await page.getByRole("button", { name: "닫기", exact: true }).click();
+  await page.getByRole("button", { name: "메뉴", exact: true }).click();
+  await page.getByRole("button", { name: "해 봤어요 메모 남기기" }).click();
   await page.getByRole("textbox", { name: "해 봤어요 메모" }).fill("안아 주니 그쳤어요");
   await page.getByRole("button", { name: "메모 남기기" }).click();
   await expect(page.getByText("안아 주니 그쳤어요")).toBeVisible();
@@ -164,7 +170,7 @@ test.describe("큰 글씨", () => {
       await expect(page.locator("a.ask-row")).toHaveCount(6);
       await noOverflow("ask");
       await page.goto("/ask/1");
-      await expect(page.getByRole("article", { name: "답변" })).toBeVisible();
+      await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
       await noOverflow("answer");
       await page.goto("/ask/3");
       await expect(page.getByText("단계 10", { exact: true })).toBeVisible();

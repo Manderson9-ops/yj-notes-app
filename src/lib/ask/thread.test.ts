@@ -1,13 +1,17 @@
 // 대화(T-Q5) 순수 계산 시험: 조회 간격 세 갈래 · 입력 잠금 종류 · 카드 갱신 전후 단계 · 새 질문 초안. 합성 자료만.
 import { describe, expect, it } from "vitest";
 import { detailPollMs, POLL_IDLE_MS, POLL_MS, POLL_OFFLINE_MS, type AskDetail } from "./api";
+import { previewAnswer } from "../../pages/previewAnswer";
 import { cardChangeLine, turnCountLine } from "./format";
 import {
   cardChange,
   cardLimitReached,
   continueDraft,
+  compareCards,
   hasRedCardFailed,
+  isUrgent,
   lockKind,
+  threadItems,
   turnLimitReached,
 } from "./thread";
 
@@ -74,7 +78,12 @@ describe("detailPollMs — 조회 간격 세 갈래(+ 첫 질문 경로)", () =>
 });
 
 describe("lockKind — 입력 잠금", () => {
-  const d = (turns: Turn[], threadActive = false) => ({ turns, threadActive });
+  const d = (turns: Turn[], threadActive = false) => ({
+    turns,
+    threadActive,
+    status: "done" as const,
+    turnsUsed: 0,
+  });
   it("활성 턴 없음 → 잠금 없음", () => {
     expect(lockKind(d([turn()]))).toBeNull();
     expect(lockKind(d([]))).toBeNull();
@@ -92,6 +101,105 @@ describe("lockKind — 입력 잠금", () => {
   });
   it("서버가 threadActive 를 켰는데 목록에서 이유를 못 찾으면 reply", () => {
     expect(lockKind(d([], true))).toBe("reply");
+  });
+});
+
+describe("lockKind — 네 가지와 우선순위", () => {
+  const base = { turns: [] as Turn[], threadActive: false, status: "done" as const, turnsUsed: 0 };
+  it("첫 답이 아직이면 first(다른 잠금보다 앞)", () => {
+    expect(lockKind({ ...base, status: "pending", threadActive: true, turnsUsed: 10 })).toBe(
+      "first",
+    );
+  });
+  it("열 번을 다 썼으면 limit", () => {
+    expect(lockKind({ ...base, turnsUsed: 10 })).toBe("limit");
+  });
+  it("reply·card 는 limit 보다 앞", () => {
+    expect(lockKind({ ...base, turns: [turn({ status: "pending" })], turnsUsed: 10 })).toBe(
+      "reply",
+    );
+    expect(lockKind({ ...base, turns: [turn({ cardStatus: "pending" })], turnsUsed: 10 })).toBe(
+      "card",
+    );
+  });
+});
+
+describe("isUrgent — 위급 예외", () => {
+  const base = { redFlag: false, redLock: false, turns: [] as Turn[] };
+  it("redFlag·redLock·위급 카드 실패 중 하나면 위급", () => {
+    expect(isUrgent(base)).toBe(false);
+    expect(isUrgent({ ...base, redFlag: true })).toBe(true);
+    expect(isUrgent({ ...base, redLock: true })).toBe(true);
+    expect(isUrgent({ ...base, turns: [turn({ redFlag: true, cardStatus: "failed" })] })).toBe(
+      true,
+    );
+  });
+});
+
+describe("threadItems — 카드 놓는 자리", () => {
+  const answer = previewAnswer(5, "예시");
+  const detail = (over: Partial<AskDetail>): AskDetail =>
+    ({
+      question: {
+        id: 1,
+        askedBy: "엄마",
+        body: "합성 질문",
+        createdAt: "2020-01-15T02:00:00.000Z",
+      },
+      status: "done",
+      redFlag: false,
+      redLock: false,
+      answer: { level: 5, answer, createdAt: "2020-01-15T05:00:00.000Z", reviewScore: null },
+      history: [],
+      turns: [],
+      threadActive: false,
+      workerOnline: true,
+      workerSeenAt: null,
+      cardUpdates: { used: 0, max: 3 },
+      turnsUsed: 0,
+      originQuestionId: null,
+      research: null,
+      votes: [],
+      feedback: [],
+      ...over,
+    }) as unknown as AskDetail;
+  const kinds = (d: AskDetail) => threadItems(d).map((i) => i.kind);
+  it("답이 하나면 질문 다음에 카드 한 장", () => {
+    expect(kinds(detail({}))).toContain("card");
+    expect(threadItems(detail({})).filter((i) => i.kind === "card")).toHaveLength(1);
+  });
+  it("이력 3개 + 지금 답이면 카드는 4장, 번호가 겹치지 않는다", () => {
+    const history = [1, 2, 3].map((v) => ({
+      version: v,
+      level: 5,
+      createdAt: "2020-01-15T03:00:00.000Z",
+      answer,
+    }));
+    const cards = threadItems(detail({ history })).filter((i) => i.kind === "card");
+    expect(cards.map((c) => c.card.no)).toEqual([1, 2, 3, 4]);
+  });
+  it("cardVersion 이 없는 옛 다시 답변 턴은 최근 완료 턴 뒤에 카드가 붙는다", () => {
+    const history = [{ version: 1, level: 5, createdAt: "2020-01-15T03:00:00.000Z", answer }];
+    const items = threadItems(
+      detail({ history, turns: [turn({ kind: "reask", cardStatus: "done", cardVersion: null })] }),
+    );
+    const k = items.map((i) => i.kind);
+    expect(k.filter((x) => x === "card")).toHaveLength(2);
+    expect(k.indexOf("turn")).toBeLessThan(k.lastIndexOf("card"));
+  });
+  it("비교: 새 줄만 isNew", () => {
+    const prev = { no: 1, level: 5, answer, createdAt: "", current: false, reviewScore: null };
+    const cur = {
+      ...prev,
+      no: 2,
+      level: 7,
+      current: true,
+      answer: { ...answer, tryNow: [...answer.tryNow, { action: "새 줄", basis: "일반 권고" }] },
+    };
+    const c = compareCards(prev, cur);
+    expect(c?.from).toBe(5);
+    expect(c?.to).toBe(7);
+    expect(c?.after.filter((a) => a.isNew)).toHaveLength(1);
   });
 });
 

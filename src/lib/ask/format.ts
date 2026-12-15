@@ -1,6 +1,7 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
 import { formatShortKo, seoulDateOf, timeKo } from "../dateFormat";
 import type { AskStatusValue } from "./api";
+import { compareCards, type ThreadCard } from "./thread";
 
 export const STATUS_LABEL: Record<AskStatusValue, string> = {
   pending: "접수",
@@ -119,4 +120,25 @@ export function cardChangeLine(change: { from: number | null; to: number | null 
   if (from === null || to === null) return head;
   if (from === to) return `${head} (단계 ${String(to)} 그대로)`;
   return `${head} (단계 ${String(from)} → ${String(to)})`;
+}
+
+/** 「2번째 답」(답 카드 이름). */
+export const answerName = (no: number): string => `${String(no)}번째 답`;
+
+/** 「2번째 답 · 1월 15일 (수) 오후 2:10」(한국 시간). */
+export const answerHeadLine = (no: number, iso: string): string =>
+  Number.isNaN(Date.parse(iso)) ? answerName(no) : `${answerName(no)} · ${whenKo(iso)}`;
+
+/** 새 답 맨 위 한 줄: 「바뀐 점: 단계 5 → 7 · 해 볼 것 새 줄 1개」. 비교할 수 없으면 「바뀐 점: 새로 정리된 답이에요」. */
+export function changeLine(prev: ThreadCard | null, cur: ThreadCard): string {
+  const cmp = prev ? compareCards(prev, cur) : null;
+  if (!cmp) return "바뀐 점: 새로 정리된 답이에요";
+  const parts = [
+    cmp.from === cmp.to
+      ? `단계 ${String(cmp.to)} 그대로`
+      : `단계 ${String(cmp.from)} → ${String(cmp.to)}`,
+  ];
+  const fresh = cmp.after.filter((a) => a.isNew).length;
+  if (fresh > 0) parts.push(`해 볼 것 새 줄 ${String(fresh)}개`);
+  return `바뀐 점: ${parts.join(" · ")}`;
 }

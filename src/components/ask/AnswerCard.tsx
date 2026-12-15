@@ -1,4 +1,5 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
+import type { ReactNode } from "react";
 import { GENERAL_BASIS, type Answer } from "../../../shared/ask-schema";
 import { LevelBadge } from "./LevelBadge";
 
@@ -10,24 +11,92 @@ import { LevelBadge } from "./LevelBadge";
 /** 품질 검사 기준(워커 목표 점수와 같다). 이보다 낮게 게시된 답에는 참고용 안내를 붙인다. */
 export const ASK_QUALITY_TARGET = 9.5;
 
+/** 답의 세 구획 제목(전체 카드와 대화 속 첫 화면 카드가 같이 쓴다). */
+export const SECTION_TITLES = {
+  tryNow: "지금 해 볼 것",
+  avoid: "피할 것",
+  upIf: "단계가 올라가는 신호",
+} as const;
+
+/** 「지금 해 볼 것」 목록(할 말 예시 강조). */
+export function TryNowList({ answer }: { answer: Answer }) {
+  return (
+    <ol className="ask-list ask-steps-list">
+      {answer.tryNow.map((t, i) => (
+        <li key={String(i)}>
+          {t.action}
+          {t.basis === GENERAL_BASIS ? (
+            <span className="meta ask-general" data-testid="ask-general">
+              {" "}
+              일반 권고
+            </span>
+          ) : null}
+          {t.say ? <q className="ask-say">{t.say}</q> : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** 「피할 것」 목록. */
+export function AvoidList({ answer }: { answer: Answer }) {
+  return (
+    <ul className="ask-list">
+      {answer.avoid.map((a, i) => (
+        <li key={String(i)}>{a}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** 「단계가 올라가는 신호」 목록. */
+export function UpIfList({ answer }: { answer: Answer }) {
+  return (
+    <ul className="ask-list">
+      {answer.upIf.map((u, i) => (
+        <li key={String(i)}>{u}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** 품질 검사 기준보다 낮게 게시된 답에 붙이는 안내. */
+export function LowQualityNote({ reviewScore }: { reviewScore?: number | null | undefined }) {
+  return typeof reviewScore === "number" && reviewScore < ASK_QUALITY_TARGET ? (
+    <p className="meta ask-lowq" data-testid="ask-lowq">
+      품질 검사 기준보다 낮아 참고용이에요
+    </p>
+  ) : null;
+}
+
 export function AnswerCard({
   level,
   answer,
   reviewScore,
+  label = "답변",
+  lead,
+  actionFirst = false,
 }: {
   level: number;
   answer: Answer;
   reviewScore?: number | null | undefined;
+  /** 카드(article)의 이름. 대화 줄기에서는 「n번째 답」. */
+  label?: string;
+  /** 카드 맨 위에 붙일 줄(대화 줄기의 머리줄·바뀐 점). */
+  lead?: ReactNode;
+  /** 위급: 배지·이유 다음에 행동 세 구획을 먼저 두고 나머지는 뒤에 둔다(항목은 모두 남는다). */
+  actionFirst?: boolean;
 }) {
   if (answer.kind === "not_behavior") {
     // 행동 질문이 아닌 글: 단계 배지·기록·근거 없이 요약과 안내 한 줄만 보인다.
     return (
       <article
         className="card ask-answer"
-        aria-label="답변"
+        aria-label={label}
         data-kind="not_behavior"
         data-fb="common.answer"
       >
+        {lead}
         <p>{answer.summary}</p>
         <p className="meta ask-guidance" data-testid="ask-guidance">
           {answer.levelReason}
@@ -36,19 +105,14 @@ export function AnswerCard({
     );
   }
   const observe = answer.observe;
-  return (
-    <article className="card ask-answer" aria-label="답변" data-fb="common.answer">
-      <LevelBadge level={level} />
-      {typeof reviewScore === "number" && reviewScore < ASK_QUALITY_TARGET ? (
-        <p className="meta ask-lowq" data-testid="ask-lowq">
-          품질 검사 기준보다 낮아 참고용이에요
-        </p>
-      ) : null}
-      <p className="ask-reason">{answer.levelReason}</p>
-
+  const summary = (
+    <>
       <h3>상황 요약</h3>
       <p>{answer.summary}</p>
-
+    </>
+  );
+  const records = (
+    <>
       {answer.fromRecords.length > 0 && (
         <>
           <h3>기록에서 본 것</h3>
@@ -67,7 +131,10 @@ export function AnswerCard({
           </ul>
         </>
       )}
-
+    </>
+  );
+  const evid = (
+    <>
       <h3>근거</h3>
       <ul className="ask-list">
         {answer.evidence.map((e, i) => (
@@ -81,30 +148,22 @@ export function AnswerCard({
           </li>
         ))}
       </ul>
-
-      <h3>지금 해 볼 것</h3>
-      <ol className="ask-list ask-steps-list">
-        {answer.tryNow.map((t, i) => (
-          <li key={String(i)}>
-            {t.action}
-            {t.basis === GENERAL_BASIS ? (
-              <span className="meta ask-general" data-testid="ask-general">
-                {" "}
-                일반 권고
-              </span>
-            ) : null}
-            {t.say ? <q className="ask-say">{t.say}</q> : null}
-          </li>
-        ))}
-      </ol>
-
-      <h3>피할 것</h3>
-      <ul className="ask-list">
-        {answer.avoid.map((a, i) => (
-          <li key={String(i)}>{a}</li>
-        ))}
-      </ul>
-
+    </>
+  );
+  const tryNow = (
+    <>
+      <h3>{SECTION_TITLES.tryNow}</h3>
+      <TryNowList answer={answer} />
+    </>
+  );
+  const avoid = (
+    <>
+      <h3>{SECTION_TITLES.avoid}</h3>
+      <AvoidList answer={answer} />
+    </>
+  );
+  const obs = (
+    <>
       {observe ? (
         <>
           <h3>관찰 방법</h3>
@@ -118,14 +177,16 @@ export function AnswerCard({
           </dl>
         </>
       ) : null}
-
-      <h3>단계가 올라가는 신호</h3>
-      <ul className="ask-list">
-        {answer.upIf.map((u, i) => (
-          <li key={String(i)}>{u}</li>
-        ))}
-      </ul>
-
+    </>
+  );
+  const up = (
+    <>
+      <h3>{SECTION_TITLES.upIf}</h3>
+      <UpIfList answer={answer} />
+    </>
+  );
+  const rest = (
+    <>
       <h3>단계가 내려가는 신호</h3>
       <ul className="ask-list">
         {answer.downIf.map((d, i) => (
@@ -146,6 +207,38 @@ export function AnswerCard({
           <p className="meta">{answer.limits}</p>
         </>
       ) : null}
+    </>
+  );
+  return (
+    <article className="card ask-answer" aria-label={label} data-fb="common.answer">
+      {lead}
+      <LevelBadge level={level} />
+      <LowQualityNote reviewScore={reviewScore} />
+      <p className="ask-reason">{answer.levelReason}</p>
+
+      {actionFirst ? (
+        <>
+          {tryNow}
+          {avoid}
+          {up}
+          {summary}
+          {records}
+          {evid}
+          {obs}
+          {rest}
+        </>
+      ) : (
+        <>
+          {summary}
+          {records}
+          {evid}
+          {tryNow}
+          {avoid}
+          {obs}
+          {up}
+          {rest}
+        </>
+      )}
     </article>
   );
 }

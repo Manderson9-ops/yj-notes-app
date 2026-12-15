@@ -35,6 +35,9 @@ const TABS: { to: string; label: string; icon: ReactNode; end: boolean; fb: FbId
 
 type Mode = "off" | "pin" | "sheet";
 
+/** 질문 상세(/ask/숫자)는 아래에 입력 한 줄이 붙으므로 하단 탭을 그리지 않는다(목록으로 가는 길은 화면 안 링크와 메뉴). */
+const ASK_DETAIL = /^\/ask\/\d+\/?$/;
+
 export function AppShell() {
   const [mode, setMode] = useState<Mode>("off");
   const [used, setUsed] = useState(false);
@@ -42,6 +45,7 @@ export function AppShell() {
   const openRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
   const { pathname } = useLocation();
+  const askDetail = ASK_DETAIL.test(pathname);
   // 칩 줄 강조 면 미끄러짐(M36-32)
   useEffect(() => startSegSlide(), []);
   // 화면(경로)이 바뀌면 짚기 모드는 끝난다(렌더 중 상태 맞춤).
@@ -104,25 +108,27 @@ export function AppShell() {
           </NavLink>
         </div>
       </header>
-      <main className="shell-main">
+      <main className={askDetail ? "shell-main shell-main--ask" : "shell-main"}>
         <Outlet />
       </main>
-      <nav className="tabbar" aria-label="주요 메뉴" data-fb="shell">
-        {TABS.map((t) => (
-          <NavLink key={t.to} to={t.to} end={t.end} className="tab" data-fb={t.fb}>
-            {t.icon}
-            <span>{t.label}</span>
-            <ThemeDecor slot="tab" />
-            {t.to === "/notes" && (
-              <QuietBoundary>
-                <Suspense fallback={null}>
-                  <NotesBadge />
-                </Suspense>
-              </QuietBoundary>
-            )}
-          </NavLink>
-        ))}
-      </nav>
+      {!askDetail && (
+        <nav className="tabbar" aria-label="주요 메뉴" data-fb="shell">
+          {TABS.map((t) => (
+            <NavLink key={t.to} to={t.to} end={t.end} className="tab" data-fb={t.fb}>
+              {t.icon}
+              <span>{t.label}</span>
+              <ThemeDecor slot="tab" />
+              {t.to === "/notes" && (
+                <QuietBoundary>
+                  <Suspense fallback={null}>
+                    <NotesBadge />
+                  </Suspense>
+                </QuietBoundary>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+      )}
       {used && (
         <Suspense fallback={null}>
           <FeedbackSheet
