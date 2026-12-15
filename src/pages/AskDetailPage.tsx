@@ -1,222 +1,43 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { AnswerCard } from "../components/ask/AnswerCard";
-import { ResearchSection } from "../features/research/ResearchSection";
-import { ShareBar } from "../components/ask/ShareBar";
-import { Conversation } from "../components/ask/Conversation";
-import { WorkerStatus } from "../components/ask/WorkerStatus";
-import { VoteBar } from "../components/ask/VoteBar";
-import { RedFlagCard } from "../components/ask/RedFlagCard";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, NavigationType, useNavigate, useNavigationType, useParams } from "react-router-dom";
+import { AskDock } from "../components/ask/AskDock";
+import { AskThread, type SheetView } from "../components/ask/AskThread";
+import AskSheets, { type OpenSheet } from "../components/ask/AskSheets";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { CheckIcon, ChevronIcon } from "../components/icons";
 import { Notice } from "../components/Notice";
 import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
 import { Skeleton } from "../components/motion";
-import {
-  useAskDetail,
-  useAskFeedback,
-  useDeleteAsk,
-  useInstant,
-  type AskDetail,
-} from "../lib/ask/api";
+import { isAdminDevice, useResearchMe } from "../features/research/useResearchMe";
+import { ApiError } from "../lib/api";
+import { useAskDetail, useDeleteAsk, type AskDetail } from "../lib/ask/api";
 import { COPY } from "../lib/ask/copy";
-import { LABELS } from "../lib/ask/labels";
-import { hasRedCardFailed, isCardActive } from "../lib/ask/thread";
+import { isBodyItem, isCardActive, isReplyActive, threadItems } from "../lib/ask/thread";
 import type { ShareMode } from "../lib/ask/share";
-import {
-  oldAnswerLine,
-  reaskByLine,
-  STATUS_LINE,
-  STEPS,
-  stepIndex,
-  whenKo,
-} from "../lib/ask/format";
-import { formatShortKo } from "../lib/dateFormat";
-import { getDefaultRecorder } from "../lib/logs/ids";
-import { splitReaskReason } from "../../shared/ask-schema";
 import { useOverview } from "../lib/notesApi";
 import "../styles/notes.css";
 import "../styles/ask.css";
+import "../styles/ask-thread.css";
 
-/** 다시 답변 중이면 줄 문구를 「다시 작성」 쪽으로 바꾼다(단계 모양은 그대로). */
-function lineOf(status: AskDetail["status"], reasking: boolean): string {
-  if (!reasking) return STATUS_LINE[status];
-  if (status === "reviewing") return COPY.reaskReview;
-  if (status === "pending") return COPY.reaskPending;
-  return `${COPY.reaskLine1} ${COPY.reaskLine2}`;
+export { Progress } from "../components/ask/Waiting";
+
+/** 마지막 본문 항목의 윗줄이 화면 아래 줄(입력 줄) 아래로 밀려 안 보이는가. */
+function isBelow(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  const dock = document.querySelector(".ask-dock")?.getBoundingClientRect().height ?? 64;
+  return el.getBoundingClientRect().top > window.innerHeight - dock;
 }
 
-export function Progress({ status, reasking }: { status: AskDetail["status"]; reasking: boolean }) {
-  const at = stepIndex(status);
-  // 미완료에서 완료로 바뀐 단계만 체크가 그려진다(T-MO1 M36-15): 다시 답변으로 되돌아갔다 끝나도 다시 그려지고, 처음부터 끝나 있던 단계는 그대로 보인다.
-  const [prev, setPrev] = useState({ at, status, fresh: [] as number[] });
-  if (prev.at !== at || prev.status !== status) {
-    const was = (i: number) => i < prev.at || prev.status === "done";
-    const fresh = STEPS.flatMap((_, i) => ((i < at || status === "done") && !was(i) ? [i] : []));
-    setPrev({ at, status, fresh });
-  }
-  return (
-    <>
-      <ol className="ask-progress" aria-label="진행 단계">
-        {STEPS.map((label, i) => (
-          <li
-            key={label}
-            data-state={i < at || status === "done" ? "done" : i === at ? "now" : "next"}
-            data-draw={prev.fresh.includes(i) ? "1" : undefined}
-            aria-current={i === at && status !== "done" ? "step" : undefined}
-          >
-            {i < at || status === "done" ? (
-              <CheckIcon size={16} />
-            ) : (
-              <span aria-hidden="true">{i + 1}</span>
-            )}
-            <span>{reasking && label === "작성 중" ? "다시 작성 중" : label}</span>
-          </li>
-        ))}
-      </ol>
-      <p role="status" aria-live="polite" className="ask-status-line">
-        {lineOf(status, reasking)}
-      </p>
-    </>
-  );
-}
-
-function Instant({ id }: { id: number }) {
-  const q = useInstant(id);
-  if (q.isPending) return null;
-  if (q.isError) return null;
-  const { notes, docs } = q.data;
-  return (
-    <section aria-labelledby="ask-instant">
-      <h2 id="ask-instant">비슷한 알림장·자료</h2>
-      {notes.length === 0 && docs.length === 0 ? (
-        <p className="meta">{COPY.noInstant}</p>
-      ) : (
-        <div className="card">
-          {notes.map((n) => (
-            <Link
-              key={n.id}
-              to={`/notes/${n.date}`}
-              className="list-row ask-hit"
-              data-fb="ask-detail.hit"
-            >
-              <span>
-                <span className="meta">{formatShortKo(n.date)}</span>
-                <br />
-                {n.snippet}
-              </span>
-            </Link>
-          ))}
-          {docs.map((d) => (
-            <Link
-              key={d.slug}
-              to={`/library/doc/${d.slug}`}
-              className="list-row ask-hit"
-              data-fb="ask-detail.hit"
-            >
-              <span>
-                <span className="meta">자료</span>
-                <br />
-                {d.title}
-              </span>
-            </Link>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** 해 봤어요 메모: 해 본 방법과 결과를 적으면 다음 답변에 반영돼요(도움 여부는 위 표). */
-function Memo({ detail }: { detail: AskDetail }) {
-  const id = detail.question.id;
-  const send = useAskFeedback(id);
-  const by = getDefaultRecorder() ?? "가족";
-  const [note, setNote] = useState("");
-  return (
-    <section aria-labelledby="ask-feedback">
-      <h2 id="ask-feedback">{LABELS.noteTitle}</h2>
-      <p className="meta" id="ask-note-guide">
-        {COPY.noteGuide}
-      </p>
-      <div className="field-row">
-        <label htmlFor="ask-note" className="sr-only">
-          {LABELS.noteTitle}
-        </label>
-        <textarea
-          id="ask-note"
-          aria-describedby="ask-note-guide"
-          className="field field-area"
-          data-fb="ask-detail.note"
-          rows={3}
-          maxLength={500}
-          placeholder={COPY.noteHint}
-          value={note}
-          onChange={(e) => {
-            setNote(e.target.value);
-          }}
-        />
-        <button
-          type="button"
-          className="btn"
-          data-fb="ask-detail.note.send"
-          disabled={send.isPending || note.trim() === ""}
-          onClick={() => {
-            send.mutate(
-              { by, note: note.trim() },
-              {
-                onSuccess: () => {
-                  setNote("");
-                },
-              },
-            );
-          }}
-        >
-          {send.isPending ? "남기는 중" : "메모 남기기"}
-        </button>
-      </div>
-      {send.isError && (
-        <div role="alert">
-          <Notice tone="warn">{COPY.noteFail}</Notice>
-        </div>
-      )}
-      {detail.feedback.length > 0 && (
-        <div className="card">
-          {detail.feedback.map((f) => (
-            <div className="list-row" key={f.id}>
-              <span>
-                <span className="meta">
-                  {f.by} · {whenKo(f.createdAt)}
-                </span>
-                <br />
-                <span className="ask-note">{f.note}</span>
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** 이전 답변(다시 답변 전의 답): 접어 둔다. */
-function OldAnswers({ detail }: { detail: AskDetail }) {
-  if (detail.history.length === 0) return null;
-  return (
-    <section aria-labelledby="ask-old">
-      <h2 id="ask-old">{LABELS.oldTitle}</h2>
-      {[...detail.history].reverse().map((h) => (
-        <details key={h.version} className="ask-old">
-          <summary data-fb="ask-detail.old">
-            <ChevronIcon size={20} />
-            <span>{oldAnswerLine(h.version, h.createdAt)}</span>
-          </summary>
-          <AnswerCard level={h.level ?? h.answer.level} answer={h.answer} />
-        </details>
-      ))}
-    </section>
-  );
+/** 마지막 본문 항목이 화면 아래 줄(입력 줄) 위에 보이게 옮긴다. 항목이 화면보다 길면 그 첫 줄이 위에 오게 한다. 부드러운 스크롤은 쓰지 않는다. */
+function scrollToLast(el: HTMLElement | null) {
+  if (!el) return;
+  const dock = document.querySelector(".ask-dock")?.getBoundingClientRect().height ?? 64;
+  // 위급이면 붉은 고정 줄이 맨 위를 가린다: 그 높이만큼 아래에 맞춘다
+  const bar = document.querySelector(".ask-red-top")?.getBoundingClientRect().height ?? 0;
+  const room = window.innerHeight - dock - bar;
+  const r = el.getBoundingClientRect();
+  const dy = r.height > room ? r.top - bar - 8 : r.bottom - (window.innerHeight - dock);
+  if (dy > 0 || r.height > room) window.scrollBy({ top: dy, behavior: "instant" });
 }
 
 export default function AskDetailPage() {
@@ -227,20 +48,22 @@ export default function AskDetailPage() {
   const overview = useOverview();
   const del = useDeleteAsk();
   const [asking, setAsking] = useState(false);
+  const gone = detail.isError && detail.error instanceof ApiError && detail.error.status === 404;
 
   return (
     <Screen fb="ask-detail">
-      <h1>질문</h1>
-      <p>
+      <div className="ask-top">
         <Link to="/ask" className="link" data-fb="ask-detail.back">
           물어보기로 돌아가기
         </Link>
-      </p>
+        <h1>질문</h1>
+      </div>
       {id === null ? (
         <Notice tone="alert">{COPY.notFound}</Notice>
       ) : detail.isPending ? (
         <Skeleton card />
-      ) : detail.isError ? (
+      ) : detail.data === undefined || gone ? (
+        // 받아 둔 질문이 있으면 조회가 한 번 실패해도 지우지 않는다. 지워진 질문(404)만 오류를 보인다.
         <QueryError
           error={detail.error}
           onRetry={() => {
@@ -248,16 +71,15 @@ export default function AskDetailPage() {
           }}
         />
       ) : (
-        <div className="reveal">
-          <Body
-            detail={detail.data}
-            medianTotalMs={overview.data?.ask.medianTotalMs7d ?? null}
-            checkedAt={detail.dataUpdatedAt}
-            onDelete={() => {
-              setAsking(true);
-            }}
-          />
-        </div>
+        <Body
+          key={id}
+          detail={detail.data}
+          medianTotalMs={overview.data?.ask.medianTotalMs7d ?? null}
+          checkedAt={detail.dataUpdatedAt}
+          onDelete={() => {
+            setAsking(true);
+          }}
+        />
       )}
       <ConfirmDialog
         open={asking}
@@ -297,134 +119,179 @@ function Body({
   checkedAt: number;
   onDelete: () => void;
 }) {
-  const { question, status } = detail;
-  const reasking = detail.reask.count > 0 && status !== "done" && status !== "failed";
+  const { status } = detail;
+  const me = useResearchMe();
+  const admin = isAdminDevice(me.data);
+  const [sheet, setSheet] = useState<OpenSheet | null>(null);
+  // 시트 모음은 한 번 열면 닫아도 붙여 둔다(쓰던 글이 남는다)
+  const [sheetsUsed, setSheetsUsed] = useState(false);
   const [mode, setMode] = useState<ShareMode>("summary");
+  // 시트를 연 때의 찾은 자료 번호: 버린 뒤에도 그 자리에서 다시 근거로 넣을 수 있다
+  const [reviewIds, setReviewIds] = useState<readonly number[]>([]);
   // 다시 답변을 요청하면 포커스를 진행 상황으로 옮기고 알린다(알림 칸은 늘 떠 있어야 읽힌다).
   const [announce, setAnnounce] = useState("");
   const progressRef = useRef<HTMLHeadingElement>(null);
   const chatRef = useRef<HTMLHeadingElement>(null);
+  const lastRef = useRef<HTMLLIElement>(null);
   const focusPending = useRef(false);
-  // 위급 턴의 카드를 끝내 만들지 못했으면 이전 카드 위에 경고를 고정한다(정상 종료로 다루지 않는다).
-  const redFailed = hasRedCardFailed(detail);
-  const cardRedo = detail.turns.some(isCardActive);
+  // 시트에서 다시 답변을 보낸 뒤, 시트가 닫히면 「대화」 제목으로 포커스를 옮긴다
+  const focusAfterClose = useRef(false);
+  const statusRef = useRef(status);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+  // 뒤로 가기·새로 고침(POP)으로 이미 내려가 있는 자리는 그대로 둔다. 그 밖(목록에서 눌러 들어옴 등)은 늘 자리를 잡는다.
+  const navType = useNavigationType();
+  const keepScroll = useRef(navType === NavigationType.Pop && window.scrollY !== 0);
+  // 아직 답이 없는 질문을 눌러 들어오면 맨 위부터 보인다
+  useLayoutEffect(() => {
+    if (!keepScroll.current && status !== "done" && window.scrollY !== 0)
+      window.scrollTo({ top: 0, behavior: "instant" });
+    // 처음 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const follow = useRef(false);
   useEffect(() => {
     if (focusPending.current && status !== "done") {
       focusPending.current = false;
       progressRef.current?.focus();
     }
   }, [status]);
-  const reaskChoice = detail.reask.reason
-    ? (splitReaskReason(detail.reask.reason).choice ?? detail.reask.reason)
-    : "";
+  // 처음 자리(설계 §8): 화면을 연 때의 첫 데이터에서 한 번만 옮긴다. 기다리다 답이 온 것은 자리를 옮기지 않고, 새로 고침·뒤로 가기·#조각 이동과도 싸우지 않는다.
+  useEffect(() => {
+    if (status === "done" && window.location.hash === "" && !keepScroll.current)
+      scrollToLast(lastRef.current);
+    // 처음 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // 내가 보낸 글만 따라 내려간다: 조회로 온 새 글은 읽던 자리를 옮기지 않고, 안 보이는 곳에 오면 「아래에 새 글이 있어요」만 띄운다
+  const bodyItems = threadItems(detail).filter(isBodyItem);
+  const bodyCount = bodyItems.length;
+  const lastItem = bodyItems.at(-1);
+  // 글이 새로 생긴 때만 바뀌는 열쇠(집 PC 가 집어 간 것 같은 진행 단계 변화는 새 글이 아니다)
+  const lastKey =
+    lastItem === undefined
+      ? ""
+      : lastItem.kind === "card"
+        ? `card-${String(lastItem.card.no)}`
+        : lastItem.kind === "turn"
+          ? `turn-${String(lastItem.turn.id)}-${String(isReplyActive(lastItem.turn))}-${String(isCardActive(lastItem.turn))}`
+          : lastItem.kind;
+  const seen = useRef(bodyCount);
+  const seenKey = useRef(lastKey);
+  const [newBelow, setNewBelow] = useState(false);
+  useEffect(() => {
+    const grew = bodyCount > seen.current;
+    seen.current = bodyCount;
+    const changed = lastKey !== seenKey.current;
+    seenKey.current = lastKey;
+    if (follow.current && grew) {
+      follow.current = false;
+      scrollToLast(lastRef.current);
+      setNewBelow(false);
+    } else if (changed) {
+      setNewBelow(isBelow(lastRef.current));
+    }
+  }, [bodyCount, lastKey]);
+  useEffect(() => {
+    if (!newBelow) return;
+    const check = () => {
+      if (!isBelow(lastRef.current)) setNewBelow(false);
+    };
+    window.addEventListener("scroll", check, { passive: true });
+    window.addEventListener("resize", check);
+    return () => {
+      window.removeEventListener("scroll", check);
+      window.removeEventListener("resize", check);
+    };
+  }, [newBelow]);
+  useEffect(() => {
+    if (sheet !== null || !focusAfterClose.current) return;
+    focusAfterClose.current = false;
+    // 시트가 닫히며 브라우저가 포커스를 되돌리는 일이 끝난 다음에 옮긴다
+    const t = window.requestAnimationFrame(() => {
+      // 옛 서버처럼 질문이 대기로 돌아간 경우는 진행 상황이 포커스를 가져간다(위 효과)
+      if (statusRef.current === "done") chatRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      window.cancelAnimationFrame(t);
+    };
+  }, [sheet]);
+
+  // 자료 캡슐의 다시 답변: 포커스·자리는 옮기지 않고 알림과 따라 내려가기만 한다
+  const afterCapsuleReask = () => {
+    follow.current = true;
+    setAnnounce(COPY.reaskSent);
+  };
+  // 시트의 다시 답변: 시트를 닫고 알린 다음, 닫힌 뒤 「대화」 제목으로 포커스. 옛 서버(질문이 대기로 돌아감)는 위 효과가 진행 상황으로 옮긴다.
+  const afterSheetReask = () => {
+    focusPending.current = true;
+    focusAfterClose.current = true;
+    follow.current = true;
+    setSheet(null);
+    setAnnounce(COPY.reaskSent);
+  };
+  const open = (view: SheetView, no = 0) => {
+    if (view === "review") setReviewIds(detail.research?.found.map((f) => f.id) ?? []);
+    setSheetsUsed(true);
+    setSheet({ view, no });
+  };
   return (
     <>
-      <p role="status" aria-live="polite" className="sr-only" data-testid="ask-announce">
-        {announce}
-      </p>
-      {(detail.redFlag || redFailed) && <RedFlagCard />}
-      {redFailed && (
-        <div role="alert" data-testid="ask-red-failed">
-          <Notice tone="alert">{COPY.redFailed}</Notice>
-        </div>
-      )}
-      {detail.originQuestionId !== null && (
-        <p>
-          <Link
-            to={`/ask/${String(detail.originQuestionId)}`}
-            className="link"
-            data-fb="ask-detail.origin"
-          >
-            {COPY.originLink}
-          </Link>
+      <div className="reveal ask-main">
+        <p role="status" aria-live="polite" className="sr-only" data-testid="ask-announce">
+          {announce}
         </p>
-      )}
-      <section aria-labelledby="ask-q">
-        <h2 id="ask-q">질문</h2>
-        <div className="card" data-fb="ask-detail.question">
-          <p className="meta">
-            {question.askedBy} · {whenKo(question.createdAt)}
-          </p>
-          <p className="ask-question">{question.body}</p>
-        </div>
-      </section>
-
-      {status !== "done" && (
-        <section aria-labelledby="ask-progress">
-          <h2 id="ask-progress" ref={progressRef} tabIndex={-1}>
-            진행 상황
-          </h2>
-          <Progress status={status} reasking={reasking} />
-          {reasking && (
-            <p className="ask-reask-by" data-testid="ask-reask-by">
-              {reaskByLine(detail.reask.by ?? "", reaskChoice)}
-            </p>
-          )}
-          {status !== "failed" && (
-            <WorkerStatus detail={detail} medianTotalMs={medianTotalMs} checkedAt={checkedAt} />
-          )}
-          {status === "failed" && (
-            <>
-              <Notice tone="alert">
-                <span>{COPY.fail1}</span> <span>{COPY.fail2}</span>
-              </Notice>
-              <p>
-                <Link to="/ask" className="btn" data-fb="ask-detail.new">
-                  {LABELS.askNew}
-                </Link>
-              </p>
-            </>
-          )}
-        </section>
-      )}
-
-      <Instant id={question.id} />
-
-      {status === "done" && (
-        <section aria-labelledby="ask-answer">
-          <h2 id="ask-answer">답변</h2>
-          {detail.answer ? (
-            <>
-              {cardRedo && (
-                <p className="meta" data-testid="ask-card-redo-top">
-                  {COPY.cardRedoTop}
-                </p>
-              )}
-              <AnswerCard
-                level={detail.answer.level ?? detail.answer.answer.level}
-                answer={detail.answer.answer}
-                reviewScore={detail.answer.reviewScore}
-              />
-              <ResearchSection detail={detail} />
-              <ShareBar detail={detail} mode={mode} onMode={setMode} />
-            </>
-          ) : (
-            <Notice tone="warn">{COPY.noAnswer}</Notice>
-          )}
-        </section>
-      )}
-
-      {status === "done" && <Conversation detail={detail} headingRef={chatRef} />}
-
-      {status === "done" && (
-        <VoteBar
+        <AskThread
           detail={detail}
-          onReasked={() => {
-            // 새 서버: 질문은 done 으로 남고 대화에 다시 답변 턴이 생긴다 → 포커스를 대화로. 옛 서버(질문이 대기로 돌아감)는 아래 효과가 진행 상황으로 옮긴다.
-            focusPending.current = true;
-            setAnnounce(COPY.reaskSent);
-            chatRef.current?.focus();
+          medianTotalMs={medianTotalMs}
+          checkedAt={checkedAt}
+          admin={admin}
+          onSheet={open}
+          onReasked={afterCapsuleReask}
+          headingRef={chatRef}
+          progressRef={progressRef}
+          lastRef={lastRef}
+        />
+      </div>
+      <AskDock
+        detail={detail}
+        onMenu={() => {
+          open("menu");
+        }}
+        onSent={() => {
+          follow.current = true;
+        }}
+        {...(newBelow
+          ? {
+              onNewBelow: () => {
+                scrollToLast(lastRef.current);
+                // 누른 버튼이 사라지므로 포커스를 새 글로 옮긴다
+                if (lastRef.current) {
+                  lastRef.current.tabIndex = -1;
+                  lastRef.current.focus({ preventScroll: true });
+                }
+                setNewBelow(false);
+              },
+            }
+          : {})}
+      />
+      {sheetsUsed && (
+        <AskSheets
+          detail={detail}
+          sheet={sheet}
+          onSheet={setSheet}
+          mode={mode}
+          onMode={setMode}
+          admin={admin}
+          reviewIds={reviewIds}
+          onReasked={afterSheetReask}
+          onDelete={() => {
+            setSheet(null);
+            onDelete();
           }}
         />
       )}
-      {status === "done" && <Memo detail={detail} />}
-      <OldAnswers detail={detail} />
-
-      <p>
-        <button type="button" className="btn" data-fb="ask-detail.delete" onClick={onDelete}>
-          질문 지우기
-        </button>
-      </p>
     </>
   );
 }

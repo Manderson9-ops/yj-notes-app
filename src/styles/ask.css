@@ -387,13 +387,14 @@
   margin-top: var(--space-2);
 }
 
-.ask-chat-form {
-  margin-top: var(--space-3);
-}
-
 .ask-lock {
   margin: var(--space-2) 0;
   font-weight: 600;
+}
+
+/* 새 글(copy.ts)의 제목·버튼은 장식 글꼴에 없는 글자가 섞이지 않게 본문 글꼴로 그린다(T-CX1) */
+:root:root :is(h2, h3, .btn, .btn-primary).ask-bodyfont {
+  font-family: var(--font-body);
 }
 
 /* 크레용 장식 글꼴 부분 집합에 없는 글자(공·유·복)가 섞이지 않게, 공유·복사 버튼은 글 전체를 본문 글꼴로 쓴다.

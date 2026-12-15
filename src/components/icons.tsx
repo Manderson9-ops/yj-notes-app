@@ -87,6 +87,14 @@ export function BackspaceIcon() {
 }
 
 /** 펼침 쐐기(▸): 닫힘은 오른쪽, 열림은 CSS 로 아래로 돌린다. */
+export function MenuIcon() {
+  return (
+    <Icon width="20" height="20">
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </Icon>
+  );
+}
+
 export function ChevronIcon({ size = 20 }: { size?: number }) {
   return (
     <Icon width={size} height={size} className="chevron">

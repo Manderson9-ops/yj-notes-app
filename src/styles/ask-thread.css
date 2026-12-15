@@ -1,0 +1,556 @@
+/* 질문 상세 대화 화면(T-CX1, docs/design/ask-thread.md). 색·모양은 토큰만 쓴다(새 색 없음). 테마 분기 없음. */
+
+/* 이 화면의 본문은 아래 입력 줄까지 채운다: 본문이 짧아도 입력 줄이 화면 맨 아래에 붙는다(main 아래 여백 없음) */
+.shell-main--ask {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+
+.shell-main--ask > .fb-root {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ask-main {
+  flex: 1;
+}
+
+/* 위: 돌아가기 링크와 제목 한 줄(본문과 함께 스크롤되어 올라간다) */
+.ask-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.ask-top h1 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+/* 위급: 맨 위 붉은 줄은 스크롤해도 남는다(sticky 조상에 overflow·transform 이 없다) */
+.ask-red-top {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--space-4)) var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--c-alert);
+  color: var(--c-alert-bg);
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.ask-red-top > svg {
+  flex: none;
+}
+
+/* 대화 줄기 */
+.ask-thread {
+  margin: 0;
+}
+
+.ask-thread > h2.sr-only {
+  margin: 0;
+}
+
+.ask-flow {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-flow > li {
+  min-width: 0;
+}
+
+.ask-flow .ask-bubble[data-role="asker"] {
+  max-width: 88%;
+}
+
+/* 답 카드 첫 화면판 */
+.ask-ans {
+  max-width: 600px;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: var(--bw) solid var(--c-line);
+  border-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--space-1);
+  background: var(--c-surface);
+  line-height: 1.42;
+}
+
+.ask-ans > * + * {
+  margin-top: var(--space-2);
+}
+
+.ask-ans-head > p {
+  margin: 0;
+}
+
+.ask-change {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) var(--space-3);
+  border: 2px solid var(--c-ok);
+  border-radius: var(--radius);
+  background: var(--c-ok-bg);
+  color: var(--c-fg);
+  font-weight: 700;
+}
+
+.ask-ans .ask-reason {
+  margin: var(--space-1) 0 0;
+}
+
+.ask-act {
+  padding: var(--space-1) var(--space-3) var(--space-2);
+  border-left: 5px solid var(--c-accent);
+  border-radius: var(--radius);
+  background: var(--c-info-bg);
+  color: var(--c-fg);
+}
+
+.ask-act > h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-base);
+  line-height: 1.35;
+}
+
+.ask-act[data-sec="now"] > h3 {
+  color: var(--c-info);
+}
+
+.ask-act[data-sec="avoid"] {
+  border-left-color: var(--c-border);
+  background: var(--c-surface-2);
+}
+
+.ask-act[data-sec="up"] {
+  border-left-color: var(--c-warn);
+  background: var(--c-warn-bg);
+}
+
+.ask-act[data-sec="up"] > h3 {
+  color: var(--c-warn);
+}
+
+.ask-act .ask-list > li + li {
+  margin-top: var(--space-1);
+}
+
+.ask-ans-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ask-ans > .btn,
+.ask-ans-head + .btn {
+  margin-top: var(--space-2);
+}
+
+/* 가족 의견 한 줄 */
+.ask-voteline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--tap);
+  padding: var(--space-1) 2px;
+  border: 0;
+  border-top: 1px solid var(--c-divider);
+  background: transparent;
+  color: var(--c-fg);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ask-voteline-go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--c-link);
+}
+
+/* 자료 캡슐: 화면에 하나뿐 */
+.ask-capsule {
+  max-width: 600px;
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--c-border);
+  border-radius: 22px;
+  background: var(--c-surface);
+}
+
+.ask-capsule[data-state="found"] {
+  border-color: var(--c-ok);
+}
+
+.ask-capsule > * + * {
+  margin-top: var(--space-1);
+}
+
+.ask-cap-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+}
+
+.ask-cap-main > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.ask-cap-main > .btn {
+  flex: none;
+}
+
+.ask-cap-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.ask-cap-bar > i {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--c-divider);
+}
+
+.ask-cap-bar > i[data-on="1"] {
+  background: var(--c-accent);
+}
+
+.ask-cap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ask-needs > summary {
+  color: var(--c-link);
+}
+
+.ask-wait > h2 {
+  margin-top: 0;
+  font-size: var(--fs-base);
+}
+
+/* 아래 한 줄: 메뉴 · 입력 · 보내기. 비어 있을 때 64px 이하(테두리 1 + 7 + 48 + 8), 안전 영역은 따로 더한다 */
+.ask-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: auto calc(-1 * var(--space-4)) 0;
+  background: var(--c-surface);
+  border-top: 1px solid var(--c-divider);
+}
+
+.ask-dock-form {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 7px var(--space-2) calc(8px + env(safe-area-inset-bottom));
+}
+
+.ask-dock-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 48px;
+  min-height: 48px;
+  max-height: 104px;
+  padding: 9px 10px;
+  border: var(--bw) solid var(--c-border);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font: inherit;
+  line-height: 1.3;
+  resize: none;
+}
+
+.ask-dock-field::placeholder {
+  color: var(--c-muted);
+  opacity: 1;
+}
+
+:root:root .ask-dock .ask-dock-btn {
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 56px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 var(--space-2);
+  font-size: var(--fs-sm);
+  line-height: 1.1;
+}
+
+.ask-dock .ask-lock,
+.ask-dock > .notice,
+.ask-dock > div > .notice {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+}
+
+.ask-dock .ask-lock {
+  background: var(--c-info-bg);
+  color: var(--c-info);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.ask-dock > .ask-redflag {
+  margin: 0;
+}
+
+/* 시트: 한 번에 한 가지 일(<dialog> 모달). 배경(::backdrop)을 눌러도 닫힌다 */
+.ask-sheet {
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 640px;
+  max-height: 90dvh;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-top: 2px solid var(--c-border);
+  border-radius: 20px 20px 0 0;
+  background: var(--c-surface);
+  color: var(--c-fg);
+  line-height: 1.5;
+  overscroll-behavior: contain;
+}
+
+.ask-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.ask-sheet::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+
+.ask-sheet-in {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ask-sheet-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--c-divider);
+}
+
+.ask-sheet-head > h2 {
+  margin: 0;
+  font-size: var(--fs-base);
+  line-height: 1.3;
+}
+
+.ask-sheet-head > h2:focus {
+  outline: none;
+}
+
+.ask-sheet-head > .btn {
+  flex: none;
+  min-width: 64px;
+}
+
+.ask-sheet-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ask-sheet-body > * {
+  min-width: 0;
+}
+
+.ask-sheet-body > [hidden] {
+  display: none;
+}
+
+.ask-sheet-body h2:not(.ask-bodyfont) {
+  margin-top: 0;
+}
+
+.ask-menu {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 60px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--bw) solid var(--c-border);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.menu-item > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.menu-item > svg {
+  color: var(--c-accent);
+}
+
+/* 이전 답과 비교: 새로 생긴 줄은 색뿐 아니라 글자 「새로」와 굵은 밑줄로도 보인다 */
+.ask-two {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ask-two > section {
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--c-surface-2);
+}
+
+.ask-two > section[data-now] {
+  border: 2px solid var(--c-ok);
+  background: var(--c-ok-bg);
+}
+
+.ask-two h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-base);
+}
+
+.ask-two p {
+  margin: 0 0 var(--space-1);
+}
+
+.ask-new {
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 4px;
+}
+
+.ask-ok-line {
+  margin: var(--space-2) 0 0;
+  color: var(--c-ok);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-sheet {
+    animation: none;
+  }
+}
+
+/* 위급 줄 바로 아래의 보통 줄(고정되지 않는다) */
+.ask-red-after {
+  margin: 0 0 var(--space-2);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+/* 위급이면 붉은 고정 줄이 위를 가리므로, 포커스·자리 이동이 그 아래에 서게 한다 */
+.ask-thread > h2,
+.ask-flow > li {
+  scroll-margin-top: var(--space-2);
+}
+
+.ask-thread:has(.ask-red-top) > h2,
+.ask-thread:has(.ask-red-top) .ask-flow > li {
+  scroll-margin-top: 8rem;
+}
+
+/* 자료 「열기」 링크: 누르는 곳 48px 이상, 색은 링크 토큰 */
+.ask-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 48px;
+  color: var(--c-link);
+  font-weight: 700;
+}
+
+/* 찾은 자료 검토: 결정 단추 사이 간격, 인용은 왼쪽 선과 옅은 면 */
+.ask-decide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ask-sheet-body blockquote,
+.settings-section blockquote {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 4px solid var(--c-accent);
+  border-radius: var(--radius);
+  background: var(--c-surface-2);
+}
+
+/* 이 화면은 아래 입력 줄이 따로 자리를 잡으므로, 전역 아래 여유(탭바용)를 0 으로 둔다 — 글자를 칠 때마다 화면이 밀리는 일을 막는다 */
+html:has(.shell-main--ask) {
+  scroll-padding-bottom: 0;
+}
+
+/* 키보드로 옮긴 포커스가 아래 입력 줄에 가려지지 않게 */
+.ask-thread :is(a, button, summary, h2, [tabindex]) {
+  scroll-margin-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+/* 아래에 새 글이 있어요: 입력 줄 바로 위에 뜬다(입력 줄 높이는 그대로) */
+.ask-dock .ask-count {
+  margin: 0;
+  padding: 0 var(--space-3);
+  text-align: right;
+}
+
+.btn.ask-newbelow {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  right: 0;
+  width: max-content;
+  margin-inline: auto;
+  min-height: 48px;
+  /* 아래 답 글자가 비쳐 겹치지 않게 불투명하게 */
+  background: var(--c-surface);
+  white-space: nowrap;
+}

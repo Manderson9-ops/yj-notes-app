@@ -115,9 +115,16 @@ function renderAt() {
     </QueryClientProvider>,
   );
 }
+/** 아래 줄의 「메뉴」를 눌러 시트를 열고 항목을 고른다(표·공유·메모·이전 답은 시트 안에 있다). */
+async function openSheet(item: string) {
+  await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
+  await userEvent.click(await screen.findByRole("button", { name: item }));
+}
 const puts = () => calls.filter((c) => c.method === "PUT").map((c) => c.body);
-const upBtn = () => screen.getByRole("button", { name: /도움이 됐어요/ });
-const downBtn = () => screen.getByRole("button", { name: /도움이 안 됐어요/ });
+// 대화 아래 가족 의견 줄에도 같은 글이 읽히므로, 표 단추는 시트 안에서만 찾는다
+const inSheet = () => within(screen.getByTestId("ask-sheet"));
+const upBtn = () => inSheet().getByRole("button", { name: /도움이 됐어요/ });
+const downBtn = () => inSheet().getByRole("button", { name: /도움이 안 됐어요/ });
 const radio = (name: string) => screen.getByRole("radio", { name });
 
 /** 표를 서버처럼 저장하는 경로(PUT /vote). */
@@ -135,7 +142,10 @@ describe("표 (aria-pressed 토글)", () => {
   it("누르면 저장 + 안내(aria-live) → 같은 걸 다시 누르면 취소", async () => {
     voteRoutes();
     renderAt();
-    await screen.findByRole("button", { name: /도움이 됐어요/ });
+    await openSheet("가족 의견·공유");
+    await within(await screen.findByTestId("ask-sheet")).findByRole("button", {
+      name: /도움이 됐어요/,
+    });
     expect(upBtn()).toHaveAttribute("aria-pressed", "false");
     expect(downBtn()).toHaveAttribute("aria-pressed", "false");
     // 비어 있는 안내 칸은 자리를 차지하지 않는다(숨김)
@@ -161,7 +171,10 @@ describe("표 (aria-pressed 토글)", () => {
   it("👎 는 「표를 남겼어요. 아쉬운 점을 골라 주세요.」, 이유 없이 👍 와는 다른 안내", async () => {
     voteRoutes();
     renderAt();
-    await screen.findByRole("button", { name: /도움이 안 됐어요/ });
+    await openSheet("가족 의견·공유");
+    await within(await screen.findByTestId("ask-sheet")).findByRole("button", {
+      name: /도움이 안 됐어요/,
+    });
     await userEvent.click(downBtn());
     expect(await screen.findByText("표를 남겼어요. 아쉬운 점을 골라 주세요.")).toBeInTheDocument();
     expect(screen.queryByText(/반영했어요/)).toBeNull();
@@ -170,7 +183,10 @@ describe("표 (aria-pressed 토글)", () => {
   it("다른 쪽을 누르면 바꾸기(같은 사람의 표는 한 줄)", async () => {
     voteRoutes([vote("아빠", true)]);
     renderAt();
-    await screen.findByRole("button", { name: /도움이 됐어요/ });
+    await openSheet("가족 의견·공유");
+    await within(await screen.findByTestId("ask-sheet")).findByRole("button", {
+      name: /도움이 됐어요/,
+    });
     expect(upBtn()).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(downBtn());
     await waitFor(() => {
@@ -184,6 +200,7 @@ describe("표 (aria-pressed 토글)", () => {
     routes["GET /ask/7"] = () =>
       json(200, detail({ votes: [vote("엄마", true), vote("아빠", false, "이유")] }));
     renderAt();
+    await openSheet("가족 의견·공유");
     const sum = await screen.findByTestId("ask-vote-summary");
     expect(sum).toHaveTextContent("가족 의견: 엄마 👍");
     expect(sum).toHaveTextContent("아빠 👎");
@@ -196,6 +213,7 @@ describe("표 (aria-pressed 토글)", () => {
   it("메모 칸 안내 문구", async () => {
     routes["GET /ask/7"] = () => json(200, detail());
     renderAt();
+    await openSheet("가족 의견·공유");
     expect(
       await screen.findByText("해 본 방법과 결과를 적으면 다음 답변에 반영돼요"),
     ).toBeInTheDocument();
@@ -206,7 +224,10 @@ describe("이유 고르기 (라디오 그룹)", () => {
   it("👎 를 누르면 패널: 라디오 4개(aria-checked), 고르기 전엔 버튼이 막히고 안내가 붙는다", async () => {
     voteRoutes();
     renderAt();
-    await screen.findByRole("button", { name: /도움이 안 됐어요/ });
+    await openSheet("가족 의견·공유");
+    await within(await screen.findByTestId("ask-sheet")).findByRole("button", {
+      name: /도움이 안 됐어요/,
+    });
     await userEvent.click(downBtn());
     const panel = await screen.findByTestId("ask-reask-panel");
     expect(panel).toHaveTextContent("어떤 점이 아쉬웠나요?");
@@ -234,6 +255,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
   it("키보드: 화살표로 옮기며 고르고 Tab 은 그룹에 한 번만 멈춘다(roving tabindex)", async () => {
     voteRoutes([vote("아빠", false)]);
     renderAt();
+    await openSheet("가족 의견·공유");
     await screen.findByTestId("ask-reask-panel");
     const names = [
       "너무 일반적이에요",
@@ -263,6 +285,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
   it("남은 횟수 안내(cardUpdates): 3번 → 2번, 모두 쓰면 「카드는 3번까지 …」 + 다시 답변 버튼 숨김", async () => {
     routes["GET /ask/7"] = () => json(200, detail({ votes: [vote("아빠", false)] }));
     const first = renderAt();
+    await openSheet("가족 의견·공유");
     expect(await screen.findByText("다시 답변을 3번 더 받을 수 있어요.")).toBeInTheDocument();
     first.unmount();
     routes["GET /ask/7"] = () =>
@@ -278,6 +301,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
         }),
       );
     const second = renderAt();
+    await openSheet("가족 의견·공유");
     expect(await screen.findByText("다시 답변을 2번 더 받을 수 있어요.")).toBeInTheDocument();
     second.unmount();
     routes["GET /ask/7"] = () =>
@@ -289,6 +313,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
         }),
       );
     renderAt();
+    await openSheet("가족 의견·공유");
     expect(
       await screen.findByText(
         "카드는 3번까지 다시 만들 수 있어요 · 궁금한 점은 이어서 물어봐 주세요",
@@ -302,6 +327,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
     voteRoutes([vote("아빠", false)]);
     routes["POST /ask/7/reask"] = () => json(200, { status: "pending", reaskCount: 1 });
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("radio", { name: "이미 해 봤어요" }));
     await userEvent.type(screen.getByLabelText("더 알려 주고 싶은 점(선택)"), "간식도 줄여 봤어요");
     await userEvent.click(screen.getByRole("button", { name: "다시 답변 받기" }));
@@ -343,6 +369,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
       return json(200, { status: "pending", reaskCount: 1 });
     };
     renderAt();
+    await openSheet("가족 의견·공유");
     // 알림 칸은 처음부터 떠 있다(비어 있음)
     expect(await screen.findByTestId("ask-announce")).toBeEmptyDOMElement();
     await userEvent.click(await screen.findByRole("radio", { name: "이미 해 봤어요" }));
@@ -359,6 +386,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
   it("「이유만 저장」 뒤(또는 이유가 있는 👎 로 다시 열면) 링크 버튼으로 패널을 다시 연다", async () => {
     voteRoutes([vote("아빠", false)]);
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("radio", { name: "너무 일반적이에요" }));
     await userEvent.click(screen.getByRole("button", { name: "다시 답변 없이 이유만 저장" }));
     await waitFor(() => {
@@ -379,6 +407,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
     routes["GET /ask/7"] = () =>
       json(200, detail({ votes: [vote("아빠", false, "이미 해 봤어요 · 자유 글")] }));
     renderAt();
+    await openSheet("가족 의견·공유");
     expect(
       await screen.findByRole("button", { name: "이유 바꾸기·다시 답변 받기" }),
     ).toBeInTheDocument();
@@ -407,7 +436,8 @@ describe("다시 작성 중·이전 답변", () => {
       "엄마가 다시 요청했어요: 이미 해 봤어요",
     );
     expect(screen.getByTestId("ask-reask-by")).not.toHaveTextContent("노래");
-    // 이전 답변: 「1번째 답 · 1월 15일」, 기본으로 닫힘
+    // 이전 답변(메뉴 → 이전 답 보기): 「1번째 답 · 1월 15일」, 기본으로 닫힘
+    await openSheet("이전 답 보기");
     const summary = screen.getByText("1번째 답 · 1월 15일");
     const details = summary.closest("details");
     expect(details).not.toBeNull();
@@ -443,7 +473,7 @@ describe("다시 작성 중·이전 답변", () => {
         }),
       );
     renderAt();
-    await screen.findByRole("button", { name: /도움이 안 됐어요/ });
+    await openSheet("가족 의견·공유");
     expect(downBtn()).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByTestId("ask-reask-panel")).toBeNull();
   });
@@ -467,9 +497,10 @@ describe("행동 질문이 아닌 답(not_behavior)", () => {
           }),
         );
       renderAt();
-      const card = await screen.findByRole("article", { name: "답변" });
+      const card = await screen.findByRole("article", { name: "1번째 답" });
       expect(card).not.toHaveTextContent("단계");
       expect(card.querySelector(".ask-level")).toBeNull();
+      await openSheet("가족 의견·공유");
       await userEvent.click(screen.getByRole("button", { name: "공유하기" }));
       const arg = (share.mock.calls as unknown as [{ text: string }][])[0]?.[0];
       expect(arg?.text).toContain("ℹ️ 안내");
@@ -496,6 +527,7 @@ describe("행동 질문이 아닌 답(not_behavior)", () => {
         }),
       );
     renderAt();
+    await openSheet("이전 답 보기");
     const summary = await screen.findByText("1번째 답 · 1월 15일");
     const details = summary.closest("details");
     expect(details?.querySelector(".ask-level")).toBeNull();
@@ -509,6 +541,7 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
 
   it("공유 영역은 맨 아래 한 곳뿐: 라벨 「보낼 내용」, 「짧게/자세히」 라디오", async () => {
     renderAt();
+    await openSheet("가족 의견·공유");
     await screen.findByTestId("ask-share");
     expect(screen.getAllByRole("button", { name: "공유하기" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "복사하기" })).toHaveLength(1);
@@ -522,8 +555,8 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
     expect(screen.getByText("공유한 글은 앱 밖으로 나가요.")).toBeInTheDocument();
     expect(screen.getByText("앱 링크는 가족 PIN이 있어야 열려요.")).toBeInTheDocument();
     // 답 카드 안(요약 아래)에는 더 이상 공유 버튼이 없다
-    const card = screen.getByRole("article", { name: "답변" });
-    expect(within(card).queryByRole("button")).toBeNull();
+    const card = screen.getByRole("article", { name: "1번째 답" });
+    expect(within(card).queryByRole("button", { name: /공유|복사/ })).toBeNull();
   });
 
   it("navigator.share: title·text 만 넘긴다(url 없음, 글 끝에 링크가 있다)", async () => {
@@ -531,6 +564,7 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
     Object.defineProperty(navigator, "share", { value: share, configurable: true });
     try {
       renderAt();
+      await openSheet("가족 의견·공유");
       await userEvent.click(await screen.findByRole("button", { name: "공유하기" }));
       expect(share).toHaveBeenCalledTimes(1);
       const arg = (share.mock.calls as unknown as [Record<string, string>][])[0]?.[0];
@@ -550,6 +584,7 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
     Object.defineProperty(navigator, "share", { value: share, configurable: true });
     try {
       renderAt();
+      await openSheet("가족 의견·공유");
       await userEvent.click(await screen.findByRole("radio", { name: "자세히" }));
       expect(screen.getByRole("radio", { name: "자세히" })).toHaveAttribute("aria-checked", "true");
       expect(screen.getByRole("radio", { name: "짧게" })).toHaveAttribute("aria-checked", "false");
@@ -566,6 +601,7 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("button", { name: "공유하기" }));
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("복사했어요.")).toBeInTheDocument();
@@ -575,6 +611,7 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("button", { name: "복사하기" }));
     expect(writeText).toHaveBeenCalledTimes(1);
   });
@@ -585,6 +622,7 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
       configurable: true,
     });
     renderAt();
+    await openSheet("가족 의견·공유");
     await userEvent.click(await screen.findByRole("button", { name: "복사하기" }));
     const msg = await screen.findByText("복사하지 못했어요. 글을 길게 눌러 복사해 주세요.");
     expect(msg).toBeVisible();
@@ -601,6 +639,7 @@ describe("공유하기 · 복사하기 (맨 아래 한 곳)", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     try {
       renderAt();
+      await openSheet("가족 의견·공유");
       await userEvent.click(await screen.findByRole("button", { name: "공유하기" }));
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.queryByText(/복사/, { selector: "p[role='status']" })).toBeNull();

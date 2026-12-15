@@ -3,7 +3,9 @@ import { Link } from "react-router-dom";
 import { AnswerCard } from "../components/ask/AnswerCard";
 import { LevelBadge } from "../components/ask/LevelBadge";
 import { TurnBubble } from "../components/ask/ChatBubble";
-import { ChatInput } from "../components/ask/ChatInput";
+import { DockForm } from "../components/ask/AskDock";
+import { AskSheet } from "../components/ask/AskSheet";
+import { ThreadAnswer } from "../components/ask/ThreadAnswer";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
 import { WorkerStatus } from "../components/ask/WorkerStatus";
 import { ChangeNum, NewDot, ResultLine, Skeleton, Stepper } from "../components/motion";
@@ -23,6 +25,8 @@ import type { CSSProperties } from "react";
 import { previewAnswer } from "./previewAnswer";
 import { PREVIEW_NOW, PREVIEW_WORKER } from "./previewWorker";
 import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
+import { PREVIEW_CARD_1, PREVIEW_CARD_2 } from "./previewThread";
+import "../styles/ask-thread.css";
 
 // S91 디자인 미리보기. 합성 자료만 쓴다: 이름은 테스트아이·교사A·친구A, 날짜는 2020-01-15 근처.
 // 화면에 보이는 숫자는 시안임을 "예시"로 표시한다(P3: 실제 화면의 숫자는 API 값).
@@ -36,6 +40,7 @@ export function DesignPreview() {
   const [choice, setChoice] = useState<(typeof CHOICES)[number]>("보통");
   const [period, setPeriod] = useState<(typeof PERIODS)[number]>("최근 1달");
   const [chat, setChat] = useState("");
+  const [sheet, setSheet] = useState(false);
   const [replay, setReplay] = useState(0);
   const [num, setNum] = useState<number | null>(3);
 
@@ -211,26 +216,61 @@ export function DesignPreview() {
             <TurnBubble key={t.id} turn={t} change={t.id === 1 ? PREVIEW_CHANGE : null} />
           ))}
         </ol>
-        <ChatInput
+        <ThreadAnswer
+          card={PREVIEW_CARD_2}
+          prev={PREVIEW_CARD_1}
+          redo={false}
+          newer={false}
+          urgent={false}
+          onDetail={noop}
+          onCompare={noop}
+        />
+        <DockForm
           idBase="pv-chat-free"
           value={chat}
           onChange={setChat}
           onSend={() => {
             setChat("");
           }}
+          onMenu={() => {
+            setSheet(true);
+          }}
           lock={null}
           sending={false}
           red={false}
         />
-        <ChatInput
+        <DockForm
           idBase="pv-chat-lock"
           value=""
-          onChange={() => undefined}
-          onSend={() => undefined}
+          onChange={noop}
+          onSend={noop}
+          onMenu={noop}
           lock="card"
           sending={false}
           red={false}
         />
+        <div style={{ marginTop: 64 }}>
+          <DockForm
+            idBase="pv-chat-new"
+            value=""
+            onChange={noop}
+            onSend={noop}
+            onMenu={noop}
+            onNewBelow={noop}
+            lock={null}
+            sending={false}
+            red={false}
+          />
+        </div>
+        <AskSheet
+          open={sheet}
+          title="시트 예시"
+          onClose={() => {
+            setSheet(false);
+          }}
+        >
+          <p>시트는 한 번에 한 가지 일만 보여요 (예시)</p>
+        </AskSheet>
       </section>
 
       <section aria-labelledby="pv-feedback">

@@ -104,7 +104,7 @@ describe("답 카드의 자료 구역", () => {
   it("꺼짐(research null)이면 구역이 없다", async () => {
     routes["GET /ask/7"] = () => json(200, detail(null));
     renderAsk();
-    await screen.findByRole("button", { name: /도움이 됐어요/ });
+    await screen.findByRole("article", { name: "1번째 답" });
     expect(screen.queryByTestId("ask-research")).toBeNull();
   });
 
@@ -114,7 +114,7 @@ describe("답 카드의 자료 구역", () => {
     renderAsk();
     const line = await screen.findByText(/확보할 자료: 수면 · 이 나이에 흔한가 — 찾는 중/);
     expect(line).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "자료 찾아보기" }));
+    await userEvent.click(screen.getByRole("button", { name: "찾아보기" }));
     await waitFor(() => {
       expect(calls.some((c) => c.method === "POST" && c.path === "/ask/7/research")).toBe(true);
     });
@@ -139,7 +139,7 @@ describe("답 카드의 자료 구역", () => {
       );
     renderAsk();
     expect(await screen.findByText(/찾아보는 중이에요/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "자료 찾아보기" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "찾아보기" })).toBeNull();
   });
 
   it("한도(429 research_limit)면 안내를 보인다", async () => {
@@ -147,7 +147,7 @@ describe("답 카드의 자료 구역", () => {
     routes["POST /ask/7/research"] = () =>
       json(429, { error: "research_limit", message: "오늘은 더 찾아볼 수 없어요" });
     renderAsk();
-    await userEvent.click(await screen.findByRole("button", { name: "자료 찾아보기" }));
+    await userEvent.click(await screen.findByRole("button", { name: "찾아보기" }));
     expect(await screen.findByText("오늘은 더 찾아볼 수 없어요")).toBeInTheDocument();
   });
 
@@ -194,6 +194,12 @@ describe("답 카드의 자료 구역", () => {
       by: "아빠",
       choice: "새 자료로 다시 답 받기",
     });
+    // 시트의 다시 답변처럼 알림 칸에 알린다
+    await waitFor(() => {
+      expect(screen.getByTestId("ask-announce")).toHaveTextContent("다시 답변을 요청했어요.");
+    });
+    // 캡슐에서는 포커스를 옮기지 않는다(알림과 따라 내려가기만)
+    expect(document.activeElement?.id).not.toBe("ask-chat");
   });
 });
 
@@ -253,5 +259,76 @@ describe("설정 「찾은 자료」", () => {
     expect(calls.find((c) => c.path === "/evidence-found/5/decision")?.body).toEqual({
       decision: "confirm",
     });
+  });
+});
+
+describe("질문 상세: 찾은 자료 검토 시트(관리자 기기)", () => {
+  const found = (id: number) => ({
+    id,
+    title: "합성 안내문",
+    org: "합성기관",
+    url: "https://www.example.org/x",
+    host: "www.example.org",
+    state: "unconfirmed" as const,
+    tag: "확인 전",
+  });
+  const withFound = () => detail(block({ found: [found(5)] }));
+  const openMenu = async (item: string) => {
+    await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
+    await userEvent.click(await screen.findByRole("button", { name: item }));
+  };
+
+  it("가족 기기는 메뉴 항목도 「바로 검토하기」도 없고 /research/found 를 부르지 않는다", async () => {
+    routes["GET /research/me"] = () => json(200, { ...ME, admin: false, domains: [] });
+    routes["GET /ask/7"] = () => json(200, withFound());
+    renderAsk();
+    await screen.findByTestId("ask-found");
+    await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
+    await screen.findByRole("button", { name: "질문 지우기" });
+    expect(screen.queryByRole("button", { name: "찾은 자료 검토하기" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "바로 검토하기" })).toBeNull();
+    expect(calls.some((c) => c.path.startsWith("/research/found"))).toBe(false);
+  });
+
+  it("관리자 기기: 시트를 열 때만 /research/found 를 부르고, 버린 뒤에도 그 자리에서 다시 근거로 넣을 수 있다", async () => {
+    let status = "unconfirmed";
+    routes["GET /research/me"] = () => json(200, ME);
+    routes["GET /ask/7"] = () => json(200, withFound());
+    routes["GET /research/found"] = (c) =>
+      json(200, { items: c.path.includes(status) ? [{ ...ITEM, status }] : [] });
+    routes["POST /evidence-found/5/decision"] = (c) => {
+      status = (c.body as { decision: string }).decision === "confirm" ? "confirmed" : "discarded";
+      return json(200, { id: 5, status });
+    };
+    renderAsk();
+    await screen.findByTestId("ask-found");
+    await screen.findByRole("button", { name: "바로 검토하기" });
+    expect(calls.some((c) => c.path.startsWith("/research/found"))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "바로 검토하기" }));
+    const review = await screen.findByTestId("found-review");
+    expect(await within(review).findByText("합성 인용 문장이에요.")).toBeInTheDocument();
+    expect(calls.some((c) => c.path.startsWith("/research/found"))).toBe(true);
+    const detailBefore = calls.filter((c) => c.path === "/ask/7").length;
+    await userEvent.click(within(review).getByRole("button", { name: "버리기" }));
+    // 버린 항목은 목록에서 사라지지 않고, 그 자리에서 다시 근거로 넣을 수 있다
+    await userEvent.click(await within(review).findByRole("button", { name: "근거로 넣기" }));
+    await waitFor(() => {
+      expect(
+        calls.filter((c) => c.path === "/evidence-found/5/decision").map((c) => c.body),
+      ).toEqual([{ decision: "discard" }, { decision: "confirm" }]);
+    });
+    // 결정하면 질문 상세를 다시 본다
+    await waitFor(() => {
+      expect(calls.filter((c) => c.path === "/ask/7").length).toBeGreaterThan(detailBefore);
+    });
+  });
+
+  it("메뉴의 「찾은 자료 검토하기」도 같은 시트를 연다", async () => {
+    routes["GET /research/me"] = () => json(200, ME);
+    routes["GET /ask/7"] = () => json(200, withFound());
+    routes["GET /research/found"] = () => json(200, { items: [ITEM] });
+    renderAsk();
+    await openMenu("찾은 자료 검토하기");
+    expect(await screen.findByTestId("found-review")).toBeInTheDocument();
   });
 });

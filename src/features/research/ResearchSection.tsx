@@ -1,14 +1,28 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
-// 답 카드 아래 「확보할 자료」 줄·「자료 찾아보기」·「새로 찾은 자료」·「새 자료로 다시 답 받기」(docs/11 §3-11).
-// 글은 정해진 목록(COPY·NEED_LABELS·GAP_KINDS·DOMAIN_LABELS)과 서버가 정리해 준 제목·기관 이름뿐이고, 모두 글자로만 그린다.
-import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
-import { useAskReask, type AskDetail } from "../../lib/ask/api";
-import { getDefaultRecorder } from "../../lib/logs/ids";
+// 대화 맨 끝의 자료 캡슐(화면에 하나뿐, docs/design/ask-thread.md §5·docs/11 §3-11): 한 줄 상태 + 상태에 맞는 단추 하나.
+// 글은 정해진 목록(COPY·서버가 정해 둔 상태 줄·NEED_LABELS)과 서버가 정리해 준 제목·기관 이름뿐이고, 모두 글자로만 그린다.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useId } from "react";
+import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
+import { ChevronIcon } from "../../components/icons";
 import { Notice } from "../../components/Notice";
 import { api, errorLine } from "../../lib/api";
+import { useAskReask, type AskDetail } from "../../lib/ask/api";
+import { COPY, foundLine, needsLine } from "../../lib/ask/copy";
+import { getDefaultRecorder } from "../../lib/logs/ids";
 
-export function ResearchSection({ detail }: { detail: AskDetail }) {
+export function ResearchSection({
+  detail,
+  admin,
+  onReview,
+  onReasked,
+}: {
+  detail: AskDetail;
+  admin: boolean;
+  onReview: () => void;
+  /** 「새 자료로 다시 답 받기」를 보낸 뒤(알림·따라 내려가기는 화면이 한다). */
+  onReasked: () => void;
+}) {
   const id = detail.question.id;
   const block = detail.research;
   const qc = useQueryClient();
@@ -19,73 +33,121 @@ export function ResearchSection({ detail }: { detail: AskDetail }) {
     },
   });
   const reask = useAskReask(id);
+  const hid = useId();
   if (!block || detail.status !== "done" || detail.redLock || detail.redFlag) return null;
-  const pending = block.request?.status === "waiting" || block.request?.status === "working";
+  const req = block.request;
+  const pending = req?.status === "waiting" || req?.status === "working";
   const err = errorLine(request.error ?? reask.error);
   const by = getDefaultRecorder() ?? "가족";
+  const found = block.found.length > 0;
+  // 상태 한 줄: 찾는 중(집 PC 꺼짐이면 이어서 찾는다는 안내) · 찾음 · 못 찾음·쉬는 중(서버의 상태 줄) · 요청 없음
+  const line = pending
+    ? detail.workerOnline
+      ? req.line
+      : COPY.resOff
+    : found
+      ? foundLine(block.found.length)
+      : req
+        ? req.line
+        : COPY.resAsk;
+  const find = !pending && (
+    <button
+      type="button"
+      className="btn ask-bodyfont"
+      data-fb="ask-detail.research.find"
+      disabled={request.isPending}
+      onClick={() => {
+        request.mutate();
+      }}
+    >
+      {req || found ? COPY.resAgain : COPY.resFind}
+    </button>
+  );
   return (
-    <section className="ask-research" aria-labelledby="ask-research-h" data-testid="ask-research">
-      <h3 id="ask-research-h">자료</h3>
-      {block.needs.length > 0 && (
-        <ul className="ask-list">
-          {block.needs.map((n) => (
-            <li key={n.label}>{n.label}</li>
+    <section
+      className="ask-capsule"
+      aria-labelledby={hid}
+      data-testid="ask-research"
+      data-state={pending ? "pending" : found ? "found" : "idle"}
+    >
+      <h3 id={hid} className="sr-only">
+        자료
+      </h3>
+      {pending && (
+        <div className="ask-cap-bar" aria-hidden="true">
+          {[1, 2, 3].map((n) => (
+            <i key={n} data-on={n <= (req.status === "working" ? 2 : 1) ? "1" : undefined} />
+          ))}
+        </div>
+      )}
+      <div className="ask-cap-main">
+        <p>{line}</p>
+        {!found && find}
+      </div>
+      {found && (
+        <ul className="ask-list" data-testid="ask-found">
+          {block.found.map((f) => (
+            <li key={f.id}>
+              {f.org} · {f.title}{" "}
+              <a
+                href={f.url}
+                className="ask-open"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${f.title} 열기`}
+                data-fb="ask-detail.found.open"
+              >
+                {COPY.resOpen}
+              </a>
+              <span className="meta">
+                {" "}
+                ({f.host}) · {f.tag}
+              </span>
+            </li>
           ))}
         </ul>
       )}
-      {block.request && <p className="meta">{block.request.line}</p>}
-      {!pending && (
-        <p>
-          <button
-            type="button"
-            className="btn"
-            disabled={request.isPending}
-            onClick={() => {
-              request.mutate();
-            }}
-          >
-            자료 찾아보기
-          </button>
-        </p>
+      {(found || block.canReask) && (
+        <div className="ask-cap-actions">
+          {block.canReask && (
+            <button
+              type="button"
+              className="btn ask-bodyfont"
+              data-fb="ask-detail.research.reask"
+              disabled={reask.isPending}
+              onClick={() => {
+                reask.mutate({ by, choice: REASK_NEW_MATERIAL }, { onSuccess: onReasked });
+              }}
+            >
+              {REASK_NEW_MATERIAL}
+            </button>
+          )}
+          {found && admin && (
+            <button
+              type="button"
+              className="btn ask-bodyfont"
+              data-fb="ask-detail.research.review"
+              onClick={onReview}
+            >
+              {COPY.resReview}
+            </button>
+          )}
+          {found && find}
+        </div>
       )}
       {err !== null && <Notice tone="warn">{err}</Notice>}
-      {block.found.length > 0 && (
-        <>
-          <h4>새로 찾은 자료</h4>
-          <ul className="ask-list" data-testid="ask-found">
-            {block.found.map((f) => (
-              <li key={f.id}>
-                {f.org} · {f.title}{" "}
-                <a
-                  href={f.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`${f.title} 열기`}
-                >
-                  열기
-                </a>
-                <span className="meta">
-                  {" "}
-                  ({f.host}) · {f.tag}
-                </span>
-              </li>
+      {block.needs.length > 0 && (
+        <details className="ask-old ask-needs">
+          <summary>
+            <ChevronIcon size={20} />
+            <span>{needsLine(block.needs.length)}</span>
+          </summary>
+          <ul className="ask-list">
+            {block.needs.map((n) => (
+              <li key={n.label}>{n.label}</li>
             ))}
           </ul>
-        </>
-      )}
-      {block.canReask && (
-        <p>
-          <button
-            type="button"
-            className="btn"
-            disabled={reask.isPending}
-            onClick={() => {
-              reask.mutate({ by, choice: REASK_NEW_MATERIAL });
-            }}
-          >
-            {REASK_NEW_MATERIAL}
-          </button>
-        </p>
+        </details>
       )}
     </section>
   );

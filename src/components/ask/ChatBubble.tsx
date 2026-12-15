@@ -1,4 +1,5 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
+import type { Ref } from "react";
 import { splitReaskReason } from "../../../shared/ask-schema";
 import type { AskTurn } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
@@ -45,9 +46,11 @@ function CardNote({ note }: { note: AskTurn["cardNote"] }) {
 export function TurnBubble({
   turn,
   change,
+  ref,
 }: {
   turn: AskTurn;
   change: { from: number | null; to: number | null } | null;
+  ref?: Ref<HTMLLIElement> | undefined;
 }) {
   const reaskChoice =
     turn.kind === "reask" && turn.reaskReason !== null
@@ -56,6 +59,7 @@ export function TurnBubble({
   const reply = turn.reply;
   return (
     <li
+      ref={ref}
       className="ask-turn"
       data-kind={turn.kind}
       data-red={turn.redFlag ? "1" : undefined}

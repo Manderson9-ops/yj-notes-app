@@ -346,7 +346,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
         detail("done", { answer: { level: 5, answer: ANSWER, createdAt: "x", totalMs: 1 } }),
       );
     renderAt("/ask/7");
-    await screen.findByRole("article", { name: "답변" });
+    await screen.findByRole("article", { name: "1번째 답" });
     expect(screen.queryByTestId("ask-worker-status")).toBeNull();
     expect(screen.queryByTestId("ask-checked")).toBeNull();
   });
@@ -368,12 +368,16 @@ describe("AskDetailPage (진행·답변·의견)", () => {
         detail("done", { answer: { level: 5, answer: ANSWER, createdAt: "x", totalMs: 1 } }),
       );
     renderAt("/ask/7");
-    const card = await screen.findByRole("article", { name: "답변" });
+    const card = await screen.findByRole("article", { name: "1번째 답" });
     const tags = within(card).getAllByTestId("ask-general");
     expect(tags).toHaveLength(1); // ANSWER 는 basis 가 ref 인 것 1개, 「일반 권고」 1개
     expect(tags[0]?.textContent.trim()).toBe("일반 권고");
     expect(tags[0]?.closest("li")?.textContent).toContain("잠시 쉬기");
-    expect(card.textContent).toContain("질문과 이어져요");
+    // 첫 화면 카드는 행동 안내만, 기록은 「자세히 보기」 시트에서 본다
+    expect(card.textContent).not.toContain("질문과 이어져요");
+    await userEvent.click(within(card).getByRole("button", { name: "자세히 보기" }));
+    const full = await screen.findByRole("article", { name: "1번째 답 전체" });
+    expect(full.textContent).toContain("질문과 이어져요");
   });
 
   it("행동 질문이 아닌 답(not_behavior)은 단계 배지·기록 없이 요약과 안내 한 줄만 보인다", async () => {
@@ -394,7 +398,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     routes["GET /ask/7"] = () =>
       json(200, detail("done", { answer: { level: 1, answer: NB, createdAt: "x", totalMs: 1 } }));
     renderAt("/ask/7");
-    const card = await screen.findByRole("article", { name: "답변" });
+    const card = await screen.findByRole("article", { name: "1번째 답" });
     expect(within(card).getByText("아이와 상관없는 질문이에요")).toBeInTheDocument();
     expect(within(card).getByTestId("ask-guidance").textContent).toContain("행동 걱정을 묻는 곳");
     expect(card.querySelectorAll("h3")).toHaveLength(0);
@@ -414,7 +418,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     for (const score of [9.5, 9.9, null, undefined]) {
       routes["GET /ask/7"] = () => json(200, answer(score));
       const view = renderAt("/ask/7");
-      await screen.findByRole("article", { name: "답변" });
+      await screen.findByRole("article", { name: "1번째 답" });
       expect(screen.queryByTestId("ask-lowq")).toBeNull();
       view.unmount();
     }
@@ -427,7 +431,15 @@ describe("AskDetailPage (진행·답변·의견)", () => {
         detail("done", { answer: { level: 5, answer: ANSWER, createdAt: "x", totalMs: 90000 } }),
       );
     renderAt("/ask/7");
-    const card = await screen.findByRole("article", { name: "답변" });
+    const first = await screen.findByRole("article", { name: "1번째 답" });
+    // 첫 화면 카드: 행동 안내 세 구역만
+    expect([...first.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
+      "지금 해 볼 것",
+      "피할 것",
+      "단계가 올라가는 신호",
+    ]);
+    await userEvent.click(within(first).getByRole("button", { name: "자세히 보기" }));
+    const card = await screen.findByRole("article", { name: "1번째 답 전체" });
     const headings = [...card.querySelectorAll("h3")].map((h) => h.textContent);
     expect(headings).toEqual([
       "상황 요약",
@@ -477,6 +489,8 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     routes["POST /ask/7/feedback"] = () => json(201, { id: 1 });
     localStorage.setItem("yj.recorder", "아빠");
     renderAt("/ask/7");
+    await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
+    await userEvent.click(await screen.findByRole("button", { name: "해 봤어요 메모 남기기" }));
     await userEvent.type(
       await screen.findByRole("textbox", { name: "해 봤어요 메모" }),
       "안아 주니 그쳤어요",
@@ -491,6 +505,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     routes["DELETE /ask/7"] = () => new Response(null, { status: 204 });
     routes["GET /ask"] = () => json(200, { items: [], nextBefore: null });
     renderAt("/ask/7");
+    await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
     await userEvent.click(await screen.findByRole("button", { name: "질문 지우기" }));
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     await userEvent.click(await screen.findByRole("button", { name: "지우기" }));
@@ -536,7 +551,7 @@ describe("상세 폴링(5초)", () => {
     await vi.advanceTimersByTimeAsync(5100);
     expect(detailCalls()).toBe(2);
     await vi.advanceTimersByTimeAsync(5100);
-    expect(await screen.findByRole("article", { name: "답변" })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "1번째 답" })).toBeInTheDocument();
     expect(detailCalls()).toBe(3);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(detailCalls()).toBe(3);

@@ -9,40 +9,16 @@ import {
   type ReaskChoice,
 } from "../../../shared/ask-schema";
 import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
-import { useAskReask, useAskVote, type AskDetail, type AskVoteItem } from "../../lib/ask/api";
+import { useAskReask, useAskVote, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
 import { reaskLeftLine } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
-import { turnLimitReached } from "../../lib/ask/thread";
+import { currentVotes, turnLimitReached } from "../../lib/ask/thread";
 import { getDefaultRecorder } from "../../lib/logs/ids";
 import { Chip } from "../Chip";
 import { ChipRadioGroup } from "../ChipRadioGroup";
 import { Notice } from "../Notice";
-
-/** 지금 답에 대한 표만(다시 답변 전의 표는 이전 답에 대한 것이라 뺀다). */
-export function currentVotes(detail: AskDetail): AskVoteItem[] {
-  const since = detail.answer?.createdAt;
-  if (detail.history.length === 0 || since === undefined) return detail.votes;
-  return detail.votes.filter((v) => v.updatedAt >= since);
-}
-
-/** 「가족 의견: 엄마 👍 (내 표) · 할머니 👎」: 이모지는 보조고 글로도 읽힌다. */
-export function VoteSummary({ votes, me }: { votes: readonly AskVoteItem[]; me: string }) {
-  if (votes.length === 0) return null;
-  return (
-    <p className="ask-vote-summary" data-testid="ask-vote-summary">
-      <span>{COPY.voteLine}</span>{" "}
-      {votes.map((v, i) => (
-        <span key={v.by}>
-          {i > 0 ? " · " : ""}
-          {v.by} <span aria-hidden="true">{v.helpful ? "👍" : "👎"}</span>
-          <span className="sr-only">{v.helpful ? COPY.voteUp : COPY.voteDown}</span>
-          {v.by === me ? <span className="ask-mine"> ({COPY.voteMine})</span> : null}
-        </span>
-      ))}
-    </p>
-  );
-}
+import { VoteNames } from "./VoteNames";
 
 type Notice3 = "saved" | "down" | "cleared" | null;
 
@@ -197,7 +173,11 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
           COPY.voteCleared
         ) : null}
       </p>
-      <VoteSummary votes={votes} me={by} />
+      {votes.length > 0 && (
+        <p className="ask-vote-summary" data-testid="ask-vote-summary">
+          <VoteNames votes={votes} me={by} />
+        </p>
+      )}
       {vote.isError && (
         <div role="alert">
           <Notice tone="warn">{COPY.voteFail}</Notice>
