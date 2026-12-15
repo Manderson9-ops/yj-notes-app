@@ -42,6 +42,7 @@ export const FEEDBACK_ANCHORS = {
     src: "src/features/research/ResearchSection.tsx",
   },
   "ask-detail.hit": { label: "비슷한 알림장·자료", src: "src/components/ask/Instant.tsx" },
+  "ask-detail.newbelow": { label: "아래에 새 글 버튼", src: "src/components/ask/AskDock.tsx" },
   "ask-detail.menu": { label: "메뉴 버튼", src: "src/components/ask/AskDock.tsx" },
   "ask-detail.menu.item": { label: "메뉴 항목", src: "src/components/ask/AskMenu.tsx" },
   "ask-detail.new": { label: "새 질문 버튼", src: "src/components/ask/Waiting.tsx" },

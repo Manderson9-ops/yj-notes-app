@@ -73,9 +73,12 @@ export function AppShell() {
   return (
     <div className="shell">
       {mode === "pin" && (
-        <Suspense fallback={null}>
-          <PinMode onPick={choose} onStop={stopPin} />
-        </Suspense>
+        // 조각을 못 받으면(연결 끊김) 앱 전체가 멈추지 않게 하고, 짚기 모드에 갇히지 않게 끝낸다
+        <QuietBoundary onError={stopPin}>
+          <Suspense fallback={null}>
+            <PinMode onPick={choose} onStop={stopPin} />
+          </Suspense>
+        </QuietBoundary>
       )}
       <OfflineBanner />
       <header className="shell-header" data-fb="shell">
@@ -130,20 +133,26 @@ export function AppShell() {
         </nav>
       )}
       {used && (
-        <Suspense fallback={null}>
-          <FeedbackSheet
-            open={mode === "sheet"}
-            pick={pick}
-            returnFocus={openRef}
-            onRepin={() => {
-              setPick(null);
-              setMode("pin");
-            }}
-            onClose={() => {
-              setMode("off");
-            }}
-          />
-        </Suspense>
+        <QuietBoundary
+          onError={() => {
+            setMode("off");
+          }}
+        >
+          <Suspense fallback={null}>
+            <FeedbackSheet
+              open={mode === "sheet"}
+              pick={pick}
+              returnFocus={openRef}
+              onRepin={() => {
+                setPick(null);
+                setMode("pin");
+              }}
+              onClose={() => {
+                setMode("off");
+              }}
+            />
+          </Suspense>
+        </QuietBoundary>
       )}
     </div>
   );

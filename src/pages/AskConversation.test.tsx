@@ -552,10 +552,11 @@ describe("집 PC 꺼짐·위급 실패·질문 실패", () => {
     routes["GET /ask/7"] = () => json(200, { ...detail(), status: "failed", answer: undefined });
     renderAt();
     expect(await screen.findByText("답을 만들지 못한 질문이에요.")).toBeInTheDocument();
-    expect(screen.getByText("새 질문으로 물어봐 주세요.")).toBeInTheDocument();
+    // 안내는 말풍선과 입력 줄의 잠금 문구, 두 곳에 있다
+    expect(screen.getAllByText("새 질문으로 물어봐 주세요.")).toHaveLength(2);
     expect(screen.getByRole("link", { name: "새로 질문하기" })).toHaveAttribute("href", "/ask");
-    // 입력 줄은 남고 잠겨 있다(첫 답이 나오기 전)
-    expect(screen.getByTestId("ask-chat-lock")).toHaveTextContent("답이 나온 뒤에");
+    // 입력 줄은 남고 잠겨 있다(실패한 질문은 「새 질문으로」)
+    expect(screen.getByTestId("ask-chat-lock")).toHaveTextContent("새 질문으로 물어봐 주세요.");
     expect(sendBtn()).toBeDisabled();
   });
 });

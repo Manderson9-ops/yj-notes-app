@@ -26,11 +26,14 @@ export function turnErrorLine(e: unknown): string {
 
 const LOCK_TEXT: Record<LockKind, string> = {
   first: COPY.lockFirst,
+  failed: COPY.fail2,
   reply: COPY.lockReply,
   card: COPY.lockCard,
   limit: COPY.lockLimit,
 };
 
+/** 이 글자 수부터 입력 줄 위에 「n / 1000」을 보인다. */
+const COUNT_FROM = 800;
 const FIELD_MIN = 48;
 const FIELD_MAX = 104;
 
@@ -48,6 +51,7 @@ export function DockForm({
   sending,
   red,
   status,
+  onNewBelow,
   idBase = "ask-chat",
 }: {
   value: string;
@@ -59,6 +63,8 @@ export function DockForm({
   red: boolean;
   /** 실패 같은 알림(줄 위에 보인다). */
   status?: ReactNode;
+  /** 새 말·새 답이 보이지 않는 아래쪽에 왔을 때 줄 위에 띄우는 「아래에 새 글이 있어요」(없으면 그리지 않는다). */
+  onNewBelow?: () => void;
   /** 한 화면에 입력 줄이 둘 이상일 때(디자인 미리보기) id 가 겹치지 않게. */
   idBase?: string;
 }) {
@@ -79,6 +85,17 @@ export function DockForm({
   };
   return (
     <div className="ask-dock" data-testid="ask-dock">
+      {onNewBelow && (
+        <button
+          type="button"
+          className="btn ask-newbelow ask-bodyfont"
+          data-fb="ask-detail.newbelow"
+          data-testid="ask-newbelow"
+          onClick={onNewBelow}
+        >
+          {COPY.newBelow}
+        </button>
+      )}
       {red && <RedFlagCard hideAfter />}
       <p
         id={`${idBase}-lock`}
@@ -90,6 +107,11 @@ export function DockForm({
         {lockText}
       </p>
       {status}
+      {value.length >= COUNT_FROM && (
+        <p className="meta ask-count" data-testid="ask-chat-count">
+          {String(value.length)} / {String(ASK_BODY_MAX)}
+        </p>
+      )}
       <form onSubmit={submit} aria-label="이어서 묻기" className="ask-dock-form">
         <button
           type="button"
@@ -136,9 +158,12 @@ export function AskDock({
   detail,
   onMenu,
   onSent,
+  onNewBelow,
 }: {
   detail: AskDetail;
   onMenu: () => void;
+  /** 아래에 새 글이 와 있을 때만 주어진다. */
+  onNewBelow?: () => void;
   /** 글이 서버에 들어갔다(같은 질문의 턴이 생겼다). 부모가 새 글까지 따라 내려가게 한다. */
   onSent: () => void;
 }) {
@@ -181,6 +206,7 @@ export function AskDock({
       lock={lockKind(detail)}
       sending={send.isPending}
       red={red}
+      {...(onNewBelow ? { onNewBelow } : {})}
       status={
         <>
           {sent && !send.isError && !send.isPending && (

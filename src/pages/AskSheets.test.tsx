@@ -1,6 +1,6 @@
 // 질문 상세 시트(T-CX1) 시험: 메뉴 항목 조건 · 시트를 닫아도 쓰던 글이 남는다 · 질문 상세에서는 하단 탭이 없다. 합성 자료만.
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -147,11 +147,13 @@ describe("질문이 바뀔 때·처음 자리·위급 줄", () => {
     canReask: false,
   };
   let scrollTo: ReturnType<typeof vi.fn>;
+  let scrollBy: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     localStorage.clear();
     scrollTo = vi.fn();
     vi.stubGlobal("scrollTo", scrollTo);
-    vi.stubGlobal("scrollBy", vi.fn());
+    scrollBy = vi.fn();
+    vi.stubGlobal("scrollBy", scrollBy);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -177,9 +179,11 @@ describe("질문이 바뀔 때·처음 자리·위급 줄", () => {
       },
       ...over,
     });
-  const renderAt = (path: string) =>
-    render(
-      <QueryClientProvider client={createQueryClient()}>
+  let client = createQueryClient();
+  const renderAt = (path: string) => {
+    client = createQueryClient();
+    return render(
+      <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[path]}>
           <Link to="/ask/8">다음 질문</Link>
           <Routes>
@@ -188,6 +192,18 @@ describe("질문이 바뀔 때·처음 자리·위급 줄", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+  };
+  /** 요청마다 함수로 답한다(같은 길에 다른 응답을 줄 수 있다). */
+  const stubFn = (fn: (path: string) => Response | undefined) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        const path = url.replace(/^\/api/, "").split("?")[0] ?? "";
+        return Promise.resolve(fn(path) ?? json(404, { error: "not_found", message: "" }));
+      }),
+    );
+  const noInstant = (p: string) =>
+    p.endsWith("/instant") ? json(200, { notes: [], docs: [] }) : undefined;
 
   it("다른 질문으로 가면 쓰던 글·열린 시트가 넘어가지 않는다", async () => {
     stub({
@@ -294,5 +310,206 @@ describe("질문이 바뀔 때·처음 자리·위급 줄", () => {
     await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
     const items = (await screen.findAllByRole("listitem")).filter((li) => li.closest(".ask-menu"));
     expect(items.at(-1)).toHaveTextContent("질문 지우기");
+  });
+  it("조회가 한 번 실패해도 받아 둔 질문과 쓰던 글은 지워지지 않는다(404 만 오류를 보인다)", async () => {
+    let mode: "ok" | "500" | "404" = "ok";
+    stubFn((p) => {
+      if (p === "/ask/7")
+        return mode === "ok"
+          ? json(200, q(7))
+          : mode === "500"
+            ? json(500, { error: "server_error", message: "x" })
+            : json(404, { error: "not_found", message: "x" });
+      return noInstant(p);
+    });
+    renderAt("/ask/7");
+    const field = await screen.findByRole("textbox", { name: "이어서 궁금한 것" });
+    await userEvent.type(field, "쓰던 글");
+    mode = "500";
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["ask", "detail", 7] });
+    });
+    // 조회는 실패했고(오류 상태), 그래도 받아 둔 화면과 쓰던 글은 남는다
+    expect(client.getQueryState(["ask", "detail", 7])?.status).toBe("error");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("textbox", { name: "이어서 궁금한 것" })).toHaveValue("쓰던 글");
+    mode = "404";
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["ask", "detail", 7] });
+    });
+    expect(await screen.findByText("찾는 자료가 없어요.")).toBeInTheDocument();
+  });
+
+  it("기다리던 화면에서 답이 와도 자리를 옮기지 않는다(처음 자리는 첫 데이터에서 한 번만)", async () => {
+    let done = false;
+    stubFn((p) =>
+      p === "/ask/7"
+        ? json(200, done ? q(7) : q(7, { status: "answering", answer: undefined }))
+        : noInstant(p),
+    );
+    renderAt("/ask/7");
+    await screen.findByRole("heading", { name: "진행 상황" });
+    // 마지막 항목이 화면 아래에 있다고 꾸민다(옛 동작이면 답이 오는 순간 그리로 내려간다)
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => ({
+        top: 5000,
+        bottom: 5100,
+        height: 100,
+        left: 0,
+        right: 0,
+        width: 0,
+        x: 0,
+        y: 5000,
+        toJSON: () => ({}),
+      }));
+    const by = scrollBy;
+    by.mockClear();
+    done = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["ask", "detail", 7] });
+    });
+    await screen.findByRole("article", { name: "1번째 답" });
+    expect(by).not.toHaveBeenCalled();
+    rect.mockRestore();
+  });
+
+  it("완료인데 답이 없으면 안내가 줄기에 보인다", async () => {
+    stub({ "/ask/7": q(7, { answer: undefined }), "/ask/7/instant": { notes: [], docs: [] } });
+    renderAt("/ask/7");
+    expect(await screen.findByText("답변을 불러오지 못했어요.")).toBeInTheDocument();
+  });
+
+  it("글자가 800자부터 입력 줄 위에 「n / 1000」이 보인다", async () => {
+    stub({ "/ask/7": q(7), "/ask/7/instant": { notes: [], docs: [] } });
+    renderAt("/ask/7");
+    const field = await screen.findByRole("textbox", { name: "이어서 궁금한 것" });
+    fireEvent.change(field, { target: { value: "가".repeat(799) } });
+    expect(screen.queryByTestId("ask-chat-count")).toBeNull();
+    fireEvent.change(field, { target: { value: "가".repeat(800) } });
+    expect(screen.getByTestId("ask-chat-count")).toHaveTextContent("800 / 1000");
+  });
+
+  it("안 보이는 아래쪽에 새 글이 오면 「아래에 새 글이 있어요」가 뜨고, 누르면 마지막으로 간다", async () => {
+    let turns: unknown[] = [];
+    stubFn((p) => (p === "/ask/7" ? json(200, q(7, { turns })) : noInstant(p)));
+    renderAt("/ask/7");
+    await screen.findByRole("article", { name: "1번째 답" });
+    expect(screen.queryByTestId("ask-newbelow")).toBeNull();
+    // 마지막 항목이 화면 아래로 밀려 안 보이는 것으로 꾸민다
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const top = this.closest(".ask-flow") ? 5000 : 0;
+        return {
+          top,
+          bottom: top + 100,
+          height: 64,
+          left: 0,
+          right: 0,
+          width: 0,
+          x: 0,
+          y: top,
+          toJSON: () => ({}),
+        };
+      });
+    turns = [
+      {
+        id: 1,
+        seq: 1,
+        kind: "followup",
+        askedBy: "엄마",
+        body: "새 말",
+        reaskReason: null,
+        redFlag: false,
+        status: "done",
+        reply: "새 짧은 답",
+        reviewScore: null,
+        cardStatus: "none",
+        cardNote: null,
+        cardVersion: null,
+        createdAt: "2020-01-15T04:00:00.000Z",
+        repliedAt: "2020-01-15T04:01:00.000Z",
+      },
+    ];
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["ask", "detail", 7] });
+    });
+    const btn = await screen.findByTestId("ask-newbelow");
+    expect(btn).toHaveTextContent("아래에 새 글이 있어요");
+    const by = scrollBy;
+    by.mockClear();
+    await userEvent.click(btn);
+    expect(by).toHaveBeenCalled();
+    expect(screen.queryByTestId("ask-newbelow")).toBeNull();
+    rect.mockRestore();
+  });
+
+  it("비교 시트: 오른쪽 답이 지금 답이 아니면 「그다음 답」", async () => {
+    const hist = [1, 2].map((version) => ({
+      version,
+      level: 4 + version,
+      createdAt: "2020-01-14T00:00:00.000Z",
+      answer: previewAnswer(4 + version, "x"),
+    }));
+    stub({ "/ask/7": q(7, { history: hist }), "/ask/7/instant": { notes: [], docs: [] } });
+    renderAt("/ask/7");
+    const cards = await screen.findAllByRole("article");
+    expect(cards.length).toBe(3);
+    const second = screen.getByRole("article", { name: "2번째 답" });
+    await userEvent.click(within(second).getByRole("button", { name: /이전 답과 비교/ }));
+    const sheet = await screen.findByTestId("ask-sheet");
+    expect(within(sheet).getByText(/그다음 답/)).toBeInTheDocument();
+    expect(within(sheet).queryByText(/지금 답/)).toBeNull();
+  });
+
+  it("비슷한 자료 시트의 조회가 실패하면 빈 화면 대신 안내가 보인다", async () => {
+    stubFn((p) =>
+      p === "/ask/7"
+        ? json(200, q(7))
+        : p === "/ask/7/instant"
+          ? json(500, { error: "server_error", message: "잠시 뒤 다시 해 주세요." })
+          : undefined,
+    );
+    renderAt("/ask/7");
+    await userEvent.click(await screen.findByRole("button", { name: "메뉴" }));
+    await userEvent.click(await screen.findByRole("button", { name: "비슷한 알림장·자료" }));
+    expect(
+      await within(await screen.findByTestId("ask-sheet")).findByRole("alert"),
+    ).toBeInTheDocument();
+  });
+
+  it("자료 캡슐 단추 순서: 새 자료로 다시 답 받기 → 바로 검토하기 → 다시 찾기", async () => {
+    const research = {
+      request: { status: "done", line: "찾았어요" },
+      needs: [],
+      found: [
+        {
+          id: 1,
+          title: "t",
+          org: "o",
+          url: "https://example.org",
+          host: "example.org",
+          state: "unconfirmed",
+          tag: "x",
+        },
+      ],
+      canReask: true,
+    };
+    stub({
+      "/ask/7": q(7, { research }),
+      "/research/me": { deviceTag: "t", admin: true, enabled: true, domains: [] },
+      "/ask/7/instant": { notes: [], docs: [] },
+    });
+    renderAt("/ask/7");
+    const cap = await screen.findByTestId("ask-research");
+    await waitFor(() => {
+      expect(within(cap).getAllByRole("button").length).toBe(3);
+    });
+    expect(
+      within(cap)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["새 자료로 다시 답 받기", "바로 검토하기", "다시 찾기"]);
   });
 });

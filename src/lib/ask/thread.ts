@@ -14,16 +14,17 @@ export const isCardActive = (t: Pick<AskTurn, "status" | "cardStatus">): boolean
   t.status === "done" && t.cardStatus === "pending";
 
 /** 입력 잠금 종류. 우선순위는 first > reply > card > limit. */
-export type LockKind = "first" | "reply" | "card" | "limit";
+export type LockKind = "first" | "failed" | "reply" | "card" | "limit";
 
 /**
- * 입력 잠금 종류. first = 질문이 아직 done 이 아님, reply = 짧은 답을 만드는 중, card = 카드를 다시 정리하는 중,
+ * 입력 잠금 종류. first = 질문이 아직 done 이 아님, failed = 질문이 실패함(새 질문으로 물어야 한다), reply = 짧은 답을 만드는 중, card = 카드를 다시 정리하는 중,
  * limit = 이어서 묻기 10번을 다 씀, null = 잠금 없음. 위급 신호가 있는 글은 어떤 잠금에서도 보낼 수 있다(화면이 가른다).
  * 서버가 threadActive 를 켰는데 턴 목록에서 이유를 못 찾으면(낡은 목록) reply 로 둔다.
  */
 export function lockKind(
   d: Pick<AskDetail, "status" | "turns" | "threadActive" | "turnsUsed">,
 ): LockKind | null {
+  if (d.status === "failed") return "failed";
   if (d.status !== "done") return "first";
   if (d.turns.some(isReplyActive)) return "reply";
   if (d.turns.some(isCardActive)) return "card";
@@ -50,6 +51,20 @@ export function currentVotes(
   const since = detail.answer?.createdAt;
   if (detail.history.length === 0 || since === undefined) return detail.votes;
   return detail.votes.filter((v) => v.updatedAt >= since);
+}
+
+/**
+ * 지금 답의 번호. 이력(history)은 서버가 못 읽는 항목을 빼서 번호가 건너뛸 수 있으므로 길이가 아니라 번호로 센다:
+ * max(이력 번호 최댓값, 완료된 턴이 만든 카드 번호 최댓값 - 1) + 1. 카드 순서·카드 소유 턴·단계 변화가 모두 이 번호를 쓴다.
+ */
+export function currentNo(d: Pick<AskDetail, "history" | "turns">): number {
+  const hist = d.history.reduce((m, h) => Math.max(m, h.version), 0);
+  const made = d.turns.reduce(
+    (m, t) =>
+      t.cardStatus === "done" && t.cardVersion !== null ? Math.max(m, t.cardVersion - 1) : m,
+    0,
+  );
+  return Math.max(hist, made) + 1;
 }
 
 /** 카드 갱신 횟수가 한도에 이르렀는가(다시 답변 막힘). */
@@ -80,7 +95,7 @@ export function cardChange(
     return { from: last.level ?? last.answer.level, to: now };
   }
   const from = levelOfHistory(v - 1);
-  const to = v > d.history.length ? now : levelOfHistory(v);
+  const to = v >= currentNo(d) ? now : levelOfHistory(v);
   return { from, to };
 }
 
@@ -89,7 +104,7 @@ export function continueDraft(questionId: number, origin: string): string {
   return `이어서 물어요 (이전 질문: ${origin}/ask/${String(questionId)})\n`;
 }
 
-/** 대화 줄기에 놓이는 답 카드 하나. no = 몇 번째 답(이력은 history[].version, 지금 답은 이력 길이 + 1). */
+/** 대화 줄기에 놓이는 답 카드 하나. no = 몇 번째 답(이력은 history[].version, 지금 답은 currentNo). */
 export interface ThreadCard {
   no: number;
   level: number;
@@ -100,7 +115,7 @@ export interface ThreadCard {
 }
 
 /** 모든 카드(이력 + 지금 답)를 번호 순서로. */
-export function cardsOf(d: Pick<AskDetail, "history" | "answer">): ThreadCard[] {
+export function cardsOf(d: Pick<AskDetail, "history" | "answer" | "turns">): ThreadCard[] {
   const cards: ThreadCard[] = d.history.map((h) => ({
     no: h.version,
     level: h.level ?? h.answer.level,
@@ -111,7 +126,7 @@ export function cardsOf(d: Pick<AskDetail, "history" | "answer">): ThreadCard[] 
   }));
   if (d.answer)
     cards.push({
-      no: d.history.length + 1,
+      no: currentNo(d),
       level: d.answer.level ?? d.answer.answer.level,
       answer: d.answer.answer,
       createdAt: d.answer.createdAt,
@@ -136,6 +151,7 @@ export type ThreadItem =
   | { kind: "turn"; turn: AskTurn; change: { from: number | null; to: number | null } | null }
   | { kind: "waiting" }
   | { kind: "failed" }
+  | { kind: "noAnswer" }
   | { kind: "votes" }
   | { kind: "research" }
   | { kind: "offline" }
@@ -165,7 +181,7 @@ export function threadItems(d: AskDetail): ThreadItem[] {
     if (t.cardStatus !== "done") continue;
     const no =
       t.cardVersion ??
-      (t.id === latestDone?.id && d.history.length > 0 && d.answer ? d.history.length + 1 : null);
+      (t.id === latestDone?.id && d.history.length > 0 && d.answer ? currentNo(d) : null);
     if (no !== null && byNo.has(no) && !owner.has(no)) owner.set(no, t.id);
   }
   const redo = d.turns.some(isCardActive);
@@ -191,6 +207,7 @@ export function threadItems(d: AskDetail): ThreadItem[] {
   else if (d.status !== "done") items.push({ kind: "waiting" });
   else {
     if (d.answer) items.push({ kind: "votes" });
+    else items.push({ kind: "noAnswer" });
     if (d.research && !isUrgent(d)) items.push({ kind: "research" });
     if (!d.workerOnline) items.push({ kind: "offline" });
     if (turnLimitReached(d)) items.push({ kind: "limit" });

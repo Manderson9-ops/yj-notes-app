@@ -5,6 +5,7 @@ import { previewAnswer } from "../../pages/previewAnswer";
 import { cardChangeLine, turnCountLine } from "./format";
 import {
   cardChange,
+  currentNo,
   cardLimitReached,
   continueDraft,
   compareCards,
@@ -279,5 +280,83 @@ describe("문구 만들기", () => {
   });
   it("새 질문 초안에는 원 질문 링크가 들어간다", () => {
     expect(continueDraft(7, "https://example.test")).toContain("https://example.test/ask/7");
+  });
+});
+
+describe("이력 번호가 건너뛸 때(서버가 못 읽는 이력을 뺀다)", () => {
+  const hist = (versions: number[]): AskDetail["history"] =>
+    versions.map((version) => ({
+      version,
+      level: 4 + version,
+      createdAt: "2020-01-14T00:00:00.000Z",
+      answer: previewAnswer(5, "x"),
+    }));
+  const detailOf = (versions: number[], turns: Turn[] = []) =>
+    ({
+      status: "done",
+      redFlag: false,
+      redLock: false,
+      originQuestionId: null,
+      workerOnline: true,
+      turnsUsed: 0,
+      research: null,
+      threadActive: false,
+      history: hist(versions),
+      answer: {
+        level: 9,
+        answer: previewAnswer(5, "now"),
+        createdAt: "2020-01-15T03:10:00.000Z",
+        totalMs: 1,
+        reviewScore: null,
+      },
+      turns,
+    }) as unknown as AskDetail;
+  // 3번 카드를 만든 턴(완료)이 있다 → 이력 [1,2] 에 3번이 빠져 있어도 지금 답은 3번
+  const t3 = turn({ id: 3, seq: 1, cardStatus: "done", cardVersion: 3 });
+
+  for (const [versions, turns, last] of [
+    [[3], [], 4],
+    [[2, 3], [], 4],
+    [[1, 3], [], 4],
+    [[1, 2], [t3], 3],
+  ] as const) {
+    it(`이력 [${versions.join(",")}] → 카드가 한 번씩, 지금 답이 마지막 번호(${String(last)})`, () => {
+      const d = detailOf([...versions], [...turns]);
+      expect(currentNo(d)).toBe(last);
+      const cards = threadItems(d).flatMap((i) => (i.kind === "card" ? [i.card] : []));
+      expect(cards.map((c) => c.no).sort((a, b) => a - b)).toEqual([...versions, last]);
+      expect(cards.filter((c) => c.current).map((c) => c.no)).toEqual([last]);
+      // 줄기 안에서도 번호 순서(턴이 만든 카드는 그 턴 바로 아래)
+      const nos = cards.map((c) => c.no);
+      if (turns.length === 0) expect(nos).toEqual([...nos].sort((a, b) => a - b));
+    });
+  }
+  it("카드를 만든 턴의 단계 변화도 같은 번호를 쓴다(3번 카드 = 지금 답)", () => {
+    const d = detailOf([1, 2], [t3]);
+    expect(cardChange(d, t3)).toEqual({ from: 6, to: 9 });
+  });
+});
+
+describe("완료인데 답이 없으면·실패한 질문", () => {
+  it("done 인데 answer 가 없으면 줄기에 noAnswer 항목이 있다", () => {
+    const d = {
+      status: "done",
+      redFlag: false,
+      redLock: false,
+      originQuestionId: null,
+      workerOnline: true,
+      turnsUsed: 0,
+      research: null,
+      threadActive: false,
+      history: [],
+      answer: null,
+      turns: [],
+    } as unknown as AskDetail;
+    expect(threadItems(d).some((i) => i.kind === "noAnswer")).toBe(true);
+  });
+  it("실패한 질문의 잠금은 failed(첫 답 전과 다른 문구가 붙는다)", () => {
+    expect(lockKind({ status: "failed", turns: [], threadActive: false, turnsUsed: 0 })).toBe(
+      "failed",
+    );
   });
 });

@@ -4,7 +4,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { EvidenceState } from "../../../shared/research-consts";
-import { api } from "../../lib/api";
+import { Notice } from "../../components/Notice";
+import { api, errorLine } from "../../lib/api";
 import { askKey } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
 import { decisionRequest, FoundItem, foundParse, useFoundPost, type FoundRow } from "./FoundParts";
@@ -38,6 +39,11 @@ export function FoundReview({ questionId, ids }: { questionId: number; ids: read
   const [decided, setDecided] = useState<Record<number, EvidenceState>>({});
   return (
     <div data-testid="found-review">
+      {rows.isError && (
+        <div role="alert" data-testid="found-review-error">
+          <Notice tone="warn">{errorLine(rows.error) ?? COPY.loadFail}</Notice>
+        </div>
+      )}
       {rows.data?.length === 0 && <p className="meta">{COPY.revNone}</p>}
       <ul className="ask-list">
         {rows.data?.map((r) => {

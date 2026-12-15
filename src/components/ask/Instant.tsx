@@ -1,6 +1,7 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
 import { useId } from "react";
 import { Link } from "react-router-dom";
+import { errorLine } from "../../lib/api";
 import { useInstant } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
 import { formatShortKo } from "../../lib/dateFormat";
@@ -9,7 +10,15 @@ import { formatShortKo } from "../../lib/dateFormat";
 export function Instant({ id, heading = true }: { id: number; heading?: boolean }) {
   const q = useInstant(id);
   const hid = useId();
-  if (q.isPending || q.isError) return null;
+  if (q.isPending) return null;
+  if (q.isError) {
+    // 시트 안에서는 빈 화면 대신 이유를 보인다(기다리는 말풍선의 목록은 조용히 비운다)
+    return heading ? null : (
+      <p className="meta" role="alert" data-testid="ask-instant-error">
+        {errorLine(q.error) ?? COPY.loadFail}
+      </p>
+    );
+  }
   const { notes, docs } = q.data;
   return (
     <section aria-labelledby={heading ? hid : undefined} data-testid="ask-instant">

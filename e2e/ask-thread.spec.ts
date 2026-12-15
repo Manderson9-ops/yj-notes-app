@@ -297,3 +297,74 @@ test("자료 캡슐: 「열기」는 48x48 이상, 확보할 자료에는 펼침
     expect((y?.x ?? 0) - ((x?.x ?? 0) + (x?.width ?? 0))).toBeGreaterThanOrEqual(4);
   }
 });
+
+test("조각을 못 받는 오프라인에서도 /ask/3 의 붉은 줄·메뉴·헤더가 남는다", async ({
+  page,
+  context,
+}) => {
+  await setup(page, "basic", false);
+  await page.goto("/ask/3");
+  await expect(page.getByTestId("ask-red-top")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "메뉴", exact: true }).click();
+  await expect(page.getByTestId("ask-sheet")).toBeVisible();
+  await expect(page.getByTestId("ask-red-top")).toBeVisible();
+  await page.getByRole("button", { name: "닫기" }).click();
+  // 오프라인에서 「의견」을 눌러도 화면이 남는다(짚기 조각을 못 받아도 앱이 멈추지 않고, 짚기 모드에 갇히지 않는다)
+  await page.getByTestId("feedback-open").click();
+  await expect(page.getByTestId("ask-red-top")).toBeVisible();
+  await expect(page.getByTestId("feedback-open")).toBeVisible();
+  await expect(page.getByTestId("ask-dock")).toBeVisible();
+});
+
+test("글자를 쳐도 화면이 밀리지 않고, Tab 으로 옮긴 버튼은 입력 줄 위에 있다", async ({
+  page,
+  browserName,
+}) => {
+  await setup(page, "basic", false);
+  await page.goto("/ask/7");
+  await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
+  await settle(page);
+  await page.evaluate("window.scrollTo(0, 300)");
+  const before = Number(await page.evaluate("window.scrollY"));
+  expect(before).toBe(300);
+  await page.getByRole("textbox", { name: "이어서 궁금한 것" }).focus();
+  await page.evaluate("window.scrollTo(0, 300)");
+  await page.keyboard.type("가나다라마바사아자차");
+  expect(Number(await page.evaluate("window.scrollY"))).toBe(300);
+  // Tab 이동: 줄기 안 포커스가 입력 줄에 가려지지 않는다(크로미움만 잰다 — 웹킷은 포커스 이동 스크롤이 scroll-margin 을 따르지 않고 늦게 움직여 같은 잣대로 잴 수 없다)
+  if (browserName !== "chromium") return;
+  await page.evaluate("window.scrollTo(0, 0)");
+  await page.evaluate("document.activeElement && document.activeElement.blur()");
+  let seen = 0;
+  for (let i = 0; i < 80; i++) {
+    await page.keyboard.press("Tab");
+    const r = await page.evaluate<{ bottom: number; dockTop: number } | null>(`(() => {
+      const a = document.activeElement;
+      const dock = document.querySelector(".ask-dock");
+      if (!a || !dock || !a.closest(".ask-flow")) return null;
+      return { bottom: a.getBoundingClientRect().bottom, dockTop: dock.getBoundingClientRect().top };
+    })()`);
+    if (r) {
+      seen++;
+      expect(r.bottom, "포커스 버튼은 입력 줄 위").toBeLessThanOrEqual(r.dockTop + 0.5);
+    }
+  }
+  expect(seen).toBeGreaterThan(3);
+});
+
+test("시트에서 다시 답변을 보내면 시트가 닫힌 다음 「대화」 제목으로 포커스가 간다", async ({
+  page,
+}) => {
+  await setup(page, "basic", false);
+  await page.goto("/ask/2");
+  await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
+  await page.getByRole("button", { name: "메뉴", exact: true }).click();
+  await page.getByRole("button", { name: "가족 의견·공유" }).click();
+  await page.getByRole("button", { name: "도움이 안 됐어요", exact: true }).click();
+  await page.getByRole("radio", { name: "이미 해 봤어요", exact: true }).click();
+  await page.getByRole("button", { name: "다시 답변 받기" }).click();
+  await expect(page.getByTestId("ask-sheet")).toBeHidden();
+  await expect(page.locator("#ask-chat")).toBeFocused();
+  await expect(page.getByTestId("ask-announce")).toContainText("다시 답변을 요청했어요");
+});

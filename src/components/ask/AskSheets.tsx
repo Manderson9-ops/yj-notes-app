@@ -1,5 +1,5 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts). 제목·버튼 글자는 lib/ask/labels.ts 에 있다.
-// 질문 상세의 시트 모음(React.lazy 로 나눈다): 시트는 한 번에 한 가지 일만 보인다.
+// 질문 상세의 시트 모음(상세 화면 조각에 함께 들어간다 — 따로 내려받다 실패하면 화면이 멈추므로 React.lazy 를 쓰지 않는다): 시트는 한 번에 한 가지 일만 보인다.
 // 메모·가족 의견(표·이유)은 시트를 닫아도 쓰던 글이 남게 닫힌 채로 붙어 있고, 나머지는 열었을 때만 그린다.
 import { FoundReview } from "../../features/research/FoundReview";
 import type { AskDetail } from "../../lib/ask/api";
@@ -62,9 +62,9 @@ function Compare({ detail, no }: { detail: AskDetail; no: number }) {
           ))}
         </ul>
       </section>
-      <section aria-label={COPY.cmpAfter} data-now="1">
+      <section aria-label={cur.current ? COPY.cmpAfter : COPY.cmpNext} data-now="1">
         <h3>
-          {COPY.cmpAfter} · {answerName(cur.no)}
+          {cur.current ? COPY.cmpAfter : COPY.cmpNext} · {answerName(cur.no)}
         </h3>
         <p>
           {COPY.cmpLevel} {cmp.to}

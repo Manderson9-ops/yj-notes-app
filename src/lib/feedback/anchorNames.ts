@@ -25,6 +25,7 @@ const NAMES: Readonly<Record<string, string>> = {
   "ask-detail.detail": "자세히 보기 버튼",
   "ask-detail.found.open": "찾은 자료 열기 링크",
   "ask-detail.hit": "비슷한 알림장·자료",
+  "ask-detail.newbelow": "아래에 새 글 버튼",
   "ask-detail.menu": "메뉴 버튼",
   "ask-detail.menu.item": "메뉴 항목",
   "ask-detail.new": "새 질문 버튼",

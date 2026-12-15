@@ -153,6 +153,12 @@ export function AskThread({
             />
           </li>
         );
+      case "noAnswer":
+        return (
+          <li key="noanswer" className="ask-item">
+            <Notice tone="warn">{COPY.noAnswer}</Notice>
+          </li>
+        );
       case "votes":
         return (
           <li key="votes" className="ask-item">

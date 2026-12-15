@@ -198,6 +198,8 @@ describe("답 카드의 자료 구역", () => {
     await waitFor(() => {
       expect(screen.getByTestId("ask-announce")).toHaveTextContent("다시 답변을 요청했어요.");
     });
+    // 캡슐에서는 포커스를 옮기지 않는다(알림과 따라 내려가기만)
+    expect(document.activeElement?.id).not.toBe("ask-chat");
   });
 });
 

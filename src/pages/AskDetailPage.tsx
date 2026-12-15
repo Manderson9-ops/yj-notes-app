@@ -1,14 +1,15 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavigationType, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import { AskDock } from "../components/ask/AskDock";
 import { AskThread, type SheetView } from "../components/ask/AskThread";
-import type { OpenSheet } from "../components/ask/AskSheets";
+import AskSheets, { type OpenSheet } from "../components/ask/AskSheets";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Notice } from "../components/Notice";
 import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
 import { Skeleton } from "../components/motion";
 import { isAdminDevice, useResearchMe } from "../features/research/useResearchMe";
+import { ApiError } from "../lib/api";
 import { useAskDetail, useDeleteAsk, type AskDetail } from "../lib/ask/api";
 import { COPY } from "../lib/ask/copy";
 import { isBodyItem, threadItems } from "../lib/ask/thread";
@@ -20,8 +21,12 @@ import "../styles/ask-thread.css";
 
 export { Progress } from "../components/ask/Waiting";
 
-// 시트 모음은 처음 누를 때 내려받는다(첫 화면 크기를 지킨다)
-const AskSheets = lazy(() => import("../components/ask/AskSheets"));
+/** 마지막 본문 항목의 윗줄이 화면 아래 줄(입력 줄) 아래로 밀려 안 보이는가. */
+function isBelow(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  const dock = document.querySelector(".ask-dock")?.getBoundingClientRect().height ?? 64;
+  return el.getBoundingClientRect().top > window.innerHeight - dock;
+}
 
 /** 마지막 본문 항목이 화면 아래 줄(입력 줄) 위에 보이게 옮긴다. 항목이 화면보다 길면 그 첫 줄이 위에 오게 한다. 부드러운 스크롤은 쓰지 않는다. */
 function scrollToLast(el: HTMLElement | null) {
@@ -43,6 +48,7 @@ export default function AskDetailPage() {
   const overview = useOverview();
   const del = useDeleteAsk();
   const [asking, setAsking] = useState(false);
+  const gone = detail.isError && detail.error instanceof ApiError && detail.error.status === 404;
 
   return (
     <Screen fb="ask-detail">
@@ -56,7 +62,8 @@ export default function AskDetailPage() {
         <Notice tone="alert">{COPY.notFound}</Notice>
       ) : detail.isPending ? (
         <Skeleton card />
-      ) : detail.isError ? (
+      ) : detail.data === undefined || gone ? (
+        // 받아 둔 질문이 있으면 조회가 한 번 실패해도 지우지 않는다. 지워진 질문(404)만 오류를 보인다.
         <QueryError
           error={detail.error}
           onRetry={() => {
@@ -127,7 +134,12 @@ function Body({
   const chatRef = useRef<HTMLHeadingElement>(null);
   const lastRef = useRef<HTMLLIElement>(null);
   const focusPending = useRef(false);
-  const placed = useRef(false);
+  // 시트에서 다시 답변을 보낸 뒤, 시트가 닫히면 「대화」 제목으로 포커스를 옮긴다
+  const focusAfterClose = useRef(false);
+  const statusRef = useRef(status);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
   // 뒤로 가기·새로 고침(POP)으로 이미 내려가 있는 자리는 그대로 둔다. 그 밖(목록에서 눌러 들어옴 등)은 늘 자리를 잡는다.
   const navType = useNavigationType();
   const keepScroll = useRef(navType === NavigationType.Pop && window.scrollY !== 0);
@@ -145,30 +157,78 @@ function Body({
       progressRef.current?.focus();
     }
   }, [status]);
-  // 처음 자리(설계 §8): 상세가 처음 done 으로 들어온 한 번만 옮긴다. 이미 움직인 자리(새로 고침·뒤로 가기)나 #조각 이동과는 싸우지 않는다.
+  // 처음 자리(설계 §8): 화면을 연 때의 첫 데이터에서 한 번만 옮긴다. 기다리다 답이 온 것은 자리를 옮기지 않고, 새로 고침·뒤로 가기·#조각 이동과도 싸우지 않는다.
   useEffect(() => {
-    if (placed.current || status !== "done") return;
-    placed.current = true;
-    if (window.location.hash === "" && !keepScroll.current) scrollToLast(lastRef.current);
-  }, [status]);
-  // 내가 보낸 글만 따라 내려간다: 조회로 온 새 글은 읽던 자리를 옮기지 않는다
-  const bodyCount = threadItems(detail).filter(isBodyItem).length;
+    if (status === "done" && window.location.hash === "" && !keepScroll.current)
+      scrollToLast(lastRef.current);
+    // 처음 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // 내가 보낸 글만 따라 내려간다: 조회로 온 새 글은 읽던 자리를 옮기지 않고, 안 보이는 곳에 오면 「아래에 새 글이 있어요」만 띄운다
+  const bodyItems = threadItems(detail).filter(isBodyItem);
+  const bodyCount = bodyItems.length;
+  const lastItem = bodyItems.at(-1);
+  const lastKey =
+    lastItem === undefined
+      ? ""
+      : lastItem.kind === "card"
+        ? `card-${String(lastItem.card.no)}`
+        : lastItem.kind === "turn"
+          ? `turn-${String(lastItem.turn.id)}-${lastItem.turn.status}-${lastItem.turn.cardStatus}`
+          : lastItem.kind;
   const seen = useRef(bodyCount);
+  const seenKey = useRef(lastKey);
+  const [newBelow, setNewBelow] = useState(false);
   useEffect(() => {
-    if (follow.current && bodyCount > seen.current) {
+    const grew = bodyCount > seen.current;
+    seen.current = bodyCount;
+    const changed = lastKey !== seenKey.current;
+    seenKey.current = lastKey;
+    if (follow.current && grew) {
       follow.current = false;
       scrollToLast(lastRef.current);
+      setNewBelow(false);
+    } else if (changed) {
+      setNewBelow(isBelow(lastRef.current));
     }
-    seen.current = bodyCount;
-  }, [bodyCount]);
+  }, [bodyCount, lastKey]);
+  useEffect(() => {
+    if (!newBelow) return;
+    const check = () => {
+      if (!isBelow(lastRef.current)) setNewBelow(false);
+    };
+    window.addEventListener("scroll", check, { passive: true });
+    window.addEventListener("resize", check);
+    return () => {
+      window.removeEventListener("scroll", check);
+      window.removeEventListener("resize", check);
+    };
+  }, [newBelow]);
+  useEffect(() => {
+    if (sheet !== null || !focusAfterClose.current) return;
+    focusAfterClose.current = false;
+    // 시트가 닫히며 브라우저가 포커스를 되돌리는 일이 끝난 다음에 옮긴다
+    const t = window.requestAnimationFrame(() => {
+      // 옛 서버처럼 질문이 대기로 돌아간 경우는 진행 상황이 포커스를 가져간다(위 효과)
+      if (statusRef.current === "done") chatRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      window.cancelAnimationFrame(t);
+    };
+  }, [sheet]);
 
-  const afterReask = () => {
-    // 새 서버: 질문은 done 으로 남고 대화에 다시 답변 턴이 생긴다 → 포커스를 대화로. 옛 서버(질문이 대기로 돌아감)는 위 효과가 진행 상황으로 옮긴다.
+  // 자료 캡슐의 다시 답변: 포커스·자리는 옮기지 않고 알림과 따라 내려가기만 한다
+  const afterCapsuleReask = () => {
+    follow.current = true;
+    setAnnounce(COPY.reaskSent);
+  };
+  // 시트의 다시 답변: 시트를 닫고 알린 다음, 닫힌 뒤 「대화」 제목으로 포커스. 옛 서버(질문이 대기로 돌아감)는 위 효과가 진행 상황으로 옮긴다.
+  const afterSheetReask = () => {
     focusPending.current = true;
+    focusAfterClose.current = true;
     follow.current = true;
     setSheet(null);
     setAnnounce(COPY.reaskSent);
-    chatRef.current?.focus();
   };
   const open = (view: SheetView, no = 0) => {
     if (view === "review") setReviewIds(detail.research?.found.map((f) => f.id) ?? []);
@@ -187,7 +247,7 @@ function Body({
           checkedAt={checkedAt}
           admin={admin}
           onSheet={open}
-          onReasked={afterReask}
+          onReasked={afterCapsuleReask}
           headingRef={chatRef}
           progressRef={progressRef}
           lastRef={lastRef}
@@ -201,24 +261,30 @@ function Body({
         onSent={() => {
           follow.current = true;
         }}
+        {...(newBelow
+          ? {
+              onNewBelow: () => {
+                scrollToLast(lastRef.current);
+                setNewBelow(false);
+              },
+            }
+          : {})}
       />
       {sheetsUsed && (
-        <Suspense fallback={null}>
-          <AskSheets
-            detail={detail}
-            sheet={sheet}
-            onSheet={setSheet}
-            mode={mode}
-            onMode={setMode}
-            admin={admin}
-            reviewIds={reviewIds}
-            onReasked={afterReask}
-            onDelete={() => {
-              setSheet(null);
-              onDelete();
-            }}
-          />
-        </Suspense>
+        <AskSheets
+          detail={detail}
+          sheet={sheet}
+          onSheet={setSheet}
+          mode={mode}
+          onMode={setMode}
+          admin={admin}
+          reviewIds={reviewIds}
+          onReasked={afterSheetReask}
+          onDelete={() => {
+            setSheet(null);
+            onDelete();
+          }}
+        />
       )}
     </>
   );

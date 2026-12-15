@@ -249,6 +249,19 @@ export function DesignPreview() {
           sending={false}
           red={false}
         />
+        <div style={{ marginTop: 64 }}>
+          <DockForm
+            idBase="pv-chat-new"
+            value=""
+            onChange={noop}
+            onSend={noop}
+            onMenu={noop}
+            onNewBelow={noop}
+            lock={null}
+            sending={false}
+            red={false}
+          />
+        </div>
         <AskSheet
           open={sheet}
           title="시트 예시"

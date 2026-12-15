@@ -109,7 +109,6 @@ export function ResearchSection({
       )}
       {(found || block.canReask) && (
         <div className="ask-cap-actions">
-          {found && find}
           {block.canReask && (
             <button
               type="button"
@@ -133,6 +132,7 @@ export function ResearchSection({
               {COPY.resReview}
             </button>
           )}
+          {found && find}
         </div>
       )}
       {err !== null && <Notice tone="warn">{err}</Notice>}
