@@ -133,8 +133,12 @@ export function researchedRecently(
   const exact = topicKey(q.domain, q.topic, q.gap);
   const wide = repeatKey(q.domain, q.topic, q.gap);
   return records.some((r) => {
-    if (Date.parse(r.createdAt) < since) return false;
-    if (r.result === "found" && r.topic !== "" && repeatKey(r.domain, r.topic, r.gap) === wide)
+    if (!(Date.parse(r.createdAt) >= since)) return false; // 날짜로 못 읽으면 세지 않는다
+    if (
+      r.result === "found" &&
+      r.topic.trim() !== "" &&
+      repeatKey(r.domain, r.topic, r.gap) === wide
+    )
       return true;
     return (
       !foundOnly &&
@@ -182,7 +186,8 @@ export function foundMaterialLines(
     .filter((r) => !r.hidden && r.domain === q.domain)
     .filter((r) => q.domain !== "other" || words(r.topic).some((w) => wanted.has(w)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  for (const r of matching) for (const s of r.sources) add(s, "확인 전", r.gap);
+  for (const r of matching)
+    for (const s of r.sources) add(s, "확인 전", r.topic.trim() === "" ? "(정하지 않음)" : r.gap);
   return lines;
 }
 

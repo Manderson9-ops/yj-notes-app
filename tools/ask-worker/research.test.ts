@@ -1243,6 +1243,44 @@ describe("다시 찾기 열쇠·찾아 둔 자료(T-G1d)", () => {
     expect((await r.runOne(signal)).ran).toBe(true);
     expect(s.fake.seen()).toHaveLength(1); // 판정뿐, 찾기 0
     expect(readRecords(s.dir)).toHaveLength(1); // 새 조사 기록 없음
+    // 건너뛴 건도 확보 목록에는 적힌다(§2-7 ②)
+    const needs = readdirSync(s.needsDir).filter((n) => n.endsWith(".json"));
+    expect(needs).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(s.needsDir, needs[0] ?? ""), "utf8"))).toMatchObject({
+      domain: "sleep",
+      lastResult: "skipped",
+    });
+  });
+
+  it("§2-7 ① 다른 주제로 찾은 기록이 다섯 종류를 채우면 판정 전에 all_recent 로 버린다", async () => {
+    const s = setup([], { now: () => now });
+    GAP_KINDS.forEach((gap, i) => {
+      writeRecord(s.dir, rec({ id: `k${String(i)}`, gap, topic: "전혀 다른 문구" }));
+    });
+    const r = createResearcher(s.deps);
+    r.offerReply({
+      redFlag: false,
+      limits: "",
+      expansion: exp("낮잠 시간이 들쭉날쭉"),
+      dbRows: [],
+    });
+    expect((await r.runOne(signal)).ran).toBe(false);
+    expect(s.fake.seen()).toHaveLength(0);
+    expect(s.logs.filter((l) => l.fields?.step === "queue_drop").map((l) => l.fields)).toEqual([
+      { step: "queue_drop", code: "all_recent" },
+    ]);
+  });
+
+  it("깨진 날짜의 기록은 기한 없이 세지 않는다", () => {
+    expect(researchedRecently([rec({ createdAt: "어제쯤" })], q(), now)).toBe(false);
+    expect(researchedRecently([rec({ createdAt: "어제쯤" })], q(), now, true)).toBe(false);
+  });
+
+  it("주제가 공백뿐인 기록은 넓은 비교에서 빼고, 판정 줄의 찾은 종류는 「(정하지 않음)」", () => {
+    expect(researchedRecently([rec({ topic: "  " })], q(), now)).toBe(false);
+    expect(foundMaterialLines([rec({ topic: "" })], { domain: "sleep", topic: "" })).toEqual([
+      "- [확인 전] CDC · Bedtime routines (찾은 종류: (정하지 않음))",
+    ]);
   });
 
   it("A1 ⓑ 같은 영역·같은 종류의 빈손 기록만 있으면 주제 문구가 다른 건은 찾는다", async () => {
