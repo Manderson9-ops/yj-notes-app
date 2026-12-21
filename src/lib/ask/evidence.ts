@@ -36,7 +36,7 @@ export function evidenceLabel(ref: string): string {
 /** 후속 답 본문을 빈 줄 기준 문단으로 나눈다. 빈 줄이 없는 옛 답은 한 문단. */
 export function replyParagraphs(reply: string): string[] {
   const parts = reply
-    .split(/\n[ \t]*\n/)
+    .split(/\r?\n[ \t]*\r?\n/)
     .map((p) => p.trim())
     .filter((p) => p !== "");
   return parts.length > 0 ? parts : [reply];

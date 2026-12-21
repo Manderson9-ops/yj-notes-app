@@ -14,6 +14,9 @@ describe("evidenceLabel(T-CX2)", () => {
     ["Doe2020-C1", "연구 근거"],
     ["Doe2020a-C12", "연구 근거"],
     [" · 제목만", "근거"],
+    ["· 제목만", "근거"],
+    ["·제목만", "근거"],
+    ["기관 ·", "근거"],
     ["FAMILY-Q7", "근거"],
     ["EMERG-KDCA-2025", "근거"],
   ];
@@ -31,6 +34,9 @@ describe("evidenceLabel(T-CX2)", () => {
 describe("replyParagraphs", () => {
   it("빈 줄로 나눈다", () => {
     expect(replyParagraphs("가\n\n나\n\n다")).toEqual(["가", "나", "다"]);
+  });
+  it("CRLF 줄바꿈도 빈 줄로 나눈다", () => {
+    expect(replyParagraphs("가\r\n\r\n나\r\n \r\n다")).toEqual(["가", "나", "다"]);
   });
   it("공백만 있는 줄도 빈 줄, 앞뒤 공백 제거", () => {
     expect(replyParagraphs(" 가 \n  \n나 ")).toEqual(["가", "나"]);
