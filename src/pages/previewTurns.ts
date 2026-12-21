@@ -23,7 +23,8 @@ export const PREVIEW_TURNS: readonly AskTurn[] = [
     kind: "followup",
     body: "밤에도 같은 방법을 써도 될까요? (예시)",
     reply: {
-      reply: "밤에는 조용한 목소리로 한 번만 알려 주세요 (예시)",
+      reply:
+        "밤에는 조용한 목소리로 한 번만 알려 주세요 (예시)\n\n첫째, 순서를 낮과 같게 (예시)\n\n둘째, 불은 어둡게 (예시)",
       say: "지금은 자는 시간이야",
       fromRecords: [
         {
@@ -33,7 +34,10 @@ export const PREVIEW_TURNS: readonly AskTurn[] = [
           source: "알림장",
         },
       ],
-      evidence: [],
+      evidence: [
+        { ref: "INT-SAMPLE-01", point: "잠들기 전 순서를 같게 하는 방법이에요 (합성 예시)" },
+        { ref: "예시기관 · 예시 안내문", point: "확인 전 자료: 합성 예시 문장이에요" },
+      ],
       cardUpdate: { needed: true, reason: "밤 상황을 카드에 더해요 (예시)" },
       limits: "알림장에는 낮 모습만 있어요 (예시)",
     },

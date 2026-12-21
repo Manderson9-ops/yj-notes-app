@@ -3,6 +3,7 @@ import type { Ref } from "react";
 import { splitReaskReason } from "../../../shared/ask-schema";
 import type { AskTurn } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
+import { evidenceLabel, replyParagraphs } from "../../lib/ask/evidence";
 import { STATUS_LINE, cardChangeLine, whenKo } from "../../lib/ask/format";
 import { Notice } from "../Notice";
 
@@ -81,7 +82,11 @@ export function TurnBubble({
         <p className="meta ask-bubble-by">{COPY.askerSays}</p>
         {reply !== null && (
           <>
-            <p className="ask-bubble-text">{reply.reply}</p>
+            {replyParagraphs(reply.reply).map((p, i, all) => (
+              <p key={`${String(i)}-${p.slice(0, 8)}`} className="ask-bubble-text">
+                {i === 0 && all.length > 1 ? <strong>{p}</strong> : p}
+              </p>
+            ))}
             {reply.say !== undefined && <q className="ask-say">{reply.say}</q>}
             {reply.fromRecords.length > 0 && (
               <ul className="ask-list ask-bubble-list">
@@ -92,6 +97,8 @@ export function TurnBubble({
                     </span>
                     <br />
                     {r.what}
+                    <br />
+                    <span className="meta ask-link">{r.link}</span>
                   </li>
                 ))}
               </ul>
@@ -102,7 +109,7 @@ export function TurnBubble({
                   <li key={`${e.ref}-${String(i)}`}>
                     {e.point}
                     <br />
-                    <span className="meta">{e.ref}</span>
+                    <span className="meta">{evidenceLabel(e.ref)}</span>
                   </li>
                 ))}
               </ul>
