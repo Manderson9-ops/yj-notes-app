@@ -36,7 +36,6 @@ import {
   recordNeed,
   researchedRecently,
   setNeedResult,
-  topicKey,
   writeRecord,
   type ResearchRecord,
 } from "./research-store.ts";
@@ -239,6 +238,16 @@ describe("요청 집기·찾기·올리기(§10-2)", () => {
     expect(s.calls.needs[0]?.[0]).toMatchObject({ questionId: 42, domain: "sleep", gapKind: GAP });
   });
 
+  it("T-G1d: 같은 영역·같은 종류로 찾은 기록이면 주제 문구가 달라도 recent, 종류 고르기 입력에는 찾아 둔 자료 줄이 없다", async () => {
+    const s = setup([kind()]);
+    writeRecord(s.dir, rec({ topic: "낮잠 시간이 들쭉날쭉" })); // 확장 주제(잠들기 어려움)와 다른 문구
+    s.queue.push(family());
+    await createResearcher(s.deps).runOne(signal);
+    expect(s.fake.seen()).toHaveLength(1);
+    expect(s.fake.seen()[0]?.stdin).not.toContain("찾아 둔 기관 자료");
+    expect(s.calls.finish[0]?.body).toMatchObject({ code: "recent", gapKind: GAP });
+  });
+
   it("recent 는 30일 안에 found 기록이 있을 때만: 지난 결과가 empty·timeout 이면 새로 찾고, 오래된 found 도 새로 찾는다", async () => {
     const old = new Date(Date.now() - 31 * 86_400_000).toISOString();
     const cases: Partial<ResearchRecord>[] = [
@@ -258,7 +267,7 @@ describe("요청 집기·찾기·올리기(§10-2)", () => {
     expect(
       researchedRecently(
         [rec({ result: "empty", sources: [] })],
-        topicKey("sleep", "잠들기 어려움", GAP),
+        { domain: "sleep", topic: "잠들기 어려움", gap: GAP },
         new Date(),
       ),
     ).toBe(true);

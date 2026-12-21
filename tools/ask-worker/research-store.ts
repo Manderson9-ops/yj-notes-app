@@ -111,22 +111,79 @@ export function startedToday(records: readonly ResearchRecord[], now: Date): num
 }
 
 /**
- * 30일 안에 같은 주제·같은 빈칸 종류를 조사했는가. 못 돈 것(error)과 중간에 꺼진 것(running)은 넣지 않는다.
- * foundOnly 면 자료를 찾은(found) 기록만 센다(가족 요청: 빈손·시간 초과였으면 새로 찾는다).
+ * 다시 찾기 검사용 넓은 열쇠: 자료를 찾은 기록만 이 열쇠로 비교한다. other 영역은 서로 무관한 주제가 섞이므로
+ * 주제 문구를 남긴다(topicKey 와 같다). topicKey·needKey 는 바꾸지 않는다(확보 목록 파일 이름과 처리 파일의 짝).
+ */
+export const repeatKey = (domain: string, topic: string, gap: string): string =>
+  domain === "other" ? topicKey(domain, topic, gap) : `${domain}|${gap}`;
+
+/**
+ * 30일 안에 이 (영역, 주제, 빈칸 종류)를 조사했는가. 기록 하나가 아래 중 하나면 「했다」.
+ * ㉠ 자료를 찾은(found) 기록이고, 주제 문구가 비어 있지 않고(관리자 주소 조사 기록은 주제가 빈 문자열), repeatKey 가 같다.
+ * ㉡ 빈손·시간 초과 등 세는 결과(error·running 제외)이고 topicKey 가 같다.
+ * foundOnly 면 ㉠ 만 본다(가족 요청: 빈손·시간 초과였으면 새로 찾는다).
  */
 export function researchedRecently(
   records: readonly ResearchRecord[],
-  key: string,
+  q: { domain: string; topic: string; gap: string },
   now: Date,
   foundOnly = false,
 ): boolean {
   const since = now.getTime() - REPEAT_DAYS * 86_400_000;
-  return records.some(
-    (r) =>
-      (foundOnly ? r.result === "found" : r.result !== "error" && r.result !== "running") &&
-      topicKey(r.domain, r.topic, r.gap) === key &&
-      Date.parse(r.createdAt) >= since,
-  );
+  const exact = topicKey(q.domain, q.topic, q.gap);
+  const wide = repeatKey(q.domain, q.topic, q.gap);
+  return records.some((r) => {
+    if (Date.parse(r.createdAt) < since) return false;
+    if (r.result === "found" && r.topic !== "" && repeatKey(r.domain, r.topic, r.gap) === wide)
+      return true;
+    return (
+      !foundOnly &&
+      r.result !== "error" &&
+      r.result !== "running" &&
+      topicKey(r.domain, r.topic, r.gap) === exact
+    );
+  });
+}
+
+// ── 판정 입력의 「찾아 둔 기관 자료」 줄 ─────────────────────
+
+export const MAX_FOUND_LINES = 6;
+
+/**
+ * 판정에 보여 줄 찾아 둔 자료 줄(최대 MAX_FOUND_LINES). 고르기·거르기는 buildResearchSection 과 같다:
+ * 관리자 확인 먼저(other 영역은 쓰지 않는다), 그다음 최근 임시 근거, 숨긴 기록 제외, other 영역은 주제 낱말이
+ * 겹치는 기록만, 같은 주소는 한 번. 인용·주소·요약·검색어는 넣지 않고 꼬리표·기관 · 제목·찾은 종류만 적는다.
+ */
+export function foundMaterialLines(
+  records: readonly ResearchRecord[],
+  q: { domain: string; topic: string },
+  mirror: readonly ApprovedItem[] = [],
+): string[] {
+  const wanted = new Set(words(q.topic));
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  const add = (
+    s: { url: string; title: string; org: string; quotes: readonly string[] },
+    tag: string,
+    gap: string,
+  ): void => {
+    const hasQuote = s.quotes
+      .slice(0, MAX_SECTION_QUOTES)
+      .some((x) => cleanWeb(x, QUOTE_MAX) !== "");
+    if (lines.length >= MAX_FOUND_LINES || !hasQuote || seen.has(s.url)) return;
+    seen.add(s.url);
+    lines.push(`- [${tag}] ${researchRef(s.org, s.title, lines.length + 1)} (찾은 종류: ${gap})`);
+  };
+  if (q.domain !== "other") {
+    for (const m of mirror.filter((i) => i.domain === q.domain).sort(byConfirmedOrder(new Set())))
+      add(m, "관리자 확인", m.gapKind);
+  }
+  const matching = records
+    .filter((r) => !r.hidden && r.domain === q.domain)
+    .filter((r) => q.domain !== "other" || words(r.topic).some((w) => wanted.has(w)))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const r of matching) for (const s of r.sources) add(s, "확인 전", r.gap);
+  return lines;
 }
 
 // ── 요약 파일(본문·주제·검색어·주소 없음) ───────────────────

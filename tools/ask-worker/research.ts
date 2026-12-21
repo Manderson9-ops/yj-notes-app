@@ -23,6 +23,7 @@ import { ApiError, NetworkError, type ResearchClaim, type ResearchClient } from 
 import { ClaudeError, type ClaudeRunner, type ExitKind } from "./claude.ts";
 import type { ExpandResult } from "./expand.ts";
 import type { Logger } from "./logger.ts";
+import { readMirror } from "./research-mirror.ts";
 import type { PromptQuestion } from "./prompts.ts";
 import { allowedUrl, fetchPage, type Allowlist, type HttpFetch } from "./research-fetch.ts";
 import {
@@ -36,6 +37,7 @@ import {
   recordNeed,
   setNeedResult,
   researchDomain,
+  foundMaterialLines,
   researchedRecently,
   startedToday,
   topicKey,
@@ -84,6 +86,8 @@ export interface QueuedJob {
   rows: readonly string[];
   /** 이 건을 만든 질문 번호(확보 목록의 questions 에 더한다). 모르면 없다. */
   questionId?: number | undefined;
+  /** 판정 호출에만 붙는 「찾아 둔 기관 자료」 줄(없으면 그 구역 자체를 넣지 않는다 — 종류 고르기 호출). */
+  found?: readonly string[] | undefined;
 }
 
 export interface ResearchOffer {
@@ -154,7 +158,7 @@ function jobOf(
   return { domain, topic, kind, limits, rows: rows ?? [], ...(questionId ? { questionId } : {}) };
 }
 
-/** 판정 호출의 입력. 가족 기록·알림장 발췌는 없다. */
+/** 판정 호출의 입력. 가족 기록·알림장 발췌는 없다. found 가 있으면 찾아 둔 기관 자료 줄(꼬리표·기관 · 제목·종류만)을 더한다. */
 export function judgeMaterial(job: QueuedJob): string {
   return [
     `주제 영역: ${job.domain}`,
@@ -162,6 +166,9 @@ export function judgeMaterial(job: QueuedJob): string {
     `답의 한계 줄: ${job.limits.replace(/\s+/g, " ").trim() || "(없음)"}`,
     "근거 묶음의 근거 DB 행:",
     ...(job.rows.length > 0 ? job.rows.map((r) => `- ${r}`) : ["(없음)"]),
+    ...(job.found
+      ? ["찾아 둔 기관 자료:", ...(job.found.length > 0 ? job.found : ["(없음)"])]
+      : []),
   ].join("\n");
 }
 
@@ -236,6 +243,8 @@ export interface ResearchDeps {
   judgeDailyMax: number;
   /** 확보 목록 폴더(저장소·DATA_DIR 밖일 때만 넘긴다). 없으면 적지 않는다. */
   needsDir?: string | undefined;
+  /** 관리자 확인 사본(미러 파일). 있으면 판정 입력의 「찾아 둔 기관 자료」 줄에 쓴다. */
+  mirrorPath?: string | undefined;
   denylist: () => string[] | null;
   log: Logger;
   /** 조사 중에도 앱이 「집 PC 켜짐」으로 보이게 한다. */
@@ -830,7 +839,9 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     if (isPaused()) return { code: "paused", domain: domain.data, sources: [] };
     const kind = picked.kind ?? GAP_KIND;
     const entry = { domain: domainName, topic, questionId: req.question.id };
-    if (researchedRecently(readRecords(deps.dir), topicKey(domainName, topic, kind), at, true)) {
+    if (
+      researchedRecently(readRecords(deps.dir), { domain: domainName, topic, gap: kind }, at, true)
+    ) {
       if (note(entry, kind, at, false)) await syncNeeds(signal); // 질문 번호만 더한다(찾지 않는다)
       return { code: "recent", domain: domain.data, gapKind: kind, sources: [] };
     }
@@ -873,7 +884,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
         const at = now();
         const records = readRecords(deps.dir);
         const { domain, topic } = job;
-        const recent = (k: GapKind) => researchedRecently(records, topicKey(domain, topic, k), at);
+        const recent = (k: GapKind) => researchedRecently(records, { domain, topic, gap: k }, at);
         const paused = pausedDay === localDay(at);
         /** 그날을 멈출지 정하고 이번 차례의 결과를 만든다. */
         const done = (exitKind: ExitKind | undefined) => {
@@ -881,6 +892,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
           return { ran: true, authFailed: exitKind === "auth" };
         };
         // 찾기는 그날 멈춤이 아니고, 조사 하루 상한에 닿지 않고, 이 종류를 30일 안에 조사하지 않았을 때만
+        // (자료를 찾은 기록은 같은 영역·같은 종류면 주제 문구가 달라도 센다, other 영역은 주제 문구까지 같아야 한다)
         const skips = (k: GapKind) =>
           paused || startedToday(records, at) >= deps.dailyMax || recent(k);
         let kind = job.kind;
@@ -908,7 +920,12 @@ export function createResearcher(deps: ResearchDeps): Researcher {
             continue;
           }
           judgeCount += 1;
-          const judged = await judgeGap(deps, job, signal);
+          const found = foundMaterialLines(
+            records,
+            job,
+            deps.mirrorPath ? readMirror(deps.mirrorPath) : [],
+          );
+          const judged = await judgeGap(deps, { ...job, found }, signal);
           // 판정을 불렀으면 조사하지 않아도 이번 차례는 끝(기다리는 질문을 먼저 본다)
           if (!judged.kind) return done(judged.exitKind);
           kind = judged.kind;
