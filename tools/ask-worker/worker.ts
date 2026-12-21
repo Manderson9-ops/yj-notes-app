@@ -116,6 +116,8 @@ export function makeResearcher(
     /** 앱 안 자료 찾기(요청 집기·확보할 자료 올리기). 없으면 하지 않는다. */
     client?: ResearchClient;
     expand?: ResearchDeps["expand"];
+    /** 관리자 확인 사본 파일(판정 입력의 「찾아 둔 기관 자료」 줄). */
+    mirrorPath?: string | undefined;
     retryMs?: number;
   },
 ): Researcher | undefined {
@@ -187,6 +189,7 @@ export function makeResearcher(
     useResearch: cfg.researchUse,
     ...(o.client ? { api: o.client } : {}),
     ...(o.expand ? { expand: o.expand } : {}),
+    ...(o.mirrorPath ? { mirrorPath: o.mirrorPath } : {}),
     ...(o.retryMs !== undefined ? { retryMs: o.retryMs } : {}),
   });
 }
@@ -409,6 +412,7 @@ export async function main(args: string[]): Promise<number> {
           ping: () => client.ping(),
           client,
           ...(pipe.expand ? { expand: pipe.expand } : {}),
+          mirrorPath,
         });
     const probe = makeProbe(cfg);
     const loopDeps: LoopDeps = {
