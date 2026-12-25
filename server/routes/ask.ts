@@ -2,6 +2,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
+import { detectCrisis, isCrisisOnly } from "../ask/crisis";
 import { instantResults } from "../ask/instant";
 import { detectRedFlag } from "../ask/redflags";
 import { workerOnline } from "../ask/seen";
@@ -22,6 +23,7 @@ import {
   type AskTurnKind,
   type Followup,
 } from "../../shared/ask-schema";
+import { orderKinds, type CrisisKind } from "../../shared/crisis";
 
 export const askRoutes = new Hono<AppEnv>();
 
@@ -124,7 +126,9 @@ askRoutes.post("/api/ask", async (c) => {
 
   // 위급 판정을 레이트리밋보다 먼저: 대화로 한도를 쓴 가족의 위급 글이 429 로 막히지 않게 한다.
   const red = detectRedFlag(text).redFlag ? 1 : 0;
-  if (red === 0 && (await rateLimited(db, askedBy, nowMs))) return tooMany();
+  // 부모 위기 글도 연락처가 먼저라 한도를 건너뛴다(T-K1)
+  const crisis = detectCrisis(text).kinds.length > 0;
+  if (red === 0 && !crisis && (await rateLimited(db, askedBy, nowMs))) return tooMany();
   const newId = await insertQuestion(db, askedBy, text, red, nowIso, null);
   const instant = await instantResults(db, text);
   return jsonResponse(201, {
@@ -149,7 +153,7 @@ askRoutes.get("/api/ask", async (c) => {
     `SELECT q.id, q.asked_by, substr(q.body, 1, 80) AS preview, length(q.body) AS len, q.status, q.red_flag,
             q.created_at, ${VOTE_COUNT(1)} AS up, ${VOTE_COUNT(0)} AS down,
             CASE WHEN a.answer_json IS NOT NULL AND json_valid(a.answer_json)
-                 THEN CASE WHEN json_extract(a.answer_json, '$.kind') = 'not_behavior' THEN NULL ELSE a.level END
+                 THEN CASE WHEN json_extract(a.answer_json, '$.kind') IN ('not_behavior', 'crisis') THEN NULL ELSE a.level END
                  ELSE a.level END AS level
      FROM ask_question q LEFT JOIN ask_answer a ON a.question_id = q.id
      WHERE q.deleted_at IS NULL AND (?1 IS NULL OR q.id < ?1)
@@ -220,6 +224,15 @@ const ACTIVE_TURN_STATUSES: ReadonlySet<string> = new Set([
   "reviewing",
 ]);
 
+/** 낱말로 본 위기 종류(없으면 null). */
+function wordsCrisis(body: string): CrisisKind[] | null {
+  const { kinds } = detectCrisis(body);
+  return kinds.length > 0 ? kinds : null;
+}
+
+/** 단계를 숨기는 답(행동 질문 아님·위기 안내). */
+const hidesLevel = (kind: string): boolean => kind !== "behavior";
+
 function turnView(r: TurnRow) {
   const note = (ASK_CARD_NOTES as readonly string[]).includes(r.card_note ?? "")
     ? (r.card_note as AskCardNote)
@@ -235,6 +248,8 @@ function turnView(r: TurnRow) {
     redFlag: r.red_flag === 1,
     status: r.status,
     reply,
+    // 짧은 답이 있으면 그 답의 판정, 없으면 후속 글의 낱말(T-K1)
+    crisis: reply ? (reply.crisis ?? null) : wordsCrisis(r.body),
     reviewScore: r.review_score,
     cardStatus: r.card_status,
     cardNote: note,
@@ -263,13 +278,14 @@ askRoutes.get("/api/ask/:id", async (c) => {
       created_at: string;
     }>();
   let answer: {
-    /** 행동 질문이 아닌 답(not_behavior)은 DB 에는 1로 있지만 API 는 null 로 숨긴다. */
+    /** 행동 질문이 아닌 답(not_behavior)·위기 안내(crisis)는 DB 에 단계가 있지만 API 는 null 로 숨긴다. */
     level: number | null;
     answer: unknown;
     createdAt: string;
     totalMs: number | null;
     reviewScore: number | null;
   } | null = null;
+  let currentCrisis: CrisisKind[] | null = null;
   if (ans) {
     let parsed: ReturnType<typeof AnswerSchema.safeParse> | null;
     try {
@@ -279,12 +295,13 @@ askRoutes.get("/api/ask/:id", async (c) => {
     }
     if (parsed?.success) {
       answer = {
-        level: parsed.data.kind === "not_behavior" ? null : ans.level,
+        level: hidesLevel(parsed.data.kind) ? null : ans.level,
         answer: parsed.data,
         createdAt: ans.created_at,
         totalMs: ans.total_ms,
         reviewScore: ans.review_score,
       };
+      currentCrisis = parsed.data.crisis ?? null;
     }
   }
   // 메모(해 봤어요)만. 도움 여부는 votes 로 간다.
@@ -318,7 +335,7 @@ askRoutes.get("/api/ask/:id", async (c) => {
     if (!parsed?.success) continue;
     history.push({
       version: h.version,
-      level: parsed.data.kind === "not_behavior" ? null : h.level,
+      level: hidesLevel(parsed.data.kind) ? null : h.level,
       createdAt: h.created_at,
       answer: parsed.data,
     });
@@ -336,10 +353,23 @@ askRoutes.get("/api/ask/:id", async (c) => {
     (r) => ACTIVE_TURN_STATUSES.has(r.status) || r.card_status === "pending",
   );
   const online = await workerOnline(db, c.get("deps").now());
+  // 지금 답이 있으면 그 답의 판정, 없으면(대기·실패·못 읽음) 질문 글의 낱말(T-K1)
+  const crisis = answer ? currentCrisis : wordsCrisis(q.body);
+  const redTurns = turns.filter((t) => t.redFlag);
+  const redRules = [
+    ...(q.red_flag === 1 ? detectRedFlag(q.body).rules : []),
+    ...redTurns.flatMap((t) => detectRedFlag(t.body).rules),
+  ];
+  const crisisOnly = isCrisisOnly(
+    orderKinds([...(crisis ?? []), ...redTurns.flatMap((t) => t.crisis ?? [])]),
+    redRules,
+  );
   return jsonResponse(200, {
     question: { id: q.id, askedBy: q.asked_by, body: q.body, createdAt: q.created_at },
     status: q.status,
     redFlag: q.red_flag === 1,
+    crisis,
+    crisisOnly,
     workerOnline: online.online,
     workerSeenAt: online.seenAt,
     claimedAt: q.claimed_at,
@@ -367,7 +397,7 @@ askRoutes.get("/api/ask/:id", async (c) => {
     })),
     history,
     reask: { count: q.reask_count, reason: q.reask_reason, by: q.reask_by },
-    research: await researchBlock(db, q, threadActive),
+    research: currentCrisis ? null : await researchBlock(db, q, threadActive),
   });
 });
 

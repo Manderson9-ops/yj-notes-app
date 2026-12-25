@@ -5,12 +5,12 @@ import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { checkLevelTemplate, checkSpecialist, LEVEL_TEMPLATES } from "../../shared/ask-levels.ts";
 import {
   ASK_LIMITS,
-  FollowupSchema,
+  ModelAnswerSchema,
+  ModelFollowupSchema,
   GENERAL_BASIS,
   type Followup,
 } from "../../shared/ask-schema.ts";
 import {
-  answerSchema,
   ISSUE_CATEGORIES,
   type Answer,
   type IssueCategory,
@@ -345,7 +345,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     answer,
   });
 
-  const parsed = answerSchema.safeParse(raw);
+  const parsed = ModelAnswerSchema.safeParse(raw);
   if (!parsed.success) {
     for (const i of parsed.error.issues.slice(0, 8)) {
       hard("schema", `스키마: ${i.path.join(".") || "(root)"} ${i.code}`);
@@ -709,7 +709,7 @@ export function checkFollowup(
     reply,
   });
 
-  const parsed = FollowupSchema.safeParse(raw);
+  const parsed = ModelFollowupSchema.safeParse(raw);
   if (!parsed.success) {
     for (const i of parsed.error.issues.slice(0, 8)) {
       hard("schema", `스키마: ${i.path.join(".") || "(root)"} ${i.code}`);

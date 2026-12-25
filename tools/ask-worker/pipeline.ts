@@ -29,6 +29,15 @@ import type { HistoryItem } from "../../shared/ask-schema.ts";
 import type { Expansion, ExpandResult } from "./expand.ts";
 import type { ResearchSection } from "./research-store.ts";
 import { evidenceRows } from "./research-text.ts";
+import {
+  CRISIS_MODEL,
+  CRISIS_SCORE,
+  crisisAnswer,
+  crisisInput,
+  modelKinds,
+  planCrisis,
+} from "./crisis.ts";
+import type { CrisisKind } from "../../shared/crisis.ts";
 import { generatePrompt, reviewPrompt, rewritePrompt, type PromptQuestion } from "./prompts.ts";
 
 export const MAX_REWRITES = 1;
@@ -280,12 +289,41 @@ export async function answerQuestion(
     return { answer, issues, reviewer, score: computeScore(issues) };
   };
 
+  // 코드가 만드는 위기 답(T-K1): 근거 묶음·작성·검토가 없다
+  const crisisResult = (kinds: CrisisKind[]): PipelineResult => {
+    const answer = crisisAnswer(kinds);
+    timings.total = Math.round(now() - t0);
+    return {
+      level: answer.level,
+      answer,
+      reviewScore: CRISIS_SCORE,
+      deductions: deductionsByCategory([]),
+      issues: [],
+      model: CRISIS_MODEL,
+      workMs: timings.total,
+      rewrites: 0,
+      rewritten: false,
+      timings,
+      packTokens: 0,
+    };
+  };
+
   await hooks.onAnswering?.();
+  const crisis = crisisInput(q);
+  const early = planCrisis(q.redFlag, crisis.rules, crisis.words, null);
+  if (early.answerNow) return crisisResult(early.answerNow);
   let exp: ExpandResult | null = null;
   if (deps.expand) {
     const expand = deps.expand;
     exp = await stage("expand", () => expand(q, signal));
   }
+  const plan = planCrisis(
+    q.redFlag,
+    crisis.rules,
+    crisis.words,
+    crisis.useModel && exp?.ok ? modelKinds(exp.expansion) : [],
+  );
+  if (plan.answerNow) return crisisResult(plan.answerNow);
   const sevOf = exp?.ok
     ? {
         frequency: exp.expansion.frequency,
@@ -393,7 +431,7 @@ export async function answerQuestion(
     timings.total = Math.round(now() - t0);
     return {
       level: c.answer.level,
-      answer: c.answer,
+      answer: plan.attach.length > 0 ? { ...c.answer, crisis: plan.attach } : c.answer,
       reviewScore: Math.round(c.score * 10) / 10,
       deductions: deductionsByCategory(c.issues),
       issues: c.issues,

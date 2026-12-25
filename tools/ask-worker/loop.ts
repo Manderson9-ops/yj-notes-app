@@ -178,24 +178,32 @@ export async function handleOne(
         await deps.sleep(backoffMs(i, deps.backoffBaseMs, deps.backoffMaxMs), signal);
       }
     }
+    // 위기 안내가 붙은 답은 단계·점수·토큰을 남기지 않고(로그로 위기를 알 수 없게) 자료 찾기에도 넣지 않는다
+    const sensitive = result.answer.crisis !== undefined;
     log("answered", {
       id: q.id,
-      level: result.level,
-      score: result.reviewScore,
-      rewritten: result.rewritten,
+      ...(sensitive
+        ? {}
+        : {
+            level: result.level,
+            score: result.reviewScore,
+            rewritten: result.rewritten,
+            packTokens: result.packTokens,
+          }),
       ms: Date.now() - started,
-      packTokens: result.packTokens,
     });
-    try {
-      deps.research?.offer({
-        redFlag: q.redFlag,
-        questionId: q.id,
-        answer: result.answer,
-        expansion: result.expansion,
-        dbRows: result.dbRows,
-      });
-    } catch {
-      log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
+    if (!sensitive) {
+      try {
+        deps.research?.offer({
+          redFlag: q.redFlag,
+          questionId: q.id,
+          answer: result.answer,
+          expansion: result.expansion,
+          dbRows: result.dbRows,
+        });
+      } catch {
+        log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
+      }
     }
   } catch (e) {
     const code = signal.aborted ? "worker_stopped" : failCodeOf(e);
@@ -226,10 +234,17 @@ export async function handleOne(
 
 /** 카드 갱신 판단: 필요(needed)여도 잠금·한도면 카드를 이어 만들지 않고 이유(cardSkip)만 남긴다. 잠금을 먼저 본다. */
 export function decideCard(
-  c: Pick<ClaimedTurn, "redLock" | "cardUpdatesLeft"> & { turn: { redFlag: boolean } },
+  c: Pick<ClaimedTurn, "redLock" | "cardUpdatesLeft"> & {
+    turn: { redFlag: boolean };
+    thread?: Pick<ClaimedTurn["thread"], "card">;
+  },
   reply: Followup,
 ): { cardWanted: boolean; cardSkip: "limit" | "redlock" | null } {
   if (!reply.cardUpdate.needed) return { cardWanted: false, cardSkip: null };
+  // 지금 카드가 위기 답이면 후속 글로 카드를 새로 만들지 않는다(T-K1)
+  if (c.thread?.card?.kind === "crisis" && !c.turn.redFlag) {
+    return { cardWanted: false, cardSkip: null };
+  }
   if (c.redLock && !c.turn.redFlag) return { cardWanted: false, cardSkip: "redlock" };
   if (c.cardUpdatesLeft <= 0 && !c.turn.redFlag) return { cardWanted: false, cardSkip: "limit" };
   return { cardWanted: true, cardSkip: null };
@@ -362,26 +377,33 @@ async function handleTurn(
         cardReason: r.reply.cardUpdate.reason,
       };
       const up = await upload(() => client.turnReply(turnId, body));
+      const sensitive = r.reply.crisis !== undefined;
       log("turn_answered", {
         turnId,
-        score: r.reviewScore,
-        rewritten: r.rewritten,
-        cardWanted,
-        cardSkip: cardSkip ?? undefined,
-        cardStatus: up.cardStatus ?? undefined,
+        ...(sensitive
+          ? {}
+          : {
+              score: r.reviewScore,
+              rewritten: r.rewritten,
+              cardWanted,
+              cardSkip: cardSkip ?? undefined,
+              cardStatus: up.cardStatus ?? undefined,
+              packTokens: r.packTokens,
+            }),
         ms: Date.now() - started,
-        packTokens: r.packTokens,
       });
-      try {
-        deps.research?.offerReply({
-          redFlag: c.turn.redFlag || c.redLock,
-          questionId: c.thread.question.id,
-          limits: r.reply.limits ?? "",
-          expansion: r.expansion,
-          dbRows: r.dbRows,
-        });
-      } catch {
-        log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
+      if (!sensitive) {
+        try {
+          deps.research?.offerReply({
+            redFlag: c.turn.redFlag || c.redLock,
+            questionId: c.thread.question.id,
+            limits: r.reply.limits ?? "",
+            expansion: r.expansion,
+            dbRows: r.dbRows,
+          });
+        } catch {
+          log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
+        }
       }
     } else {
       const r = await deps.turn.card(c, hooks, work.signal);
@@ -397,11 +419,15 @@ async function handleTurn(
       );
       log("card_done", {
         turnId,
-        level: r.level,
-        score: r.reviewScore,
-        rewritten: r.rewritten,
+        ...(r.answer.crisis !== undefined
+          ? {}
+          : {
+              level: r.level,
+              score: r.reviewScore,
+              rewritten: r.rewritten,
+              packTokens: r.packTokens,
+            }),
         ms: Date.now() - started,
-        packTokens: r.packTokens,
       });
     }
   } catch (e) {

@@ -1,6 +1,8 @@
 // 물어보기(T-Q) 공용 스키마: 앱 화면·서버 검증·워커 --json-schema 가 같은 정의를 쓴다.
 // JSON Schema 는 `npm run ask:schema` 가 tools/ask-worker/answer.schema.json 으로 내보낸다(일치는 시험이 확인).
 import { z } from "zod";
+import { levelInfo } from "./ask-levels.ts";
+import { CRISIS_KINDS, REASK_AS_PARENTING } from "./crisis.ts";
 import { REASK_NEW_MATERIAL } from "./research-consts.ts";
 
 const text = (max = 600) => z.string().min(1).max(max);
@@ -40,10 +42,15 @@ export const ASK_LIMITS = {
 } as const;
 
 /** 답 종류: 행동 질문이면 behavior, 이 기능이 도울 수 없는 글(상관없는 질문·지시 글 등)이면 not_behavior(단계 1, 요약+안내 한 줄만). */
-export const ANSWER_KINDS = ["behavior", "not_behavior"] as const;
+export const ANSWER_KINDS = ["behavior", "not_behavior", "crisis"] as const;
+/** 모델이 낼 수 있는 종류. crisis 는 코드만 만든다. */
+const MODEL_ANSWER_KINDS = ["behavior", "not_behavior"] as const;
 
-const AnswerBase = z.strictObject({
-  kind: z.enum(ANSWER_KINDS),
+/** 부모 위기 종류(T-K1). 코드만 붙인다. */
+const crisisKinds = z.array(z.enum(CRISIS_KINDS)).min(1).max(5);
+
+const ModelAnswerBase = z.strictObject({
+  kind: z.enum(MODEL_ANSWER_KINDS),
   level: z.number().int().min(1).max(10),
   /** behavior: 정본 단계 제목. not_behavior: 빈 문자열(단계를 보이지 않는다). */
   levelTitle: z.string().max(40),
@@ -89,14 +96,29 @@ const AnswerBase = z.strictObject({
   limits: text(ASK_LIMITS.limits).optional(),
 });
 
-/** behavior 는 내용이 다 있어야 하고, not_behavior 는 단계 1에 요약·안내만(기록·근거를 싣지 않는다). */
-export const AnswerSchema = AnswerBase.superRefine((a, ctx) => {
+const AnswerBase = ModelAnswerBase.extend({
+  kind: z.enum(ANSWER_KINDS),
+  crisis: crisisKinds.optional(),
+});
+
+/**
+ * behavior 는 내용이 다 있어야 하고, not_behavior 는 단계 1에 요약·안내만(기록·근거를 싣지 않는다).
+ * crisis 는 10단계에 배열이 모두 비고 종류가 꼭 있다(T-K1).
+ */
+function kindRule(a: z.infer<typeof AnswerBase>, ctx: z.RefinementCtx): void {
   const bad = (path: string) => {
     ctx.addIssue({ code: "custom", path: [path], message: "kind_rule" });
   };
-  if (a.kind === "not_behavior") {
-    if (a.level !== 1) bad("level");
-    if (a.levelTitle !== "") bad("levelTitle");
+  if (a.kind !== "behavior") {
+    if (a.kind === "not_behavior") {
+      if (a.level !== 1) bad("level");
+      if (a.levelTitle !== "") bad("levelTitle");
+      if (a.crisis !== undefined) bad("crisis");
+    } else {
+      if (a.level !== 10) bad("level");
+      if (a.levelTitle !== levelInfo(10).title) bad("levelTitle");
+      if (a.crisis === undefined) bad("crisis");
+    }
     if (a.fromRecords.length > 0) bad("fromRecords");
     if (a.evidence.length > 0) bad("evidence");
     if (a.tryNow.length > 0) bad("tryNow");
@@ -113,8 +135,12 @@ export const AnswerSchema = AnswerBase.superRefine((a, ctx) => {
   if (a.upIf.length < 1) bad("upIf");
   if (a.downIf.length < 1) bad("downIf");
   if (a.observe === undefined) bad("observe");
-});
+}
+
+export const AnswerSchema = AnswerBase.superRefine(kindRule);
 export type Answer = z.infer<typeof AnswerSchema>;
+/** 모델 출력 검사·--json-schema 용(crisis 가 없는 모양). */
+export const ModelAnswerSchema = ModelAnswerBase.superRefine(kindRule);
 
 /** 질문자 이름: 기존 기록자 체계(1~12자). */
 export const AskerSchema = z.string().trim().min(1).max(ASK_RECORDER_MAX);
@@ -156,15 +182,20 @@ export const REASK_CHOICES = [
 export type ReaskChoice = (typeof REASK_CHOICES)[number];
 
 /** 이유 선택 시트의 4가지 + 앱 안 자료 찾기의 「새 자료로 다시 답 받기」(시트에는 나오지 않는다). */
-export type AskReaskChoice = ReaskChoice | typeof REASK_NEW_MATERIAL;
+export type AskReaskChoice = ReaskChoice | typeof REASK_NEW_MATERIAL | typeof REASK_AS_PARENTING;
+
+/** 시트에 나오지 않는 고정 이유(자유 글을 받지 않는다). */
+const FIXED_CHOICES = [REASK_NEW_MATERIAL, REASK_AS_PARENTING] as const;
+const isFixedChoice = (v: string): v is (typeof FIXED_CHOICES)[number] =>
+  (FIXED_CHOICES as readonly string[]).includes(v);
 
 export const AskReaskSchema = z
   .strictObject({
     by: AskerSchema,
-    choice: z.enum([...REASK_CHOICES, REASK_NEW_MATERIAL]),
+    choice: z.enum([...REASK_CHOICES, ...FIXED_CHOICES]),
     text: z.string().trim().min(1).max(ASK_REASK_TEXT_MAX).optional(),
   })
-  .refine((v) => v.choice !== REASK_NEW_MATERIAL || v.text === undefined);
+  .refine((v) => !isFixedChoice(v.choice) || v.text === undefined);
 
 /** 저장·전달용 이유 한 줄: 「선택지」 또는 「선택지 · 자유 글」(≤300자). */
 export function joinReaskReason(choice: AskReaskChoice, text?: string): string {
@@ -173,7 +204,7 @@ export function joinReaskReason(choice: AskReaskChoice, text?: string): string {
 
 /** 이유 한 줄에서 선택지와 자유 글을 나눈다(선택지가 아니면 choice null). 「새 자료로 다시 답 받기」는 자유 글 없이 그 문구만 온다. */
 export function splitReaskReason(reason: string): { choice: AskReaskChoice | null; text: string } {
-  if (reason === REASK_NEW_MATERIAL) return { choice: REASK_NEW_MATERIAL, text: "" };
+  if (isFixedChoice(reason)) return { choice: reason, text: "" };
   for (const c of REASK_CHOICES) {
     if (reason === c) return { choice: c, text: "" };
     if (reason.startsWith(`${c} · `)) return { choice: c, text: reason.slice(c.length + 3) };
@@ -249,7 +280,7 @@ export const ASK_CARD_NOTES = ["limit", "redlock"] as const;
 export type AskCardNote = (typeof ASK_CARD_NOTES)[number];
 
 /** 후속 짧은 답. 카드 전체가 아니라 질문에 대한 대답 한 덩어리 + 카드 갱신 필요 여부. */
-export const FollowupSchema = z.strictObject({
+export const ModelFollowupSchema = z.strictObject({
   reply: text(ASK_TURN_REPLY_MAX),
   say: text(ASK_LIMITS.tryNowSay).optional(),
   fromRecords: z
@@ -267,6 +298,7 @@ export const FollowupSchema = z.strictObject({
   cardUpdate: z.strictObject({ needed: z.boolean(), reason: z.string().max(160) }),
   limits: text(ASK_LIMITS.limits).optional(),
 });
+export const FollowupSchema = ModelFollowupSchema.extend({ crisis: crisisKinds.optional() });
 export type Followup = z.infer<typeof FollowupSchema>;
 
 /** POST /api/ask/:id/turn 본문(후속 질문). */
@@ -358,10 +390,10 @@ export type ClaimTurnResponse = z.infer<typeof ClaimTurnResponseSchema>;
 
 /** 워커 --json-schema 용 JSON Schema (draft-7). */
 export function answerJsonSchema(): Record<string, unknown> {
-  return z.toJSONSchema(AnswerSchema, { target: "draft-7" });
+  return z.toJSONSchema(ModelAnswerSchema, { target: "draft-7" });
 }
 
 /** 후속 짧은 답용 JSON Schema (draft-7). */
 export function followupJsonSchema(): Record<string, unknown> {
-  return z.toJSONSchema(FollowupSchema, { target: "draft-7" });
+  return z.toJSONSchema(ModelFollowupSchema, { target: "draft-7" });
 }
