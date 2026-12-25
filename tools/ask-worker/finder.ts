@@ -57,8 +57,10 @@ import {
   type NeedResult,
   type ResearchRecord,
   type ResearchSource,
+  type HeldCodes,
 } from "./research-store.ts";
 import { cleanWeb } from "./research-text.ts";
+import { reviseMaterials, sourceFitsAge } from "./revise-material.ts";
 
 export const FIND_MAX_TRIES = 3;
 export const FIND_REVISIT_MAX = 2;
@@ -77,6 +79,14 @@ export interface FindOptions {
   knowledge: (domains: readonly string[], signal: AbortSignal) => Promise<readonly unknown[]>;
   judgePrompt: string;
   deferHour: number;
+  /** 찾은 자료로 답 고치기(`ASK_RESEARCH_REVISE=1`, T-K5). 있으면 보고에 `revise` 를 붙이고 나이가 맞는 출처만 센다. */
+  revise?:
+    | {
+        /** healthychildren.org 글: 메모리에만 둔다. */
+        brief: Map<string, ResearchSource[]>;
+        held: () => HeldCodes;
+      }
+    | undefined;
 }
 
 export interface FindSearchJob {
@@ -261,7 +271,8 @@ export function createFinder(host: FinderHost): Finder {
     code: string,
     sources: FindSource[] = [],
   ): Promise<void> => {
-    job.outcome = body(job, status, code, sources);
+    const revise = status === "found" ? reviseMark(job, sources) : undefined;
+    job.outcome = { ...body(job, status, code, sources), ...(revise ? { revise } : {}) };
     job.state = "reporting";
     job.reportingAt = now().toISOString();
     save(job);
@@ -364,6 +375,31 @@ export function createFinder(host: FinderHost): Finder {
 
   const found = (job: FindJob, sources: FindSource[]): Promise<void> =>
     report(job, "found", job.deferredDay === null ? "ok" : "later", sources);
+
+  /** 고쳐 쓸 출처가 있는가(T-K5). */
+  const reviseMark = (job: FindJob, sources: readonly FindSource[]): "yes" | "no" | undefined => {
+    const on = options.revise;
+    if (!on) return undefined;
+    const usable = reviseMaterials({
+      records: readRecords(host.recordsDir),
+      job,
+      urls: new Set(sources.map((s) => s.url)),
+      brief: on.brief,
+      held: on.held(),
+    });
+    return usable.length > 0 ? "yes" : "no";
+  };
+
+  /** 켜져 있으면 찾아 둔 출처는 나이가 맞고 보류되지 않은 것만 센다. */
+  const counted = (records: ResearchRecord[], job: FindJob): ResearchRecord[] => {
+    const on = options.revise;
+    if (!on) return records;
+    const held = on.held();
+    return records.map((r) => ({
+      ...r,
+      sources: r.sources.filter((s) => sourceFitsAge(s, job.ageMonths) && !held.has(s.url)),
+    }));
+  };
 
   const recent = (job: FindJob, record: ResearchRecord, kinds: GapKind[]): Promise<void> => {
     noteGaps(job, kinds, false);
@@ -508,7 +544,7 @@ export function createFinder(host: FinderHost): Finder {
     let mirror: readonly ApprovedItem[] = [];
     if (host.mirrorPath) mirror = readMirror(host.mirrorPath);
     const foundList = foundRows(
-      records,
+      counted(records, job),
       mirror,
       { domain: job.domain, topic: job.topic, asks: job.asks },
       now(),

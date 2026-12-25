@@ -30,6 +30,7 @@ import { allowedUrl, fetchPage, type Allowlist, type HttpFetch } from "./researc
 import type { PlannedAsk } from "./find-plan.ts";
 import { findKeyOf } from "./find-store.ts";
 import { createFinder, type FindOptions } from "./finder.ts";
+import { reviseOne, type ReviseOptions } from "./revise-job.ts";
 import { attachedPdf, pageClass } from "./research-grade.ts";
 import {
   buildResearchDigest,
@@ -60,10 +61,15 @@ import {
 import {
   checkTopic,
   cleanWeb,
+  AGE_PHRASE_MAX,
+  extractBlocks,
   extractParagraphs,
+  matchAge,
   matchQuote,
   pageTitle,
+  parseAge,
   parseDenylist,
+  quoteContext,
   summaryPasses,
 } from "./research-text.ts";
 
@@ -238,13 +244,14 @@ const PICK_SCHEMA = obj({
   quotes: { type: "array", maxItems: 3, items: { type: "string" } },
   summary: { type: "string", maxLength: 300 },
 });
-const pickSchema = (kinds: readonly GapKind[] | undefined): string =>
-  kinds
+const pickSchema = (kinds: readonly GapKind[] | undefined, age: boolean): string =>
+  kinds || age
     ? obj({
         relevant: { type: "boolean" },
         quotes: { type: "array", maxItems: 3, items: { type: "string" } },
         summary: { type: "string", maxLength: 300 },
-        kind: { type: "string", enum: [...kinds] },
+        ...(kinds ? { kind: { type: "string", enum: [...kinds] } } : {}),
+        ...(age ? { age: { type: "string", maxLength: AGE_PHRASE_MAX } } : {}),
       })
     : PICK_SCHEMA;
 const REVIEW_SCHEMA = obj({ pass: { type: "boolean" } });
@@ -261,6 +268,7 @@ const pickOut = z.object({
   quotes: z.array(z.string()),
   summary: z.string(),
   kind: z.string().optional(),
+  age: z.string().optional(),
 });
 const reviewOut = z.object({ pass: z.boolean() });
 const judgeOut = z.object({ gap: z.boolean(), kind: z.enum(GAP_KINDS) });
@@ -300,6 +308,8 @@ export interface ResearchDeps {
   find?: FindOptions | undefined;
   /** finish 업로드를 네트워크 오류로 다시 보내기 전 기다림(기본 2초, 시험은 0). */
   retryMs?: number;
+  /** 찾은 자료로 답 고치기(T-K5). `find` 가 있을 때만 돈다. */
+  revise?: ReviseOptions | undefined;
 }
 
 /** 요약 파일을 다시 센다(본문·주제 문구·검색어·주소 없음). */
@@ -324,6 +334,7 @@ export async function runResearch(
   signal: AbortSignal,
 ): Promise<{ record: ResearchRecord; exitKind?: ExitKind | undefined }> {
   const now = deps.now ?? (() => new Date());
+  const revise = deps.find?.revise;
   const started = now();
   const t0 = performance.now();
   const id = `${started.toISOString().replace(/[-:.TZ]/g, "")}-${randomUUID().slice(0, 6)}`;
@@ -474,7 +485,9 @@ export async function runResearch(
     let picked: z.infer<typeof pickOut>;
     try {
       picked = pickOut.parse(
-        await step("pick", () => ask(wrapped, deps.prompts.pick, pickSchema(job.kinds))),
+        await step("pick", () =>
+          ask(wrapped, deps.prompts.pick, pickSchema(job.kinds, revise !== undefined)),
+        ),
       );
     } catch (e) {
       claudeFailed(e);
@@ -484,9 +497,10 @@ export async function runResearch(
       drop("off_topic");
       return;
     }
+    const title = cleanWeb(page.pdf ? c.title || page.org : pageTitle(page.html) || c.title, 200);
     const source: ResearchSource = {
       url: page.url,
-      title: cleanWeb(page.pdf ? c.title || page.org : pageTitle(page.html) || c.title, 200),
+      title,
       org: page.org,
       fetchedAt: now().toISOString(),
       bodySha256: createHash("sha256").update(body).digest("hex"),
@@ -504,6 +518,23 @@ export async function runResearch(
       else if (!source.quotes.includes(hit)) source.quotes.push(hit);
     }
     if (source.quotes.length === 0) return;
+    if (revise) {
+      // 대상 나이는 원문에 있는 구절만. 인용 앞뒤 글은 고쳐 쓰기의 검토가 본다
+      const phrase = matchAge(picked.age ?? "", title, paragraphs);
+      const range = phrase === null ? null : parseAge(phrase);
+      if (phrase !== null && range)
+        Object.assign(source, { ageText: phrase, ageMin: range.min, ageMax: range.max });
+      const marked = page.pdf ? [] : extractBlocks(page.html);
+      const blocks = paragraphs.map((text, i) => marked[i] ?? { tag: "p", text });
+      const context = source.quotes.map((q) => quoteContext(blocks, q));
+      if (cls !== "다") source.context = context;
+      // 글을 저장하지 않는 healthychildren.org 는 메모리에만 잠깐 쥔다(파일·서버에 쓰지 않는다)
+      else if (job.findKey && !job.url && /(^|\.)healthychildren\.org$/.test(host))
+        revise.brief.set(job.findKey, [
+          ...(revise.brief.get(job.findKey) ?? []),
+          { ...source, quotes: [...source.quotes], context },
+        ]);
+    }
     if (cls === "다") source.quotes = []; // 파일에 한 번도 쓰지 않는다
     record.sources.push(source);
     if (cls === "다") return;
@@ -854,6 +885,18 @@ export function createResearcher(deps: ResearchDeps): Researcher {
         result,
       })
     : null;
+  const reviser =
+    deps.find && deps.revise
+      ? {
+          options: deps.revise,
+          findDir: deps.find.dir,
+          recordsDir: deps.dir,
+          mirrorPath: deps.mirrorPath,
+          knowledge: deps.find.knowledge,
+          log: deps.log,
+          now,
+        }
+      : null;
   return {
     ...(finder
       ? {
@@ -891,6 +934,19 @@ export function createResearcher(deps: ResearchDeps): Researcher {
         if (auth && !auth.told) {
           auth.told = true;
           return { ran: false, authFailed: true };
+        }
+        // 고쳐 쓰기 1건이 먼저다. 찾기 줄이 도는 중에도 함께 돈다(T-K5)
+        if (reviser && pausedDay !== localDay(now()) && auth === null) {
+          const r = await reviseOne(reviser, signal);
+          if (r.stopped === "auth") {
+            auth = { at: now().getTime(), told: true };
+            return { ran: true, authFailed: true };
+          }
+          if (r.stopped) {
+            pausedDay = localDay(now());
+            finder.halt();
+          }
+          if (r.ran) return { ran: true, authFailed: false };
         }
         if (finder.busy()) return out;
         finder.hold();

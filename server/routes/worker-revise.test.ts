@@ -200,6 +200,18 @@ describe("만들기와 집기", () => {
     expect(c).toMatchObject({ questionId: id, turnId: 0, attempts: 1, baseVersion: 1 });
   });
 
+  it("활성 턴이 있으면 집지 않고 끝난 뒤 집는다(A13)", async () => {
+    const id = await ready();
+    sql(
+      `INSERT INTO ask_turn (question_id, seq, kind, asked_by, body, status, created_at, updated_at)
+       VALUES (?, 1, 'followup', '엄마', '합성 덧붙임', 'pending', '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`,
+      id,
+    );
+    expect((await claimRaw()).status).toBe(204);
+    sql("UPDATE ask_turn SET status = 'done'");
+    expect((await claim()).questionId).toBe(id);
+  });
+
   it("Bearer 없이는 401", async () => {
     const res = await workerCall(h, "POST", "/api/worker/ask/revise/claim", undefined, null);
     expect(res.status).toBe(401);

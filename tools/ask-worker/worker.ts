@@ -7,7 +7,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createClient, type FindClient, type ResearchClient } from "./client.ts";
+import { createClient, type FindClient, type ResearchClient, type ReviseClient } from "./client.ts";
+import { REVISE_TIMEOUT_MS } from "./revise.ts";
+import type { ReviseOptions } from "./revise-job.ts";
 import { FIND_DIR } from "./find-store.ts";
 import { buildDigest, DIGEST_FILE, writeDigest } from "./digest.ts";
 import { createHistoryCache } from "./family.ts";
@@ -37,6 +39,8 @@ import {
   buildResearchSection,
   needStatusItems,
   readRecords,
+  HELD_FILE,
+  readHeld,
   RESEARCH_DIGEST_FILE,
   NEEDS_DIR,
   RESEARCH_DIR,
@@ -68,6 +72,8 @@ import {
   RESEARCH_SEARCH_PROMPT_FILE,
   REVIEW_PROMPT_FILE,
   SYSTEM_PROMPT_FILE,
+  REVISE_PROMPT_FILE,
+  REVISE_REVIEW_PROMPT_FILE,
 } from "./prompts.ts";
 
 // claude CLI 의 검증기는 $schema(2020-12) 키를 모르므로 CLI 로 넘길 때만 제거한다(파일은 draft 2020-12 그대로).
@@ -160,6 +166,10 @@ export function makeResearcher(
     runClaude?: ClaudeRunner;
     /** 동시에 찾기(T-K4)의 서버 보고. 있고 `ASK_RESEARCH_PARALLEL=1` 일 때만 켠다. */
     find?: FindClient;
+    /** 고쳐 쓰기(T-K5)의 서버 호출. 동시에 찾기가 켜지고 `ASK_RESEARCH_REVISE=1` 일 때만 쓴다. */
+    revise?: ReviseClient;
+    /** 가족 의견(고쳐 쓰기가 안 됐다고 한 방법을 뺀다). */
+    history?: () => Promise<HistoryItem[]>;
     /** 찾는 중 생존 신호 간격(시험용). */
     pingMs?: number;
     /** 시험용 지식 보기 읽기. */
@@ -231,8 +241,27 @@ export function makeResearcher(
         deferHour: cfg.researchDeferHour ?? 22,
       };
   }
+  let revise: ReviseOptions | undefined;
+  if (find && o.revise && cfg.researchRevise) {
+    const heldPath = join(cfg.home, HELD_FILE);
+    const brief: ReviseOptions["brief"] = new Map();
+    find.revise = { brief, held: () => readHeld(heldPath) };
+    revise = {
+      client: o.revise,
+      runClaude:
+        o.runClaude ??
+        createClaudeRunner({ bin: cfg.claudeBin, home: cfg.home, timeoutMs: REVISE_TIMEOUT_MS }),
+      model: "opus",
+      reviewModel: cfg.reviewModel,
+      prompts: { write: REVISE_PROMPT_FILE, review: REVISE_REVIEW_PROMPT_FILE },
+      heldPath,
+      brief,
+      ...(o.history ? { history: o.history } : {}),
+    };
+  }
   return createResearcher({
     ...(find ? { find } : {}),
+    ...(revise ? { revise } : {}),
     ...(o.now ? { now: o.now } : {}),
     ...(o.pingMs !== undefined ? { pingMs: o.pingMs } : {}),
     dir,
@@ -315,6 +344,7 @@ export function makePipelineDeps(
                 ...(mirrorPath ? { gapKinds: gapKindsOf(q.questionId) } : {}),
               },
               mirrorPath ? readMirror(mirrorPath) : [],
+              readHeld(join(cfg.home, HELD_FILE)),
             ),
         }
       : {}),
@@ -491,6 +521,8 @@ export async function main(args: string[]): Promise<number> {
           ping: () => client.ping(),
           client,
           find: client,
+          revise: client,
+          history: () => history.get(),
           ...(pipe.expand ? { expand: pipe.expand } : {}),
           mirrorPath,
         });
