@@ -146,7 +146,108 @@ EXPORT_SQL = {
 }
 
 
-def build(root: Path, run_id: str = RUN_ID) -> dict[str, str]:
+# 지식 보기(`v_knowledge`)가 있는 근거 DB(합성): 13칸은 실제 보기와 같고 값은 모두 지어낸 것이다.
+KNOWLEDGE_DOMAINS = {
+    "TANTRUM": "떼쓰기",
+    "AGGRESSION": "공격 행동",
+    "TOILETING": "배변",
+    "PARENTING": "훈육",
+}
+DOMAIN_TOPICS = {
+    "FEEDING": "feeding",
+    "SLEEP": "sleep",
+    "FLUENCY": "fluency",
+    "FEAR": "fear",
+    "TANTRUM": "tantrum",
+    "AGGRESSION": "aggression",
+    "TOILETING": "toileting",
+    "PARENTING": "discipline",
+}
+KNOWLEDGE_INTERVENTIONS = [
+    ("INT-TANTRUM-01", "TANTRUM", "떼를 부림", "떼를 부릴 때는 조용히 곁에 있어요"),
+    ("INT-TANTRUM-02", "TANTRUM", "화가 남", "화가 난 마음을 말로 읽어 줘요"),
+    ("INT-AGGR-01", "AGGRESSION", "친구를 때림", "친구를 때리면 손을 잡고 놀이를 잠깐 멈춰요 말로 알려 줘요"),
+    ("INT-AGGR-02", "AGGRESSION", "물건 던지기", "던지면 안 되는 것과 던져도 되는 것을 말해요"),
+    ("SYN-IV-DISC", "PARENTING", "훈육", "친구 앞에서 혼내지 않고 따로 이야기해요"),
+]
+KNOWLEDGE_NORMS = [
+    ("NORM-TANTRUM-18-36", "TANTRUM", 18, 36),
+    ("NORM-TANTRUM-36-72", "TANTRUM", 36, 72),
+    ("NORM-AGGRESSION-12-48", "AGGRESSION", 12, 48),
+    ("NORM-TOILETING-54-72", "TOILETING", 54, 72),
+]
+KNOWLEDGE_CLAIMS = [
+    ("SYN-CL-PEER1", "peer", "또래와 노는 방식은 나이에 따라 달라져요"),
+    ("SYN-CL-PEER2", "peer", "친구에게 다가가는 말은 어른이 보여 주면 배워요"),
+    ("SYN-CL-AGGR", "aggression", "친구를 미는 행동은 말이 늘면서 줄어요"),
+    ("SYN-CL-TALK", "language", "그림책을 함께 보면 말이 늘어요"),
+    ("SYN-CL-HAND", "fine_motor", "가위질은 손에 힘이 생기며 늘어요"),
+]
+# (월령, 영역 기호, 주제, 번호들)
+KNOWLEDGE_MILESTONES = [
+    (9, "LC", "language", ("01",)),
+    (36, "LC", "language", ("01",)),
+    (36, "SE", "separation", ("01",)),
+    (36, "SE", "peer", ("02",)),
+    (48, "LC", "language", ("01", "02", "03", "04")),
+    (48, "SE", "peer", ("01", "02", "03", "05", "06")),
+    (48, "CG", "fine_motor", ("03",)),
+    (48, "MP", "fine_motor", ("03", "04")),
+    (60, "LC", "language", ("01",)),
+    (60, "CG", "letters_numbers", ("01", "02")),
+]
+MILESTONE_SAY = {"CDC-48M-MP-03": "단추를 몇 개 푼다", "CDC-48M-MP-04": "크레용을 손가락으로 쥔다"}
+
+
+def add_knowledge(conn: sqlite3.Connection) -> None:
+    for domain, ko in KNOWLEDGE_DOMAINS.items():
+        conn.execute("INSERT INTO ref_behavior_domains VALUES (?, ?, '합성')", (domain, ko))
+    for iid, domain, target, proto in KNOWLEDGE_INTERVENTIONS:
+        conn.execute(
+            "INSERT INTO behavior_interventions VALUES (?, ?, ?, 'S1', 'DO', ?, '합성 근거', 'n/a', 'WEAK', "
+            "'합성 한계', '없음', 'q', 'CONFIRMED')",
+            (iid, domain, target, proto),
+        )
+    for nid, domain, amin, amax in KNOWLEDGE_NORMS:
+        conn.execute(
+            "INSERT INTO behavior_norms VALUES (?, ?, ?, ?, '합성 흔한 모습', '합성 상담 신호', 'r', 'S1', 'q', "
+            "'CONFIRMED')",
+            (nid, domain, amin, amax),
+        )
+    for cid, topic, claim in KNOWLEDGE_CLAIMS:
+        conn.execute(
+            "INSERT INTO claims VALUES (?, 'S1', ?, ?, 'n/a', 'RCT', 'B', 'Y', '합성 한계', 'CONFIRMED')",
+            (cid, topic.upper(), claim),
+        )
+    conn.execute(
+        "CREATE TABLE v_knowledge (item_id TEXT, source_id TEXT, kind TEXT, topic TEXT, age_min INTEGER, "
+        "age_max INTEGER, say TEXT, do_not_say TEXT, direction TEXT, caution TEXT, quote TEXT, "
+        "quote_lang TEXT, status TEXT)"
+    )
+
+    def add(item: str, source: str, kind: str, topic: str, age: int | None, say: str) -> None:
+        conn.execute(
+            "INSERT INTO v_knowledge VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, '정식 DB')",
+            (item, source, kind, topic, age, age, say),
+        )
+
+    for iid, domain in conn.execute(
+        "SELECT intervention_id, domain_id FROM behavior_interventions"
+    ).fetchall():
+        add(iid, "S1", "대처 방법", DOMAIN_TOPICS[domain], None, "합성")
+    for nid, domain in conn.execute("SELECT norm_id, domain_id FROM behavior_norms").fetchall():
+        add(f"{nid}#흔한 모습", "S1", "흔한 모습", DOMAIN_TOPICS[domain], None, "합성")
+    add("SYN-CL-01", "S1", "흔한 모습", "feeding", None, "합성")
+    for cid, topic, claim in KNOWLEDGE_CLAIMS:
+        add(cid, "S1", "흔한 모습", topic, None, claim)
+    for month, area, topic, numbers in KNOWLEDGE_MILESTONES:
+        for no in numbers:
+            item = f"CDC-{month:02d}M-{area}-{no}"
+            add(item, "CDC", "이정표", topic, month, MILESTONE_SAY.get(item, f"합성 이정표 {item[-5:]}"))
+    add("WHO-09M-GM-01", "WHO", "이정표", "gross_motor", 9, "합성 WHO 이정표")
+
+
+def build(root: Path, run_id: str = RUN_ID, knowledge: bool = False) -> dict[str, str]:
     data = root / "data"
     (data / "alrimjang" / "2020-03").mkdir(parents=True)
     (data / "guide").mkdir()
@@ -164,6 +265,8 @@ def build(root: Path, run_id: str = RUN_ID) -> dict[str, str]:
     db = data / "evidence" / "ops_master_evidence.db"
     conn = sqlite3.connect(db)
     conn.executescript(SCHEMA)
+    if knowledge:
+        add_knowledge(conn)
     conn.commit()
     conn.close()
     ingest = root / "ingest"

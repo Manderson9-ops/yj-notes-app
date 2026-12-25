@@ -161,7 +161,14 @@ export function childEnv(): NodeJS.ProcessEnv {
   ) as NodeJS.ProcessEnv;
 }
 
-const RESEARCH_STRIP_ENV = ["DATA_DIR", "YJ_CHILD_BIRTH_DATE", "CHILD_BIRTH_DATE", "APP_ORIGIN"];
+const RESEARCH_STRIP_ENV = [
+  "DATA_DIR",
+  "YJ_CHILD_BIRTH_DATE",
+  "CHILD_BIRTH_DATE",
+  "YJ_GESTATION_WEEKS",
+  "CHILD_GESTATION_WEEKS",
+  "APP_ORIGIN",
+];
 
 /** 조사 호출 환경: 답 호출에서 뺀 것에 자료 경로·생년월일·앱 주소를 더 빼고, CLAUDE.md·auto memory 를 끈다. */
 export function researchEnv(): NodeJS.ProcessEnv {

@@ -124,6 +124,14 @@ describe("T-Q4a 설정 키", () => {
     writeFileSync(f, `APP_ORIGIN=https://a.example.test\nASK_WORKER_TOKEN=${TOKEN}\n${extra}`);
     return loadConfig({ file: f, env: {} });
   };
+  it("CHILD_GESTATION_WEEKS(T-K2): 22~42 정수만 읽고 그 밖은 없는 것", () => {
+    expect(load("CHILD_GESTATION_WEEKS=32\n").gestationWeeks).toBe(32);
+    expect(load("CHILD_GESTATION_WEEKS=42\n").gestationWeeks).toBe(42);
+    for (const bad of ["", "21", "43", "32.5", "-32", "abc"]) {
+      expect(load(`CHILD_GESTATION_WEEKS=${bad}\n`).gestationWeeks).toBeUndefined();
+    }
+    expect(load("").gestationWeeks).toBeUndefined();
+  });
   it("ASK_REVIEW_MODEL: 기본 opus, 허용 패턴 밖이면 opus", () => {
     expect(load("").reviewModel).toBe("opus");
     expect(load("ASK_REVIEW_MODEL=sonnet\n").reviewModel).toBe("sonnet");

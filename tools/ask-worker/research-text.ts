@@ -43,20 +43,32 @@ export function checkTopic(topic: string, denylist: readonly string[] | null): s
 // ── 판정에 넘길 근거 DB 행 ──────────────────────────────────
 
 const EVIDENCE_HEAD = "## B-2. 행동 근거 DB";
+const MILESTONE_HEAD = "## B-4. 이정표";
 const EVIDENCE_LINE = /^- \[ref: ([^\]]+)\] (.*)$/;
+const MILESTONE_ABSENT = /^- (.+개월 점검표에는 없음\(.+\))$/;
 const CAVEATS = / \/ (?:한계|금기|말할 수 없는 것) /;
 const TITLE_PART = 100;
 
-/** 근거 묶음(context.py)의 근거 DB 구역에서만 `ref: 짧은 제목` 을 뽑는다. 가족 기록·가이드 구역은 읽지 않는다. */
+/** 근거 묶음(context.py)의 근거 DB·이정표 구역에서만 `ref: 짧은 제목` 을 뽑는다(이정표 구역은 「없음」 줄도). 가족 기록·가이드 구역은 읽지 않는다. */
 export function evidenceRows(pack: string): string[] {
-  const lines = pack.split("\n");
-  const head = lines.findIndex((l) => l.startsWith(EVIDENCE_HEAD));
-  if (head < 0) return [];
   const rows: string[] = [];
-  for (const line of lines.slice(head + 1)) {
-    if (line.startsWith("## ")) break;
+  let section: "evidence" | "milestone" | null = null;
+  for (const line of pack.split("\n")) {
+    if (line.startsWith("## ")) {
+      section = line.startsWith(EVIDENCE_HEAD)
+        ? "evidence"
+        : line.startsWith(MILESTONE_HEAD)
+          ? "milestone"
+          : null;
+      continue;
+    }
+    if (section === null) continue;
     const m = EVIDENCE_LINE.exec(line);
-    if (!m) continue;
+    if (!m) {
+      const absent = section === "milestone" ? MILESTONE_ABSENT.exec(line) : null;
+      if (absent?.[1]) rows.push(absent[1]);
+      continue;
+    }
     const [, ref = "", text = ""] = m;
     const title = (text.split(CAVEATS)[0] ?? "")
       .split(" / ")

@@ -117,7 +117,7 @@ const line = (v) => JSON.stringify(v) + "\\n";
 process.stdin.on("end", () => {
   // 환경은 시험이 대조하는 열쇠만 적는다. 값은 우리가 켜는 두 개만, 나머지는 있음만 표시한다.
   const env = {};
-  for (const k of ["ASK_WORKER_TOKEN", "DATA_DIR", "YJ_CHILD_BIRTH_DATE", "CHILD_BIRTH_DATE", "APP_ORIGIN"])
+  for (const k of ["ASK_WORKER_TOKEN", "DATA_DIR", "YJ_CHILD_BIRTH_DATE", "CHILD_BIRTH_DATE", "YJ_GESTATION_WEEKS", "CHILD_GESTATION_WEEKS", "APP_ORIGIN"])
     if (process.env[k] !== undefined) env[k] = "present";
   for (const k of ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"])
     if (process.env[k] !== undefined) env[k] = process.env[k];

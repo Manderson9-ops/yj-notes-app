@@ -378,6 +378,8 @@ describe("다섯 걸음", () => {
   it("인용을 저장하고, 호출 인자·입력·환경이 정해진 대로다", async () => {
     process.env.ASK_WORKER_TOKEN = "tok-should-not-pass";
     process.env.DATA_DIR = "/synthetic/data";
+    process.env.YJ_GESTATION_WEEKS = "32";
+    process.env.CHILD_GESTATION_WEEKS = "32";
     const s = setup([
       search([URL_A, "https://evil.test/x"]),
       pick([QUOTE, "made up sentence that is not there"]),
@@ -386,6 +388,8 @@ describe("다섯 걸음", () => {
     const { record } = await runResearch(s.deps, JOB, signal);
     delete process.env.ASK_WORKER_TOKEN;
     delete process.env.DATA_DIR;
+    delete process.env.YJ_GESTATION_WEEKS;
+    delete process.env.CHILD_GESTATION_WEEKS;
     expect(record.result).toBe("found");
     expect(record.sources[0]?.quotes).toHaveLength(1);
     expect(record.sources[0]?.summaryReview).toBe("pass");
@@ -402,6 +406,8 @@ describe("다섯 걸음", () => {
     for (const x of [a, b, c]) {
       expect(x?.env.ASK_WORKER_TOKEN).toBeUndefined();
       expect(x?.env.DATA_DIR).toBeUndefined();
+      expect(x?.env).not.toHaveProperty("YJ_GESTATION_WEEKS");
+      expect(x?.env).not.toHaveProperty("CHILD_GESTATION_WEEKS");
       expect(x?.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe("1");
       expect(x?.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
     }
@@ -570,7 +576,7 @@ describe("빈칸 판정", () => {
         .sort(),
     ).toEqual(["얼마나 잦으면 문제인가", "이 나이에 흔한가"].sort());
   });
-  it("조사 하루 상한 뒤에도 판정은 부르고 찾기만 건너뛴다. 다섯 종류를 모두 조사한 주제는 판정도 부르지 않는다", async () => {
+  it("조사 하루 상한 뒤에도 판정은 부르고 찾기만 건너뛴다. 여섯 종류를 모두 조사한 주제는 판정도 부르지 않는다", async () => {
     const capped = setup([judge(true)], { dailyMax: 0 });
     const a = createResearcher(capped.deps);
     offer(a);
@@ -863,7 +869,7 @@ describe("확보 목록", () => {
     expect(s3.fake.seen()).toHaveLength(2);
   });
 
-  it("다섯 종류를 모두 조사한 주제와 넘친 대기줄은 버린 건 로그만 남긴다(글 없음)", async () => {
+  it("여섯 종류를 모두 조사한 주제와 넘친 대기줄은 버린 건 로그만 남긴다(글 없음)", async () => {
     const full = setup([]);
     GAP_KINDS.forEach((gap, i) => {
       writeRecord(
@@ -1253,7 +1259,7 @@ describe("다시 찾기 열쇠·찾아 둔 자료(T-G1d)", () => {
     });
   });
 
-  it("§2-7 ① 다른 주제로 찾은 기록이 다섯 종류를 채우면 판정 전에 all_recent 로 버린다", async () => {
+  it("§2-7 ① 다른 주제로 찾은 기록이 여섯 종류를 채우면 판정 전에 all_recent 로 버린다", async () => {
     const s = setup([], { now: () => now });
     GAP_KINDS.forEach((gap, i) => {
       writeRecord(s.dir, rec({ id: `k${String(i)}`, gap, topic: "전혀 다른 문구" }));

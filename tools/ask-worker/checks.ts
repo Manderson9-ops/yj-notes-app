@@ -169,7 +169,7 @@ const UNRELATED =
   /직접\s*관련(?:은|이)?\s*없|관련\s*없|관련이\s*적|관련은\s*적|상관\s*없|지금과(?:는)?\s*(?:많이\s*)?달라/;
 /** 가족에게 보이는 글에 쓰면 안 되는 내부 표지·파일·ID(refs 는 evidence.ref·tryNow.basis 에만). */
 export const INTERNAL_LABEL =
-  /권장\s*보다|권장\s*단계|[(（]\s*장소\s*모름\s*[)）]|장소\s*모름|[(（]\s*반\s*친구일\s*수\s*있음\s*[)）]|records\/|가이드\s*§|guide:|묶음|전수|INT-|NORM-|EMERG-|FAMILY-/;
+  /권장\s*보다|권장\s*단계|[(（]\s*장소\s*모름\s*[)）]|장소\s*모름|[(（]\s*반\s*친구일\s*수\s*있음\s*[)）]|records\/|가이드\s*§|guide:|묶음|전수|INT-|NORM-|EMERG-|FAMILY-|(?:CDC|WHO)-\d{2}M-/;
 /** 「이번엔 바꿔서」처럼 다시 권하는 이유(바뀐 점)를 밝히는 말. */
 const CHANGE_WORDS =
   /이번엔|이번에는|바꿔|바꾼|바꿨|달리|다르게|대신|조금\s*다|방법을\s*바|변경|보완/;

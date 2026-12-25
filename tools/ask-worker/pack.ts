@@ -69,6 +69,8 @@ export interface PackOptions {
   cacheDir: string;
   /** 아이 생년월일(YYYY-MM-DD, 선택). 있으면 월령을 이것으로 계산한다. */
   birthDate?: string;
+  /** 아이가 태어난 주수(22~42, 선택). 이정표 나이에만 쓴다. */
+  gestationWeeks?: number;
   timeoutMs?: number;
 }
 
@@ -90,6 +92,7 @@ export function buildPack(
         PYTHONUTF8: "1",
         PYTHONDONTWRITEBYTECODE: "1",
         ...(o.birthDate ? { YJ_CHILD_BIRTH_DATE: o.birthDate } : {}),
+        ...(o.gestationWeeks ? { YJ_GESTATION_WEEKS: String(o.gestationWeeks) } : {}),
       },
       ...(signal ? { signal } : {}),
     });
