@@ -46,13 +46,10 @@ export function CallLine() {
         급할 때 <Tel n="119" />
       </span>{" "}
       <span className="ask-callline-item">
-        · 학대 신고 <Tel n="112" />
+        학대 신고 <Tel n="112" />
       </span>{" "}
       <span className="ask-callline-item">
-        · 마음이 힘들 때 <Tel n="109" />,{" "}
-      </span>
-      <span className="ask-callline-item">
-        <Tel n="1577-0199" />
+        마음이 힘들 때 <Tel n="109" /> <Tel n="1577-0199" />
       </span>
     </p>
   );

@@ -277,7 +277,7 @@ describe("S51 상세", () => {
     routes["GET /ask/7"] = () => json(200, detail());
     renderAt();
     const line = await screen.findByTestId("ask-callline");
-    expect(line).toHaveTextContent("급할 때 119 · 학대 신고 112 · 마음이 힘들 때 109, 1577-0199");
+    expect(line).toHaveTextContent("급할 때 119 학대 신고 112 마음이 힘들 때 109 1577-0199");
     expect(hrefs(line)).toEqual(["tel:119", "tel:112", "tel:109", "tel:1577-0199"]);
   });
 });

@@ -163,7 +163,7 @@ export function AskThread({
               headingRef={progressRef}
             />
             {/* 첫 답이 오기 전(집 PC 가 꺼졌거나 실패한 때 포함)에는 낱말 판정과 상관없이 연락처를 보인다 */}
-            {!detail.answer && !detail.crisis && <CallLine />}
+            {!detail.answer && detail.history.length === 0 && !detail.crisis && <CallLine />}
           </li>
         );
       case "noAnswer":
