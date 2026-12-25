@@ -489,6 +489,7 @@ def pick_evidence(
         expansion is not None
         and bool(new)
         and "aggression" not in topics
+        and not cs.mentions("aggression", kws)  # 주제 셋에서 밀려나 잘렸어도 말했으면 빼지 않는다
         and "aggression" not in expansion.get("domains", [])
         and not str(expansion.get("aggression") or "").strip()
     )

@@ -719,6 +719,35 @@ def test_words_across_a_word_boundary_do_not_pick_a_topic(question, topic):
     assert topic not in cs.detect_topics(question, [], [])
 
 
+@pytest.mark.parametrize(
+    ("question", "topic"),
+    [
+        ("낮잠 시간에 안 자요", "sleep"),
+        ("잠 시간이 자꾸 늦어져요", "sleep"),
+        ("밤잠 시간이 짧아요", "sleep"),
+        ("잠시간이 짧아요", "sleep"),
+        ("정말 소리를 질러요", "tantrum"),
+        ("주말 소리 지르기가 심해요", "tantrum"),
+        ("양말 소리지르며 벗어요", "tantrum"),
+    ],
+)
+def test_skip_does_not_reach_across_a_word_boundary(question, topic):
+    assert topic in cs.detect_topics(question, [], [])
+
+
+def test_aggression_rows_stay_when_three_other_topics_push_it_out(kenv):
+    data = kenv["data"]
+    question = "밥도 안 먹고 잠도 안 자고 떼쓰면서 친구를 때리기도 해요"
+    kws, raw = context.keywords_for(data, question)
+    quiet = {**QUIET, "domains": ["peer"]}
+    topics = cs.detect_topics(question, quiet["domains"], raw)
+    assert "aggression" not in topics and "peer" in topics
+    for age in range(18, 72):
+        base = {r for r, _ in context.pick_evidence(data, kws, age, topics)[0]}
+        kept = {r for r, _ in context.pick_evidence(data, kws, age, topics, quiet)[0]}
+        assert base <= kept
+
+
 def test_skip_words_keep_the_real_ones():
     for question, topic in [
         ("말을 못 해요", "language"),
