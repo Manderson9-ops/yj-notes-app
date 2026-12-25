@@ -6,6 +6,16 @@ export const PDF_TIMEOUT_MS = 20_000;
 export const PDF_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const SCRIPT = fileURLToPath(new URL("./pdf_text.py", import.meta.url));
 
+/** 파이썬에 넘기는 환경. 워커 토큰 같은 다른 변수는 웹 PDF 를 읽는 프로세스에 넘기지 않는다. */
+export function pdfEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const kept = Object.entries(env).filter(([k]) =>
+    ["PATH", "SYSTEMROOT"].includes(k.toUpperCase()),
+  );
+  // 아래 단언은 childEnv(claude.ts)와 같은 이유다(tsconfig.server 의 타입 혼재)
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+  return Object.fromEntries(kept) as NodeJS.ProcessEnv;
+}
+
 /** 받은 글의 문단(한 줄에 하나). 던지지 않는다. */
 export function pdfParagraphs(
   bytes: Uint8Array,
@@ -21,15 +31,10 @@ export function pdfParagraphs(
       resolve(lines);
     };
     try {
-      const env = Object.fromEntries(
-        Object.entries(process.env).filter(([k]) =>
-          ["PATH", "SYSTEMROOT"].includes(k.toUpperCase()),
-        ),
-      );
       const child = spawn(o.pythonBin, ["-I", SCRIPT], {
         shell: false,
         windowsHide: true,
-        env,
+        env: pdfEnv(),
         stdio: ["pipe", "pipe", "ignore"],
         signal: AbortSignal.any([o.signal, AbortSignal.timeout(o.timeoutMs ?? PDF_TIMEOUT_MS)]),
         killSignal: "SIGKILL",

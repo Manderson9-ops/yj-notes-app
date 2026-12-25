@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { GENERAL_BASIS } from "../../shared/ask-schema.ts";
-import { hostClass } from "../../shared/research-hosts.ts";
+import { hostClass, linkOnly } from "../../shared/research-hosts.ts";
 import type { Answer } from "./answer-schema.ts";
 import {
   domainSchema,
@@ -511,6 +511,8 @@ export async function runResearch(
       seen.add(ok.url.href);
       return true;
     });
+    // 링크만 남길 호스트는 뒤로 미룬다(받기 두 자리를 차지해 쓸 글이 있는 후보를 못 여는 일이 없게)
+    targets.sort((a, b) => Number(linkOnly(a.url)) - Number(linkOnly(b.url)));
     for (const c of targets.slice(0, MAX_SOURCES)) await handle(c);
   } catch {
     // 시간 초과·종료·멈춰야 하는 claude 실패. 그때까지 모은 것은 남긴다.

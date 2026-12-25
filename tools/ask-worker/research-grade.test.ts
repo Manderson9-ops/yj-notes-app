@@ -10,10 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { hostClass, linkOnly, RESEARCH_HOSTS, stricter } from "../../shared/research-hosts.ts";
 import type { ResearchFinish } from "../../shared/research-schema.ts";
-import { createClaudeRunner, researchEnv } from "./claude.ts";
+import { createClaudeRunner, researchEnv, type ClaudeRunner } from "./claude.ts";
 import type { ResearchClaim, ResearchClient } from "./client.ts";
 import { loadConfig, REPO_ROOT } from "./config.ts";
 import { EMPTY_EXPANSION } from "./expand.ts";
@@ -23,12 +23,13 @@ import { createLogger } from "./logger.ts";
 import { makePdf } from "./pdf-fixture.ts";
 import { answerQuestion, type PipelineDeps } from "./pipeline.ts";
 import { createResearcher, runResearch, type ResearchDeps } from "./research.ts";
-import { parseAllowlist, type HttpFetch } from "./research-fetch.ts";
+import { fetchPage, parseAllowlist, PDF_MAX_BYTES, type HttpFetch } from "./research-fetch.ts";
 import { attachedPdf, pageClass } from "./research-grade.ts";
 import { readMirror, scrubMirror } from "./research-mirror.ts";
-import { pdfParagraphs } from "./research-pdf.ts";
+import { PDF_TIMEOUT_MS, pdfEnv, pdfParagraphs } from "./research-pdf.ts";
 import {
   buildResearchSection,
+  foundMaterialLines,
   GAP_KINDS,
   needStatusItems,
   readRecords,
@@ -41,7 +42,37 @@ import {
   type ResearchRecord,
   type ResearchSource,
 } from "./research-store.ts";
-import { makeResearcher } from "./worker.ts";
+import { main, makePipelineDeps, makeResearcher, scrubStored } from "./worker.ts";
+
+// 파일에 쓴 내용과 띄운 프로세스를 모두 모은다(원래 동작은 그대로)
+const spy = vi.hoisted(() => ({
+  writes: [] as { path: string; text: string }[],
+  spawns: [] as { args: string[]; env: Record<string, string> }[],
+}));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const seen =
+    <A extends unknown[]>(fn: (...a: A) => void) =>
+    (...a: A): void => {
+      spy.writes.push({ path: String(a[0]), text: String(a[1]) });
+      fn(...a);
+    };
+  return {
+    ...fs,
+    writeFileSync: seen(fs.writeFileSync),
+    appendFileSync: seen(fs.appendFileSync),
+  };
+});
+vi.mock("node:child_process", async (original) => {
+  const cp = await original<typeof import("node:child_process")>();
+  return {
+    ...cp,
+    spawn: (bin: string, args: string[], options: { env: Record<string, string> }) => {
+      spy.spawns.push({ args, env: options.env });
+      return cp.spawn(bin, args, options);
+    },
+  };
+});
 
 afterAll(removeFakeClaudes);
 
@@ -70,13 +101,15 @@ const pick = (quotes: string[], summary = "합성 요약이에요") =>
 const search = (urls: string[]) =>
   `stream:${JSON.stringify({ queries: ["q"], output: { candidates: urls.map((url) => ({ title: "합성 후보", url })) } })}`;
 
-type Body = string | Uint8Array;
+type Body = string | Uint8Array | { to: string };
 function mockFetch(routes: Record<string, Body>): HttpFetch & { urls: string[] } {
   const urls: string[] = [];
   const f = (url: string) => {
     urls.push(url);
     const body = routes[url];
     if (body === undefined) return Promise.reject(new Error("offline"));
+    if (typeof body === "object" && "to" in body)
+      return Promise.resolve(new Response(null, { status: 302, headers: { location: body.to } }));
     const type = typeof body === "string" ? "text/html; charset=utf-8" : "application/pdf";
     return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": type } }));
   };
@@ -167,6 +200,41 @@ describe("B5 등급 판별", () => {
     expect(kr("licenseType4.do licenseType1.do")).toBe("나");
     expect(kr("<p>표시 없음</p>")).toBe("다");
   });
+  it("태그·문자 참조·「제」 없는 꼴을 읽고, 여러 유형이면 엄격한 쪽", () => {
+    const type1 = '<img src="/img/img_opentype01.png">';
+    for (const html of [
+      "공공누리 제1유형 또는 제4유형",
+      `${type1}<p>공공누리 <b>제4유형</b></p>`,
+      `${type1}<p>공공누리 4유형</p>`,
+      `${type1}<p>공공누리&nbsp;제&nbsp;4유형</p>`,
+      '<a href="/LicenseType4.do">a</a><a href="/licenseType1.do">b</a>',
+      `${type1}<p>공공누리 "출처표시+상업적이용금지+변경금지" 조건</p>`,
+      '<img src="/a.png" alt="공공누리 제4유형">',
+      `${type1}<div hidden>공공누리 제4유형</div>`,
+      `${type1}<!-- licenseType3.do -->`,
+    ])
+      expect(kr(html), html).toBe("나");
+  });
+  it("읽지 못한 표시·「적용되지 않는다」는 다, 3·4 를 읽었으면 나", () => {
+    const type1 = '<img src="/img/img_opentype01.png">';
+    expect(kr("공공누리 제1유형이 적용되지 않습니다")).toBe("다");
+    expect(kr(`${type1}<p>공공누리 적용 대상이 아닙니다</p>`)).toBe("다");
+    expect(kr(`${type1}<p>KOGL 안내</p>`)).toBe("다");
+    expect(kr(`${type1}<p>공공누리 제7유형</p>`)).toBe("다");
+    expect(kr("공공누리 출처표시")).toBe("다");
+    expect(kr(`${type1}<p>공공누리 제1유형(출처표시)</p>`)).toBe("가");
+    expect(kr(`<img src="/img/img_opentype04.png"><p>공공누리 유형을 확인하세요</p>`)).toBe("나");
+  });
+  it("화면에 없는 표시(주석·script·hidden)만 있으면 다", () => {
+    for (const html of [
+      "<!-- <img src='img_opentype01.png'> -->",
+      "<script>var a='licenseType1.do'</script>",
+      "<div hidden>공공누리 제1유형</div>",
+      '<div aria-hidden="true"><img src="img_opentype01.png"></div>',
+      "<!-- <img src='img_opentype04.png'> -->",
+    ])
+      expect(kr(html), html).toBe("다");
+  });
   it("호스트 고정 등급·하위 도메인·모르는 호스트", () => {
     expect(hostClass("www.cdc.gov")).toBe("가");
     expect(hostClass("WWW.NHS.UK")).toBe("가");
@@ -180,7 +248,9 @@ describe("B5 등급 판별", () => {
     expect(RESEARCH_HOSTS).toHaveLength(12);
   });
   it("WHO 는 글 날짜: 주소, datePublished 두 꼴, 2016-11-12 앞뒤, 없음", () => {
-    const who = (path: string, html = "") => pageClass(`https://www.who.int${path}`, html);
+    const at = (path: string, html = "") => pageClass(`https://www.who.int${path}`, html);
+    const ld = (body: string) => `<script type="application/ld+json">{${body}}</script>`;
+    const who = (path: string, body = "") => at(path, body === "" ? "" : ld(body));
     expect(who("/news/item/24-04-2019-synthetic")).toBe("가");
     expect(who("/news/item/12-11-2016-synthetic")).toBe("가");
     expect(who("/news/item/11-11-2016-synthetic")).toBe("다");
@@ -188,6 +258,19 @@ describe("B5 등급 판별", () => {
     expect(who("/a", '"datePublished": "2 April 2019"')).toBe("가");
     expect(who("/a", '"datePublished": "3 May 2012"')).toBe("다");
     expect(who("/a")).toBe("다");
+  });
+  it("WHO 날짜: 여럿이면 가장 이른 것, 없는 날·주석 안·스크립트 밖은 읽지 않는다", () => {
+    const at = (path: string, html = "") => pageClass(`https://www.who.int${path}`, html);
+    const ld = (day: string) =>
+      `<script type="application/ld+json">{"datePublished":"${day}"}</script>`;
+    expect(at("/a", ld("2020-01-01") + ld("2010-01-01"))).toBe("다");
+    expect(at("/a", ld("2020-01-01") + ld("2021-01-01"))).toBe("가");
+    expect(at("/a", ld("2020-01-01") + ld("언젠가"))).toBe("다");
+    expect(at("/a", ld("2020-13-01"))).toBe("다");
+    expect(at("/a", `<!-- ${ld("2020-01-01")} -->`)).toBe("다");
+    expect(at("/a", '<p>"datePublished":"2020-01-01"</p>')).toBe("다");
+    expect(at("/a/99-99-9999")).toBe("다");
+    expect(at("/a/31-02-2020", ld("2020-01-01"))).toBe("다");
   });
 });
 
@@ -198,6 +281,125 @@ describe("B7 첨부 링크와 PDF 글", () => {
     expect(attachedPdf(KR_URL, html)).toBe("https://health.kdca.go.kr/files/d.pdf?x=1&y=2");
     expect(attachedPdf(KR_URL, '<a href="#" title="a.pdf">a</a>')).toBeNull();
     expect(attachedPdf(KR_URL, '<a href="https://evil.test/c.pdf">c.pdf</a>')).toBeNull();
+  });
+  it("머리·메뉴·꼬리말·주석의 PDF 는 건너뛰고, 자식 태그·따옴표 없는 href·속성 안의 > 를 읽는다", () => {
+    const pick = (html: string) => attachedPdf(KR_URL, html);
+    const base = "https://health.kdca.go.kr";
+    const chrome = `<header><a href="/h.pdf">h</a></header><nav><a href="/n.pdf">n</a></nav>
+<!-- <a href="/old.pdf">old</a> --><script>'<a href="/s.pdf">s</a>'</script>`;
+    const foot = '<footer><a href="/privacy.pdf">개인정보</a></footer>';
+    expect(pick(`${chrome}${foot}<a href="/guide.pdf">안내</a>`)).toBe(`${base}/guide.pdf`);
+    expect(pick(foot)).toBeNull();
+    expect(pick('<a href="/down.do?id=1"><span>자료.pdf</span></a>')).toBe(`${base}/down.do?id=1`);
+    expect(pick("<a href=/files/u.pdf>u</a>")).toBe(`${base}/files/u.pdf`);
+    expect(pick('<a data-x="a>b" href="/q.pdf">q</a>')).toBe(`${base}/q.pdf`);
+  });
+  it("첨부가 다른 허용 호스트로 리디렉트되면 그 글은 붙이지 않는다", async () => {
+    const pdfUrl = "https://health.kdca.go.kr/files/a.pdf";
+    const other = "https://i-nuri.go.kr/files/b.pdf";
+    const s = setup([pick([KO_PDF, KO])], {
+      [KR_URL]: page(KO, `${TYPE4}<a href="/files/a.pdf">첨부</a>`),
+      [pdfUrl]: { to: other },
+      [other]: makePdf([KO_PDF]),
+    });
+    const { record: r } = await run(s.deps, KR_URL);
+    expect(s.fetch.urls).toEqual([KR_URL, pdfUrl, other]);
+    expect(r.sources).toMatchObject([{ url: KR_URL, quotes: [KO] }]);
+    expect(r.sources[0]?.quotes).toEqual([KO]); // PDF 문장은 인용에 없다
+  });
+  it("WHO 글의 첨부는 찾지 않는다", async () => {
+    const url = "https://www.who.int/news/item/24-04-2019-synthetic";
+    const s = setup([pick([KO], ""), json({ pass: true })], {
+      [url]: page(KO, '<a href="/a.pdf">첨부</a>'),
+      "https://www.who.int/a.pdf": makePdf([KO_PDF]),
+    });
+    expect((await run(s.deps, url)).record.sources).toMatchObject([{ useClass: "가" }]);
+    expect(s.fetch.urls).toEqual([url]);
+  });
+  it("찾기로 받은 PDF 의 제목은 후보 제목", async () => {
+    const url = "https://www.cdc.gov/a.pdf";
+    const long = Array.from({ length: 45 }, () => KO);
+    const s = setup([search([url]), pick([KO], ""), json({ pass: true })], {
+      [url]: makePdf(long),
+    });
+    const { record: r } = await runResearch(
+      s.deps,
+      { domain: "sleep", topic: "", kind: GAP },
+      signal,
+    );
+    expect(r.sources).toMatchObject([{ title: "합성 후보", org: "CDC" }]);
+  });
+  it("링크만 남길 후보는 뒤로 미뤄 쓸 글이 있는 후보를 연다", async () => {
+    const hc2 = "https://www.healthychildren.org/synthetic/second.aspx";
+    const s = setup([search([HC_URL, hc2, CDC_URL]), pick([KO], ""), pick([KO])], {
+      [HC_URL]: page(KO),
+      [hc2]: page(KO),
+      [CDC_URL]: page(KO),
+    });
+    await runResearch(s.deps, { domain: "sleep", topic: "", kind: GAP }, signal);
+    expect(s.fetch.urls).toEqual([CDC_URL, HC_URL]);
+  });
+  it("PDF 는 12 MB 까지 받는다(2 MB 를 넘는 것은 통과)", async () => {
+    const get = (size: number) => {
+      const url = "https://www.cdc.gov/big.pdf";
+      const fetch = mockFetch({ [url]: new Uint8Array(size) });
+      return fetchPage(url, LIST, { fetch, signal });
+    };
+    expect(PDF_MAX_BYTES).toBe(12 * 1024 * 1024);
+    await expect(get(2 * 1024 * 1024 + 1)).resolves.toMatchObject({ ok: true });
+    await expect(get(PDF_MAX_BYTES)).resolves.toMatchObject({ ok: true });
+    await expect(get(PDF_MAX_BYTES + 1)).resolves.toMatchObject({ code: "fetch_failed" });
+  });
+  it("파이썬에는 PATH·SYSTEMROOT 만 넘기고, 시간을 넘기면 빈 결과", async () => {
+    expect(pdfEnv({ Path: "p", SystemRoot: "s", ASK_WORKER_TOKEN: "t", DATA_DIR: "d" })).toEqual({
+      Path: "p",
+      SystemRoot: "s",
+    });
+    expect(PDF_TIMEOUT_MS).toBe(20_000);
+    vi.stubEnv("ASK_WORKER_TOKEN", "synthetic");
+    spy.spawns.length = 0;
+    await expect(
+      pdfParagraphs(makePdf([KO]), { pythonBin: PYTHON, signal, timeoutMs: 1 }),
+    ).resolves.toEqual([]);
+    vi.unstubAllEnvs();
+    const [call] = spy.spawns.filter((c) => c.args[1]?.endsWith("pdf_text.py"));
+    expect(Object.keys(call?.env ?? {}).map((k) => k.toUpperCase())).toEqual(
+      expect.not.arrayContaining(["ASK_WORKER_TOKEN"]),
+    );
+    expect(Object.keys(call?.env ?? {}).length).toBeLessThanOrEqual(2);
+  });
+  it("워커가 만든 조사원이 PDF 를 파이썬으로 읽어 인용을 남긴다", async () => {
+    const home = mkdtempSync(join(tmpdir(), "yj-wire-"));
+    const url = "https://www.cdc.gov/a.pdf";
+    const cfg = {
+      ...loadConfig({ requireToken: false, file: join(home, "none.env"), env: {} }),
+      research: true,
+      home,
+      dataDir: "",
+      pythonBin: PYTHON,
+      researchAllowlist: join(home, "allow.txt"),
+    };
+    writeFileSync(cfg.researchAllowlist, "cdc.gov | CDC\n");
+    const outputs: unknown[] = [{ relevant: true, quotes: [KO], summary: "" }, { pass: true }];
+    const runClaude: ClaudeRunner = () =>
+      Promise.resolve({ output: outputs.shift(), model: "opus", ms: 1 });
+    const claims: ResearchClaim[] = [{ id: 1, attempts: 1, source: "admin", url, domain: "sleep" }];
+    const client = {
+      researchClaim: () => Promise.resolve(claims.shift() ?? null),
+      researchProgress: () => Promise.resolve(),
+      researchFinish: () => Promise.resolve(),
+      researchNeeds: () => Promise.resolve(),
+      researchApproved: () => Promise.resolve({ enabled: true, items: [] }),
+    } as ResearchClient;
+    const r = makeResearcher(cfg, {
+      log: () => undefined,
+      ping: () => Promise.resolve(),
+      fetch: mockFetch({ [url]: makePdf(Array.from({ length: 45 }, () => KO)) }),
+      client,
+      runClaude,
+    });
+    await r?.runOne(signal);
+    expect(readRecords(join(home, "research"))[0]?.sources).toMatchObject([{ quotes: [KO] }]);
   });
   it("합성 PDF 의 한글 문장이 문단으로 나오고, 암호화·빈 파일·깨진 파일은 빈 결과", async () => {
     const read = (b: Uint8Array) => pdfParagraphs(b, { pythonBin: PYTHON, signal });
@@ -265,11 +467,13 @@ describe("B2 「다」 글은 어느 파일에도 남지 않는다", () => {
       [HC_URL]: page(MARK_SENTENCE),
     });
     const write = createLogger(join(s.home, "logs"));
+    // 로그 콜백에서 던지면 조사기의 catch 가 삼키므로 모아 두고 끝에서 본다
+    const leaks: string[] = [];
     let checks = 0;
     s.deps.log = (event, fields) => {
       write(event, fields);
       checks += 1;
-      expect(allText(s.home)).not.toContain(MARK); // 기록 쓰기 사이사이
+      if (allText(s.home).includes(MARK)) leaks.push(`log ${event}`);
     };
     const mirror = join(s.home, "research-approved.json");
     s.deps.mirrorPath = mirror;
@@ -293,6 +497,7 @@ describe("B2 「다」 글은 어느 파일에도 남지 않는다", () => {
     );
     expect(readMirror(mirror)).toEqual([]);
     expect(scrubMirror(mirror)).toBe(1);
+    spy.writes.length = 0; // 여기부터 조사·답이 쓰는 모든 내용을 모은다
     const r = createResearcher(s.deps);
     r.offer({
       redFlag: false,
@@ -311,13 +516,26 @@ describe("B2 「다」 글은 어느 파일에도 남지 않는다", () => {
       { questionId: 3, status: "searching" },
     ]);
 
-    const prompts: string[] = [];
-    const outputs = [goodAnswer(), review()];
-    const pipeline = {
-      runClaude: (req: { prompt: string }) => {
-        prompts.push(req.prompt);
-        return Promise.resolve({ output: outputs.shift() ?? review(), model: "opus", ms: 1 });
-      },
+    // 답 다시 쓰기: 워커의 배선(makePipelineDeps)과 같은 홈의 가짜 claude 실행 파일
+    s.fake.setPlan([json(goodAnswer()), json(review())]);
+    const cfg = {
+      ...loadConfig({ requireToken: false, file: join(s.home, "none.env"), env: {} }),
+      home: s.home,
+    };
+    const pipeline: PipelineDeps = {
+      ...makePipelineDeps(
+        cfg,
+        { dataDir: "", cacheDir: join(s.home, "cache") },
+        undefined,
+        s.deps.dir,
+        mirror,
+      ),
+      runClaude: createClaudeRunner({
+        bin: s.fake.bin,
+        argsPrefix: s.fake.argsPrefix,
+        home: s.home,
+        timeoutMs: 20_000,
+      }),
       expand: () =>
         Promise.resolve({
           ok: true,
@@ -329,24 +547,22 @@ describe("B2 「다」 글은 어느 파일에도 남지 않는다", () => {
             isBehaviorQuestion: true,
           },
         }),
-      researchSection: () =>
-        buildResearchSection(
-          readRecords(s.deps.dir),
-          { domains: ["sleep"], topic: "" },
-          readMirror(mirror),
-        ),
-      emergencyMd: "",
       today: () => "2030-01-02",
       buildPack: () => Promise.resolve(PACK),
-      systemPromptFile: "s",
-      reviewPromptFile: "r",
-      answerSchemaJson: "{}",
       targetScore: 0,
       minPublishScore: 0,
-    } as unknown as PipelineDeps;
+    };
     await answerQuestion(pipeline, { body: "잠을 안 자요", askedBy: "테스트", redFlag: false });
-    expect(prompts.join("\n")).not.toContain(MARK);
+    const asked = s.fake.seen().map((c) => c.stdin);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.join("\n")).not.toContain(MARK);
+    expect(existsSync(join(s.home, "work"))).toBe(true);
+    expect(readdirSync(join(s.home, "logs")).length).toBeGreaterThan(0);
     expect(allText(s.home)).not.toContain(MARK);
+    const inHome = spy.writes.filter((w) => w.path.startsWith(s.home));
+    expect(inHome.some((w) => w.path.endsWith(".json.tmp"))).toBe(true);
+    expect(inHome.filter((w) => w.text.includes(MARK)).map((w) => w.path)).toEqual([]);
+    expect(leaks).toEqual([]);
   });
 
   it("가족 요청: 올리기에는 링크만 싣고 확보 목록은 empty", async () => {
@@ -442,11 +658,11 @@ describe("B3·B9 옛 기록 정리", () => {
     const cdcBefore = bytes(join(dir, "cdc.json"));
     const doneBefore = bytes(done);
 
-    expect(scrubLinkRecords(dir)).toBe(1);
-    expect(scrubNeedResults(dir, needsDir)).toBe(1);
-    expect(readRecords(dir).find((r) => r.id === "hc")?.sources).toMatchObject([
-      { quotes: [], summary: null, summaryReview: "skipped", useClass: "다" },
-    ]);
+    expect(scrubLinkRecords(dir)).toEqual({ changed: 1, failed: 1 }); // broken.json
+    expect(scrubNeedResults(dir, needsDir)).toEqual({ changed: 1, failed: 0 });
+    expect(JSON.parse(bytes(join(dir, "hc.json")))).toMatchObject({
+      sources: [{ quotes: [], summary: null, summaryReview: "skipped", useClass: "다" }],
+    });
     expect(bytes(join(dir, "cdc.json"))).toBe(cdcBefore);
     expect(bytes(done)).toBe(doneBefore);
     const result = (key: string) =>
@@ -457,8 +673,8 @@ describe("B3·B9 옛 기록 정리", () => {
     expect(statuses.filter((s) => s === "secured")).toHaveLength(1);
 
     const after = allText(dir) + allText(needsDir);
-    expect(scrubLinkRecords(dir)).toBe(0);
-    expect(scrubNeedResults(dir, needsDir)).toBe(0);
+    expect(scrubLinkRecords(dir).changed).toBe(0);
+    expect(scrubNeedResults(dir, needsDir).changed).toBe(0);
     expect(allText(dir) + allText(needsDir)).toBe(after);
   });
 
@@ -466,8 +682,8 @@ describe("B3·B9 옛 기록 정리", () => {
     const { dir, needsDir, need } = old();
     writeRecord(dir, record("mix", [sourceOf(HC_URL), sourceOf(CDC_URL)]));
     need("잠들기");
-    expect(scrubLinkRecords(dir)).toBe(1);
-    expect(scrubNeedResults(dir, needsDir)).toBe(0);
+    expect(scrubLinkRecords(dir).changed).toBe(1);
+    expect(scrubNeedResults(dir, needsDir).changed).toBe(0);
     expect(needStatusItems(needsDir, true)).toMatchObject([{ status: "secured" }]);
   });
 
@@ -501,25 +717,111 @@ describe("B3·B9 옛 기록 정리", () => {
     expect(scrubMirror(path)).toBe(0);
   });
 
-  it("워커가 조사원을 만들 때 정리하고 건수만 남긴다. 실패하면 scrub_error 만 남기고 이어 간다", () => {
+  const item = (id: number, url: string) => ({
+    id,
+    url,
+    title: "합성",
+    org: "합성",
+    domain: "sleep",
+    gapKind: GAP,
+    quotes: [MARK_SENTENCE],
+    decidedAt: null,
+  });
+  const mirrorText = (url: string) =>
+    JSON.stringify({ updatedAt: "2030-01-01T00:00:00.000Z", items: [item(1, url)] });
+  const collect = () => {
+    const logs: unknown[] = [];
+    return { logs, log: (e: string, f?: object) => logs.push({ e, ...f }) };
+  };
+
+  it("기록·확보 목록·미러를 모두 정리하고 건수를 남긴다", () => {
+    const { home, dir, needsDir, need } = old();
+    writeRecord(dir, record("hc", [sourceOf(HC_URL)]));
+    const key = need("잠들기");
+    const mirror = join(home, "research-approved.json");
+    writeFileSync(mirror, mirrorText(HC_URL));
+    const c = collect();
+    scrubStored({ home, dataDir: "" }, c.log);
+    expect(c.logs).toEqual([{ e: "research_step", step: "scrub", count: 3 }]);
+    expect(allText(home)).not.toContain(MARK);
+    expect(readFileSync(join(needsDir, `${key}.json`), "utf8")).toContain('"empty"');
+  });
+
+  it("쓰기에 실패하면 scrub_error 와 건수를 남기고 다음 정리를 한다. 그래도 묶음에는 안 실린다", () => {
     const { home, dir } = old();
     writeRecord(dir, record("hc", [sourceOf(HC_URL)]));
-    const cfg = {
-      ...loadConfig({ requireToken: false, file: join(home, "none.env"), env: {} }),
-      research: true,
-      home,
-      dataDir: "",
-      researchAllowlist: join(home, "allow.txt"),
-    };
-    writeFileSync(cfg.researchAllowlist, "cdc.gov | CDC\n");
-    const logs: unknown[] = [];
-    const o = { log: (_e: string, f?: unknown) => logs.push(f), ping: () => Promise.resolve() };
-    const mirrorPath = join(home, "mirror-is-a-folder");
-    mkdirSync(mirrorPath);
-    writeFileSync(join(mirrorPath, "x"), "");
-    expect(makeResearcher(cfg, { ...o, mirrorPath })).toBeDefined();
-    expect(logs).toContainEqual({ step: "scrub", count: 1 });
-    expect(allText(dir)).not.toContain(MARK);
+    mkdirSync(join(dir, "hc.json.tmp")); // 임시 파일 자리가 폴더면 쓰기가 실패한다
+    const mirror = join(home, "research-approved.json");
+    writeFileSync(mirror, mirrorText(HC_URL));
+    const c = collect();
+    scrubStored({ home, dataDir: "" }, c.log);
+    expect(c.logs).toEqual([
+      { e: "research_step", step: "scrub", count: 1 },
+      { e: "research_off", code: "scrub_error", count: 2 },
+    ]);
+    expect(readFileSync(join(dir, "hc.json"), "utf8")).toContain(MARK); // 파일에는 남아 있다
+    expect(readFileSync(mirror, "utf8")).not.toContain(MARK);
+    const q = { domains: ["sleep"], topic: "" };
+    expect(buildResearchSection(readRecords(dir), q)).toBeNull();
+    expect(foundMaterialLines(readRecords(dir), { domain: "sleep", topic: "" })).toEqual([]);
+  });
+
+  it("미러를 읽지 못해도 scrub_error", () => {
+    const { home } = old();
+    mkdirSync(join(home, "research-approved.json"));
+    const c = collect();
+    scrubStored({ home, dataDir: "" }, c.log);
+    expect(c.logs).toContainEqual({ e: "research_off", code: "scrub_error", count: 1 });
+  });
+
+  it("쓰다 멈춘 임시 파일을 지우고, 깨진 미러는 빈 목록으로 다시 쓴다", () => {
+    const { home, dir } = old();
+    writeRecord(dir, record("cdc", [sourceOf(CDC_URL)]));
+    writeFileSync(join(dir, "x.json.tmp"), MARK);
+    const mirror = join(home, "research-approved.json");
+    writeFileSync(mirror, mirrorText(HC_URL).slice(0, -3));
+    writeFileSync(`${mirror}.tmp`, MARK);
+    expect(scrubLinkRecords(dir)).toEqual({ changed: 1, failed: 0 });
+    expect(scrubMirror(mirror)).toBe(2);
+    expect(JSON.parse(readFileSync(mirror, "utf8"))).toMatchObject({ items: [] });
+    expect(readdirSync(dir)).toEqual(["cdc.json"]);
+    expect(existsSync(`${mirror}.tmp`)).toBe(false);
+  });
+
+  it("등급이 없는 옛 WHO 기록은 주소 날짜로 정하고, 모르면 비운다", () => {
+    const { dir } = old();
+    const who = (path: string) => `https://www.who.int${path}`;
+    writeRecord(dir, record("a", [sourceOf(who("/news/item/01-01-2010-synthetic"))]));
+    writeRecord(dir, record("b", [sourceOf(who("/synthetic"))]));
+    writeRecord(dir, record("c", [sourceOf(who("/news/item/24-04-2019-synthetic"))]));
+    writeRecord(dir, record("d", [sourceOf(who("/synthetic"), { useClass: "가" })]));
+    const quoted = () =>
+      readRecords(dir)
+        .filter((r) => (r.sources[0]?.quotes.length ?? 0) > 0)
+        .map((r) => r.id)
+        .sort();
+    expect(quoted()).toEqual(["c", "d"]); // 정리 전에도 읽을 때 거른다
+    expect(scrubLinkRecords(dir)).toEqual({ changed: 2, failed: 0 });
+    expect(quoted()).toEqual(["c", "d"]);
+  });
+
+  it("main 은 ASK_RESEARCH=0 · --once 여도 정리한다", async () => {
+    const profile = mkdtempSync(join(tmpdir(), "yj-main-"));
+    const home = join(profile, ".yj-ask");
+    const data = mkdtempSync(join(tmpdir(), "yj-main-data-"));
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      join(home, "worker.env"),
+      `APP_ORIGIN=http://127.0.0.1:9\nASK_WORKER_TOKEN=${"x".repeat(32)}\nDATA_DIR=${data}\nASK_AUTH_PAUSE=0\n`,
+    );
+    writeRecord(join(home, "research"), record("hc", [sourceOf(HC_URL)]));
+    vi.stubEnv("USERPROFILE", profile);
+    try {
+      await main(["--once"]).catch(() => undefined); // 서버가 없어 claim 은 실패한다
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(allText(join(home, "research"))).not.toContain(MARK);
   });
 });
 

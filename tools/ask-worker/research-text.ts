@@ -239,6 +239,89 @@ export function extractParagraphs(html: string): string[] {
   return out;
 }
 
+/** 보이는 마크업만: 주석·script·svg 와 hidden 요소, drop 에 든 이름의 요소를 버린다(태그와 속성은 남긴다). */
+export function visibleHtml(html: string, drop: ReadonlySet<string> = new Set()): string {
+  const src = dropRaw(html);
+  let out = "";
+  let skip: { name: string; depth: number } | null = null;
+  let last = 0;
+  for (const t of tags(src)) {
+    if (!skip) out += src.slice(last, t.start);
+    last = t.end;
+    const selfClosed = VOID.has(t.name) || t.attrs.trimEnd().endsWith("/");
+    if (skip) {
+      if (t.name === skip.name && !selfClosed) {
+        skip.depth += t.closing ? -1 : 1;
+        if (skip.depth === 0) skip = null;
+      }
+      continue;
+    }
+    const gone = !t.closing && (drop.has(t.name) || isHidden(t.attrs));
+    if (gone && !selfClosed) skip = { name: t.name, depth: 1 };
+    else if (!gone && t.name !== "") out += src.slice(t.start, t.end);
+  }
+  return skip ? out : out + src.slice(last);
+}
+
+const attrPattern = (name: string): RegExp =>
+  new RegExp(
+    `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]{0,1000})"|'([^']{0,1000})'|([^\\s"'>]{1,1000}))`,
+    "i",
+  );
+
+/** 태그의 속성 값(따옴표 없는 값 포함). 없으면 빈 글자. */
+export function attrOf(attrs: string, name: string): string {
+  const m = attrPattern(name).exec(attrs);
+  return m?.[1] ?? m?.[2] ?? m?.[3] ?? "";
+}
+
+/** 태그를 벗긴 글. 그림·링크의 설명 속성(alt·title·aria-label)은 글로 남긴다. */
+export function textWithLabels(html: string): string {
+  let out = "";
+  let last = 0;
+  for (const t of tags(html)) {
+    out += `${html.slice(last, t.start)} `;
+    for (const name of ["alt", "title", "aria-label"]) out += `${attrOf(t.attrs, name)} `;
+    last = t.end;
+  }
+  return decodeEntities(out + html.slice(last)).replace(/\s+/g, " ");
+}
+
+/** a 태그의 속성과 안쪽 글(자식 태그는 벗긴다). */
+export function links(html: string): { attrs: string; text: string }[] {
+  const out: { attrs: string; text: string }[] = [];
+  let open: { attrs: string; text: string } | null = null;
+  let last = 0;
+  for (const t of tags(html)) {
+    if (open && open.text.length < 300) open.text += html.slice(last, t.start).slice(0, 300);
+    last = t.end;
+    if (t.name !== "a") continue;
+    if (open) out.push(open);
+    open = t.closing ? null : { attrs: t.attrs, text: "" };
+  }
+  if (open) out.push(open);
+  return out;
+}
+
+const RAW_HEAD = /<!--|<script(?![\w:-])/g;
+
+/** `application/ld+json` 스크립트의 내용. 주석 안의 것은 뺀다. */
+export function jsonLdBlocks(html: string): string[] {
+  const lower = lowerAscii(html);
+  const out: string[] = [];
+  const head = new RegExp(RAW_HEAD);
+  for (let m = head.exec(lower); m; m = head.exec(lower)) {
+    const comment = m[0] === "<!--";
+    const open = comment ? m.index + 2 : lower.indexOf(">", m.index);
+    const close = open < 0 ? -1 : lower.indexOf(comment ? "-->" : "</script", open);
+    if (close < 0) break;
+    if (!comment && lower.slice(m.index, open).includes("application/ld+json"))
+      out.push(html.slice(open + 1, close));
+    head.lastIndex = close + 1;
+  }
+  return out;
+}
+
 // ── 글자 대조 ───────────────────────────────────────────────
 
 export const QUOTE_MIN = 20;

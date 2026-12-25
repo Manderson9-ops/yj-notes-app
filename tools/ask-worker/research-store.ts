@@ -1,6 +1,13 @@
 // 임시 근거(조사 한 건 = JSON 파일 하나), 하루 상한·30일 규칙, 본문 없는 요약 파일, 근거 묶음 구역(docs/12 §9-5, docs/11 §3-10).
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
@@ -12,7 +19,8 @@ import {
   type NeedItem,
   type NeedStatus,
 } from "../../shared/research-schema.ts";
-import { linkOnly, USE_CLASSES } from "../../shared/research-hosts.ts";
+import { USE_CLASSES } from "../../shared/research-hosts.ts";
+import { storedLinkOnly } from "./research-grade.ts";
 import { cleanWeb, QUOTE_MAX, researchRef } from "./research-text.ts";
 
 export const RESEARCH_DIR = "research";
@@ -81,6 +89,10 @@ export function writeRecord(dir: string, r: ResearchRecord): void {
   writeAtomic(join(dir, `${r.id}.json`), r);
 }
 
+/** 글을 쓰면 안 되는 출처는 인용·요약이 없는 것으로 읽는다(정리에 실패했거나 아직 안 돌았어도 묶음에 안 실린다). */
+const usable = (s: ResearchSource): ResearchSource =>
+  storedLinkOnly(s) ? { ...s, quotes: [], summary: null } : s;
+
 /** 폴더가 없으면 빈 목록. 깨진 파일은 뺀다. */
 export function readRecords(dir: string): ResearchRecord[] {
   let names: string[];
@@ -92,7 +104,7 @@ export function readRecords(dir: string): ResearchRecord[] {
   return names.flatMap((n) => {
     try {
       const p = recordSchema.safeParse(JSON.parse(readFileSync(join(dir, n), "utf8")));
-      return p.success ? [p.data] : [];
+      return p.success ? [{ ...p.data, sources: p.data.sources.map(usable) }] : [];
     } catch {
       return [];
     }
@@ -396,14 +408,15 @@ export function recordNeed(
 }
 
 /** 찾기가 끝났을 때(또는 건너뛰었을 때) lastResult 만 다시 쓴다. 파일이 없거나 깨졌으면 아무것도 하지 않는다. */
-export function setNeedResult(dir: string, key: string, result: NeedResult): void {
+export function setNeedResult(dir: string, key: string, result: NeedResult): boolean {
   const path = join(dir, `${key}.json`);
   try {
     const p = needSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    if (p.success)
-      writeNeed(path, { ...p.data, lastResult: result, questions: questionsOf(p.data.questions) });
+    if (!p.success) return false;
+    writeNeed(path, { ...p.data, lastResult: result, questions: questionsOf(p.data.questions) });
+    return true;
   } catch {
-    // 없거나 깨진 파일
+    return false; // 없거나 깨진 파일, 쓰기 실패
   }
 }
 
@@ -495,66 +508,80 @@ export function needStatusItems(dir: string, researchUse: boolean): NeedItem[] {
 
 // ── 저장하지 않는 글 비우기(워커 시작 때, docs/12 §9-2) ───────
 
-/** 「다」 호스트 출처의 인용·요약을 비운다. 고친 파일 수. 파일 하나가 실패해도 계속한다. */
-export function scrubLinkRecords(dir: string): number {
+/** 정리 결과: 고친 파일 수와, 읽지 못했거나 고치지 못한 파일 수. */
+export interface Scrubbed {
+  changed: number;
+  failed: number;
+}
+
+/**
+ * 글을 저장하지 않는 출처(storedLinkOnly)의 인용·요약을 비우고, 쓰다 멈춘 임시 파일(.json.tmp)을 지운다.
+ * 파일 하나가 실패해도 계속한다.
+ */
+export function scrubLinkRecords(dir: string): Scrubbed {
+  const out: Scrubbed = { changed: 0, failed: 0 };
   let names: string[];
   try {
-    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
-  } catch {
-    return 0;
+    names = readdirSync(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") out.failed = 1;
+    return out;
   }
-  let changed = 0;
   for (const n of names) {
+    const path = join(dir, n);
     try {
-      const path = join(dir, n);
+      if (n.endsWith(".json.tmp")) {
+        unlinkSync(path);
+        out.changed += 1;
+        continue;
+      }
+      if (!n.endsWith(".json")) continue;
       const record = recordSchema.parse(JSON.parse(readFileSync(path, "utf8")));
       const stale = record.sources.filter(
-        (s) => linkOnly(s.url) && (s.quotes.length > 0 || s.summary !== null),
+        (s) => storedLinkOnly(s) && (s.quotes.length > 0 || s.summary !== null),
       );
       if (stale.length === 0) continue;
       for (const s of stale)
         Object.assign(s, { quotes: [], summary: null, summaryReview: "skipped", useClass: "다" });
       writeAtomic(path, record);
-      changed += 1;
+      out.changed += 1;
     } catch {
-      // 깨진 파일
+      out.failed += 1;
     }
   }
-  return changed;
+  return out;
 }
 
 /**
  * `found` 인데 같은 (영역, 주제, 종류)의 조사 기록에 쓸 인용이 남지 않은 확보 목록을 `empty` 로 바꾼다.
- * 처리 파일(.done.json)은 건드리지 않는다. 고친 파일 수.
+ * 처리 파일(.done.json)은 건드리지 않는다.
  */
-export function scrubNeedResults(dir: string, needsDir: string): number {
+export function scrubNeedResults(dir: string, needsDir: string): Scrubbed {
+  const out: Scrubbed = { changed: 0, failed: 0 };
   let names: string[];
   try {
     names = readdirSync(needsDir).filter(isWorkerFile);
-  } catch {
-    return 0;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") out.failed = 1;
+    return out;
   }
-  const usable = new Set(
+  const quoted = new Set(
     readRecords(dir)
-      .filter(
-        (r) =>
-          r.result === "found" && r.sources.some((s) => !linkOnly(s.url) && s.quotes.length > 0),
-      )
+      .filter((r) => r.result === "found" && r.sources.some((s) => s.quotes.length > 0))
       .map((r) => topicKey(r.domain, r.topic, r.gap)),
   );
-  let changed = 0;
   for (const n of names) {
     try {
       const need = needSchema.parse(JSON.parse(readFileSync(join(needsDir, n), "utf8")));
-      if (need.lastResult !== "found" || usable.has(topicKey(need.domain, need.topic, need.gap)))
+      if (need.lastResult !== "found" || quoted.has(topicKey(need.domain, need.topic, need.gap)))
         continue;
-      setNeedResult(needsDir, need.key, "empty");
-      changed += 1;
+      if (setNeedResult(needsDir, need.key, "empty")) out.changed += 1;
+      else out.failed += 1;
     } catch {
-      // 깨진 파일
+      out.failed += 1;
     }
   }
-  return changed;
+  return out;
 }
 
 // ── 근거 묶음 구역 ──────────────────────────────────────────

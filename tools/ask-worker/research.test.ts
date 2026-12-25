@@ -1011,7 +1011,7 @@ describe("설정", () => {
     const logs: (LogFields | undefined)[] = [];
     const o = { log: (_e: string, f?: LogFields) => logs.push(f), ping: () => Promise.resolve() };
     expect(makeResearcher(cfg, o)).toBeUndefined();
-    expect(logs).toEqual([{ step: "scrub", count: 0 }, { code: "no_allowlist" }]);
+    expect(logs).toEqual([{ code: "no_allowlist" }]);
     mkdirSync(cfg.home, { recursive: true });
     writeFileSync(cfg.researchAllowlist, "cdc.gov | CDC\n");
     expect(makeResearcher(cfg, o)).toBeDefined();

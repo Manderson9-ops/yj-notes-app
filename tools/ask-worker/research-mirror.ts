@@ -1,5 +1,5 @@
 // 관리자가 확인한 자료의 집 PC 미러 파일(docs/12 §10-3). 질문·턴을 집은 직후 서버에서 받아 바꿔 치기로 다시 쓴다.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { linkOnly } from "../../shared/research-hosts.ts";
 import { approvedItemSchema, type ApprovedItem } from "../../shared/research-schema.ts";
 import type { ApprovedResponse } from "./client.ts";
@@ -22,20 +22,32 @@ export function readMirror(path: string): ApprovedItem[] {
   }
 }
 
-/** 미러 파일에서 「다」 호스트 항목을 지워 다시 쓴다(없으면 만들지 않는다). 뺀 항목 수. */
+/**
+ * 미러 파일에서 「다」 호스트 항목을 지워 다시 쓴다(없으면 만들지 않는다). 깨진 파일은 빈 목록으로 다시 쓰고,
+ * 쓰다 멈춘 임시 파일은 지운다. 고친 것의 수. 읽기·쓰기에 실패하면 던진다.
+ */
 export function scrubMirror(path: string): number {
-  if (!existsSync(path)) return 0;
-  let old: { updatedAt?: unknown; items?: unknown } = {};
+  let changed = 0;
+  if (existsSync(`${path}.tmp`)) {
+    unlinkSync(`${path}.tmp`);
+    changed += 1;
+  }
+  if (!existsSync(path)) return changed;
+  const text = readFileSync(path, "utf8");
+  let old: { updatedAt?: unknown; items?: unknown } | null;
   try {
-    old = JSON.parse(readFileSync(path, "utf8")) as typeof old;
+    old = JSON.parse(text) as { updatedAt?: unknown; items?: unknown } | null;
   } catch {
-    // 깨진 파일은 빈 목록으로 다시 쓴다
+    old = null; // 깨진 파일
+  }
+  if (!Array.isArray(old?.items)) {
+    writeAtomic(path, { updatedAt: new Date().toISOString(), items: [] });
+    return changed + 1;
   }
   const items = readMirror(path);
-  const before = Array.isArray(old.items) ? old.items.length : 0;
-  if (before !== items.length)
-    writeAtomic(path, { updatedAt: old.updatedAt ?? new Date().toISOString(), items });
-  return before - items.length;
+  if (old.items.length === items.length) return changed;
+  writeAtomic(path, { updatedAt: old.updatedAt ?? new Date().toISOString(), items });
+  return changed + old.items.length - items.length;
 }
 
 /**
