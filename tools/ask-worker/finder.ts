@@ -495,10 +495,10 @@ export function createFinder(host: FinderHost): Finder {
       );
     }
     if (isCut(ctrl.signal)) return aborted(job, ctrl.signal);
-    if (stops(exitKind)) {
-      host.stop(exitKind);
-      return defer(job, exitKind === "auth" ? "auth" : "usage");
-    }
+    const stopped = stops(exitKind);
+    if (stopped) host.stop(exitKind);
+    // 한도 전에 받은 자료가 있으면 미루지 않고 알린다
+    if (stopped && usable.length === 0) return defer(job, exitKind === "auth" ? "auth" : "usage");
     if (usable.length > 0)
       return found(
         job,
@@ -680,11 +680,11 @@ export function createFinder(host: FinderHost): Finder {
     now().getTime() - Date.parse(since) > FIND_KEEP_DAYS * 86_400_000;
 
   /** 켤 때와 하루 한 번: 미룬 건을 서버에 다시 알리고(지운 질문이면 닫힌다), 오래된 건을 끝낸다. */
-  const sweep = async (): Promise<void> => {
+  const sweep = async (signal?: AbortSignal): Promise<void> => {
     sweptDay = localDay(now());
     pruneFinds(dir, now());
     for (const job of listFinds(dir).filter((j) => j.state === "deferred")) {
-      if (closed) return;
+      if (closed || signal?.aborted) return;
       if (!expired(job.createdAt)) await tellDeferred(job);
       else if (job.gapKinds.length === 0)
         close(job); // 알린 적이 없다
@@ -801,7 +801,7 @@ export function createFinder(host: FinderHost): Finder {
     async idle(signal) {
       await boot;
       if (signal.aborted || closed) return;
-      if (sweptDay !== localDay(now())) await sweep();
+      if (sweptDay !== localDay(now())) await sweep(signal);
       // 받지 않는 건 하나가 뒤를 막지 않게 다음 건으로 넘어간다. 30일 동안 못 보낸 건은 그만 보낸다
       for (const job of listFinds(dir).filter((j) => j.state === "reporting")) {
         if (isCut(signal)) return;

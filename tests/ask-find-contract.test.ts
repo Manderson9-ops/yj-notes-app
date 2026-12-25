@@ -149,6 +149,8 @@ interface World {
   searchGate?: Gate;
   judgeGate?: Gate;
   searchError?: () => ClaudeError | undefined;
+  /** 몇 번째 고르기인지(1부터) 받아 실패를 만든다. */
+  pickError?: (nth: number) => ClaudeError | undefined;
   answerError?: () => ClaudeError | undefined;
   answer?: Parameters<typeof goodAnswer>[0];
   dailyMax?: number;
@@ -190,6 +192,8 @@ function start(world: World = {}) {
     }
     if (req.systemPromptFile === RESEARCH_PICK_PROMPT_FILE) {
       calls.pick.push(req.prompt);
+      const err = world.pickError?.(calls.pick.length);
+      if (err) throw err;
       return done({
         relevant: true,
         quotes: world.quotes ?? [QUOTE],
@@ -693,6 +697,18 @@ describe("미룸·재시작·중단", () => {
     expect(job(w.home, id).state).toBe("deferred");
   });
 
+  it("A11: 자료를 받은 뒤에 한도가 나면 미루지 않고 받은 자료를 알린다", async () => {
+    const w = start({
+      urls: [CDC, KDCA],
+      pickError: (nth) => (nth === 2 ? new ClaudeError("claude_error", "usage_limit") : undefined),
+    });
+    const id = await ask();
+    await w.one();
+    await w.settled();
+    expect(w.calls.pick).toHaveLength(2);
+    expect((await detail(id)).find).toMatchObject({ status: "found", links: [{ url: CDC }] });
+  });
+
   it("A11: 답에서 한도가 나면 도는 찾기를 끊고 미룬다", async () => {
     const answerGate = gate();
     const w = start({
@@ -839,6 +855,28 @@ describe("한 번만, 다시 쓰기", () => {
     expect(other.calls.pick.join("")).not.toContain("이미 본 주소");
     for (const r of records(other.home))
       expect((JSON.parse(r) as { queries: string[] }).queries.join("")).not.toContain(CDC);
+  });
+
+  it("찾아 둔 자료로 found 가 되면 확보 목록에는 그 종류의 자료만 근거로 적는다", async () => {
+    const w = start();
+    await ask();
+    await w.one();
+    await w.settled();
+    const other = start({
+      direct: ["F1"],
+      expansion: { asks: [COMMON, HANDLE], topic: "저녁 식사" },
+    });
+    await ask();
+    await other.one();
+    await other.settled();
+    const rows = needs(other.home).map(
+      (n) => JSON.parse(n) as { topic: string; gap: string; lastResult: string; from?: string[] },
+    );
+    const based = rows.filter((n) => n.topic === "저녁 식사" && n.from !== undefined);
+    expect(based).toHaveLength(1);
+    for (const n of based)
+      expect(n).toMatchObject({ gap: COMMON, lastResult: "found", from: [CDC] });
+    expect(rows.some((n) => n.topic === "저녁 식사" && n.gap === COMMON)).toBe(true);
   });
 
   it("A14: 판정이 받아 둔 문장을 직접 답으로 보면 찾기 없이 found", async () => {
