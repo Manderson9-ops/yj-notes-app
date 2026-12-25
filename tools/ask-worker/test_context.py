@@ -759,6 +759,17 @@ def test_upcoming_norm_added_by_topic_gets_the_bracket_note(kenv, age, topics, n
     assert notes == ([context.INTERNAL_BRACKET_NOTE] if noted else [])
 
 
+def test_a5_question_words_keep_aggression_rows_when_a_quiet_expansion_misses_them(kenv):
+    data = kenv["data"]
+    question = "친구를 때리고 던져요"
+    kws, raw = context.keywords_for(data, question)
+    topics = cs.detect_topics(question, [], raw)
+    assert {"aggression", "peer"} <= set(topics)
+    before = [r for r, _ in context.search_evidence(data, kws, 40, ["aggression"])[0]]
+    after = [r for r, _ in context.pick_evidence(data, kws, 40, topics, QUIET)[0]]
+    assert aggression(before) and set(before) <= set(after)
+
+
 def test_a4_drops_only_aggression_when_new_topic_joins_an_old_one(kenv):
     data = kenv["data"]
     kws = ["친구", "말", "놀이", "겁"]

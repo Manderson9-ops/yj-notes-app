@@ -480,7 +480,7 @@ def pick_evidence(
     """지금 고르기(`search_evidence`)의 줄을 두고 주제 표시로 고른 줄을 뒤에 더한다. 보기가 없는 DB 는 지금 고르기만 돈다.
 
     `expansion` 은 질문 풀기가 성공했을 때만 온다(실패하면 None). 덜어 내기는 그때만 한다: 새 주제가 있고
-    풀기가 공격 행동을 말하지 않았으면(domains 에도 aggression 칸에도 없음) 공격 행동 줄을 빼고,
+    질문 낱말과 풀기가 모두 공격 행동을 말하지 않았으면(주제·domains·aggression 칸에 없음) 공격 행동 줄을 빼고,
     새 주제만 있으면 주제가 같은 줄만 싣는다."""
     old = [t for t in topics if not cs.TOPICS[t].get("strict")]
     new = [t for t in topics if cs.TOPICS[t].get("strict")]
@@ -488,6 +488,7 @@ def pick_evidence(
     narrow = (
         expansion is not None
         and bool(new)
+        and "aggression" not in topics
         and "aggression" not in expansion.get("domains", [])
         and not str(expansion.get("aggression") or "").strip()
     )
