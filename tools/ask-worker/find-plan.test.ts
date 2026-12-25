@@ -122,7 +122,7 @@ describe("A15: 주제 문구와 요지", () => {
     expect(searchTopic(text, deny)).toBe("");
     expect(gistOf(`${text} 때문에 울어요.`, deny)).toBe("");
   });
-  // 호칭의 앞이나 뒤 낱말이 정해 둔 목록에 없으면 이름일 수 있다. 모두 지어낸 이름이다
+  // 호칭이 든 글의 낱말이 하나라도 정해 둔 목록에 없으면 이름일 수 있다. 모두 지어낸 이름이다
   it.each([
     "지우에게 친구가 장난쳐요",
     "친구 지우와 다툼",
@@ -131,6 +131,9 @@ describe("A15: 주제 문구와 요지", () => {
     "친구지우가 때려요",
     "지우 형이 때려요",
     "지우형이 때려요",
+    "친구가 자꾸 지우를 때려요",
+    "지우를 자꾸 친구가 밀어요",
+    "친구가 때려요 지우",
   ])("「%s」는 주제 문구도 요지도 빈 글", (text) => {
     expect(searchTopic(text, DENY)).toBe("");
     expect(gistOf(`${text}.`, DENY)).toBe("");
@@ -139,6 +142,10 @@ describe("A15: 주제 문구와 요지", () => {
     ["형 장난감 뺏기", "형제 장난감 뺏기"],
     ["장난감을 친구가 뺏기", "장난감을 또래가 뺏기"],
     ["놀이터 친구와 다툼", "놀이터 또래와 다툼"],
+    ["친구를 깨물어요", "또래를 깨물어요"],
+    ["동생이 태어난 뒤 떼쓰기", "형제가 태어난 뒤 떼쓰기"],
+    ["어린이집 등원 거부", "등원 거부"],
+    ["곰인형을 던져요", "곰인형을 던져요"],
   ])("사물·장소 낱말 옆의 「%s」는 남는다", (text, out) => {
     expect(searchTopic(text, DENY)).toBe(out);
     expect(gistOf(text, DENY)).toBe(out);
@@ -271,6 +278,7 @@ describe("확보 목록의 근거 주소", () => {
     ["시간 초과 기록의 인용", "timeout" as const, [source], [], 0],
     ["관리자 확인 사본", "found" as const, [], [approved], 0],
     ["인용이 남지 않음", "found" as const, [{ ...source, quotes: [] }], [], 1],
+    ["자료를 찾을 수 없음(사본이 잠시 빔)", "found" as const, [], [], 0],
   ])("%s", (_n, result, sources, mirror, changed) => {
     const home = mkdtempSync(join(tmpdir(), "yj-find-from-"));
     try {

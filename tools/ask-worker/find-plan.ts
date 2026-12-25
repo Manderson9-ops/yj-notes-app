@@ -269,6 +269,19 @@ const SWAPS: Readonly<Record<string, string>> = {
   형: "형제",
   친구: "또래",
 };
+/** 바꾼 낱말의 받침에 맞춘 조사. */
+const JOSA = [
+  ["과", "와"],
+  ["이랑", "랑"],
+  ["이", "가"],
+  ["은", "는"],
+  ["을", "를"],
+] as const;
+const josaFor = (word: string, tail: string): string => {
+  const pair = JOSA.find((p) => p.some((j) => j === tail));
+  if (!pair) return tail;
+  return (word.charCodeAt(word.length - 1) - 0xac00) % 28 === 0 ? pair[1] : pair[0];
+};
 /** 바꾸는 낱말 뒤에 붙어도 되는 조사. 다른 것이 붙었으면 바꾸지 않는다(뒤의 검사에 걸린다). */
 const TAILS: ReadonlySet<string> = new Set([
   "",
@@ -280,13 +293,13 @@ const TITLE = new RegExp(
 );
 
 /**
- * 호칭 앞뒤에 와도 되는 낱말. 여기에 글자 그대로 있는 것만 안전하고, 나머지는 이름일 수 있다고 본다.
+ * 호칭이 든 글에 있어도 되는 낱말. 여기에 글자 그대로 있는 것만 안전하고, 나머지는 이름일 수 있다고 본다.
  * 사람·사물·장소 낱말은 조사를 붙인 꼴까지 넣는다.
  */
 const SAFE_WORDS: ReadonlySet<string> = new Set([
   ...(
     "또래 교사 형제 등원 아이 아기 엄마 아빠 우리 장난감 놀이터 간식 식탁 화장실 욕실 침대 이불 " +
-    "신발 그림책 인형 블록 자전거 공원 마트 식당 거실 부엌 소파 미끄럼틀 그네 가방 우유 양치 목욕"
+    "신발 그림책 인형 곰인형 블록 물건 말 밥 자전거 공원 마트 식당 거실 부엌 소파 미끄럼틀 그네 가방 우유 양치 목욕"
   )
     .split(" ")
     .flatMap((noun) =>
@@ -295,36 +308,37 @@ const SAFE_WORDS: ReadonlySet<string> = new Set([
   ...(
     "같은 다른 새 새로 새로운 낯선 동네 모든 어린 큰 작은 온 바뀐 자꾸 자주 계속 갑자기 혼자 서로 늘 " +
     "처음 요즘 오늘 어제 아침 저녁 안 잘 못 때 뒤 후 때문에 생긴 낯가림 적응 다툼 싸움 질투 관계 " +
-    "놀이 놀기 뺏기 뺏어요 때리기 때려요 밀기 밀어요 울기 떼쓰기 거부 장난쳐요"
+    "놀이 놀기 뺏기 뺏어요 때리기 때려요 밀기 밀어요 울기 울어요 떼쓰기 거부 장난쳐요 물기 물어요 " +
+    "깨물기 깨물어요 꼬집기 꼬집어요 던지기 던져요 가기 싫어함 싫어해요 무서워함 무서워해요 어울리기 " +
+    "어울리지 못함 못해요 않음 않아요 태어난 태어나고 들어요 듣기 나누기 양보 양보하기 인사 인사하기 " +
+    "헤어지기 떨어지기 따라하기 많이 너무 심하게 함께 같이"
   ).split(" "),
 ]);
 /** 두 글자 넘는 말 뒤의 「형」 + 조사(이름 + 형). 조사 없는 꼴은 PERSON 이 잡는다. */
-const NAMED_ELDER = /[가-힣]{2,}형(?:이랑|하고|한테|이|은|을|과|도|의)(?![가-힣])/;
+const NAMED_ELDER =
+  /(?<![가-힣])(?!(?:곰|토끼|아기|강아지)?인형)[가-힣]{2,}형(?:이랑|하고|한테|이|은|을|과|도|의)(?![가-힣])/;
 
 const titleOf = (token: string): { swapped: string } | null => {
   const m = TITLE.exec(token);
   if (!m) return null;
   const [, lead = "", word = "", tail = "", end = ""] = m;
-  return TAILS.has(tail) ? { swapped: lead + (SWAPS[word] ?? word) + tail + end } : null;
+  const role = SWAPS[word] ?? word;
+  return TAILS.has(tail) ? { swapped: lead + role + josaFor(role, tail) + end } : null;
 };
 const safeWord = (token: string): boolean =>
   SAFE_WORDS.has(token.replace(/[^가-힣A-Za-z0-9]/g, "")) || titleOf(token) !== null;
 
-/** 호칭의 앞이나 뒤 낱말이 이름일 수 있으면 null. */
+/** 호칭이 든 글에 이름일 수 있는 낱말이 하나라도 있으면 null. */
 function swapWords(s: string): string | null {
   if (NAMED_ELDER.test(s)) return null;
   const tokens = s.split(/(\s+)/);
-  // 문장부호뿐인 토막은 건너뛰고 앞뒤 낱말을 본다
-  const words = tokens.flatMap((token, at) =>
-    /[가-힣A-Za-z0-9]/.test(token) ? [{ token, at }] : [],
-  );
-  for (const [i, { token, at }] of words.entries()) {
-    const title = titleOf(token);
-    if (!title) continue;
-    if (![words[i - 1], words[i + 1]].every((w) => !w || safeWord(w.token))) return null;
-    tokens[at] = title.swapped;
-  }
-  return tokens.join("");
+  if (!tokens.some(titleOf)) return s;
+  // 문장부호뿐인 토막은 낱말이 아니다
+  if (!tokens.every((t) => !/[가-힣A-Za-z0-9]/.test(t) || safeWord(t))) return null;
+  return tokens
+    .map((t) => titleOf(t)?.swapped ?? t)
+    .join("")
+    .replace(/등원\s+(?=등원)/g, "");
 }
 
 const named = (s: string, denylist: readonly string[]): boolean => {

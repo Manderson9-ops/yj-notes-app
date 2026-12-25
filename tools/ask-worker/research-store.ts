@@ -581,7 +581,8 @@ export function scrubLinkRecords(dir: string): Scrubbed {
 
 /**
  * `found` 인데 쓸 인용이 남지 않은 확보 목록을 `empty` 로 바꾼다. 근거 주소(`from`)가 있으면 그 자료(조사
- * 기록·관리자 확인 사본)에 인용이 남았는지만 보고, 없는 옛 형식은 같은 (영역, 주제, 종류)의 found 기록을 본다.
+ * 기록·관리자 확인 사본)에 인용이 남았는지만 본다. 자료를 찾을 수 없을 뿐이면(사본이 비었거나 정식 DB 로
+ * 옮겨짐) 그대로 둔다. `from` 이 없는 옛 형식은 같은 (영역, 주제, 종류)의 found 기록을 본다.
  * 처리 파일(.done.json)은 건드리지 않는다.
  */
 export function scrubNeedResults(
@@ -598,11 +599,9 @@ export function scrubNeedResults(
     return out;
   }
   const records = readRecords(dir);
-  const quotedUrls = new Set(
-    [...records.flatMap((r) => r.sources), ...mirror]
-      .filter((s) => s.quotes.length > 0)
-      .map((s) => s.url),
-  );
+  const evidence = [...records.flatMap((r) => r.sources), ...mirror];
+  const knownUrls = new Set(evidence.map((s) => s.url));
+  const quotedUrls = new Set(evidence.filter((s) => s.quotes.length > 0).map((s) => s.url));
   const quoted = new Set(
     records
       .filter((r) => r.result === "found")
@@ -617,7 +616,7 @@ export function scrubNeedResults(
       const need = needSchema.parse(JSON.parse(readFileSync(join(needsDir, n), "utf8")));
       if (need.lastResult !== "found") continue;
       const kept = need.from?.length
-        ? need.from.some((url) => quotedUrls.has(url))
+        ? need.from.some((url) => quotedUrls.has(url) || !knownUrls.has(url))
         : quoted.has(topicKey(need.domain, need.topic, need.gap));
       if (kept) continue;
       if (setNeedResult(needsDir, need.key, "empty")) out.changed += 1;

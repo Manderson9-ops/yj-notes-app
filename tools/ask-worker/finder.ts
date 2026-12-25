@@ -581,12 +581,10 @@ export function createFinder(host: FinderHost): Finder {
         note("covered");
         return;
       case "found":
-        for (const [, key] of noteGaps(job, d.missing, false))
-          host.result(
-            key,
-            "found",
-            d.decision.sources.map((f) => f.url),
-          );
+        for (const [kind, key] of noteGaps(job, d.missing, false)) {
+          const own = d.decision.sources.filter((f) => f.gapKind === kind).map((f) => f.url);
+          if (own.length > 0) host.result(key, "found", own);
+        }
         return found(
           job,
           d.decision.sources.slice(0, FIND_USABLE_MAX).map((f, i) => usableOf(f, f.gapKind, i)),
