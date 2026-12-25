@@ -221,7 +221,7 @@ describe("공유 글", () => {
           body: "합성 질문",
           askedBy: "엄마",
           createdAt: "2020-01-15T03:00:00.000Z",
-          answer: answer as never,
+          answer,
           level: null,
           origin: "https://example.test",
         }),
