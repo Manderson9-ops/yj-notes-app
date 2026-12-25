@@ -119,6 +119,19 @@ def test_mac_roman_and_unreadable_bytes_do_not_join_words() -> None:
     assert run(one_byte_page("(one\x81two\x01three) Tj")) == "one two three"
 
 
+def test_a_glyph_missing_from_the_table_becomes_a_space() -> None:
+    objs = [
+        *font_objs("<0001> <AC00>\n<0002> <B098>"),
+        b"<< /Type /Page /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>",
+        _stream("BT /F1 12 Tf <000100090002> Tj ET"),
+    ]
+    assert run(assemble(objs)) == "가 나"
+
+
+def test_image_bytes_that_contain_ei_do_not_hide_later_text() -> None:
+    assert run(one_byte_page("(a) Tj BI /W 1 ID \x00EI(\x01 EI (b) Tj")) == "ab"
+
+
 def test_tokens_operators_comments_and_inline_images() -> None:
     body = (
         "(a \\( b (c) d) Tj % (comment Tj\n"

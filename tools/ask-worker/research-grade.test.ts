@@ -232,6 +232,16 @@ describe("B5 등급 판별", () => {
       [`${type1}<!-- licenseType2.do -->`, "다"],
       ["licenseType1.do licenseType0.do", "다"],
       ["이 자료는 아닌 경우를 빼고 공공누리 제1유형", "다"],
+      [`${type1}<p>이 표시는 아래 자료에 적용되지 않습니다</p>`, "다"],
+      [`${type1}<p>사진과 그림은 이용허락 대상에서 제외됩니다</p>`, "다"],
+      [`${type1}<p>내용을 변경할 수 없습니다</p>`, "다"],
+      [`${type1}<p>저작권자의 허락 없이 사용할 수 없습니다</p>`, "다"],
+      [`${type1}<p>CC BY-NC-ND 4.0</p>`, "다"],
+      [`${type1}<p>이용허락 유형 : 4</p>`, "다"],
+      [`${type1}<p>${far}제４유형</p>`, "다"],
+      ['<img src="/img/img_opentype04.png"><p>이 표시는 적용되지 않습니다</p>', "다"],
+      ['<img src="/img/img_opentype04.png"><p>이 자료는 공공누리 자료가 아닙니다</p>', "다"],
+      ["다음은 적용되지 않습니다: 공공누리 제4유형", "다"],
     ];
     for (const [html, cls] of strict) expect(kr(html), html).toBe(cls);
     const sure = `<img src="/img/kogl-type1.png" alt="OPEN 공공누리 공공저작물 자유이용허락-본 저작물은 “공공누리 제1유형(출처표시)” 조건에 따라 이용할 수 있습니다.">`;
@@ -243,11 +253,20 @@ describe("B5 등급 판별", () => {
       `<div style="display:none">${type1}</div>`,
       `<div style="color:red; VISIBILITY : hidden">${type1}</div>`,
       '<img style="display: none !important" src="/img/img_opentype01.png">',
+      `<div style="/**/display:none">${type1}</div>`,
+      `<div style="${"color:red;".repeat(120)}display:none">${type1}</div>`,
     ])
       expect(kr(html), html).toBe("다");
     expect(kr(`<div style="display:block">${type1}</div>`)).toBe("가");
     const pdf = '<div style="display:none"><a href="/old.pdf">o</a></div><a href="/g.pdf">g</a>';
     expect(attachedPdf(KR_URL, pdf)).toBe("https://health.kdca.go.kr/g.pdf");
+    for (const cls of ["footer-wrap", "siteFooter"])
+      expect(
+        attachedPdf(
+          KR_URL,
+          `<div class="${cls}"><a href="/p.pdf">p</a></div><a href="/g.pdf">g</a>`,
+        ),
+      ).toBe("https://health.kdca.go.kr/g.pdf");
   });
   it("읽지 못한 표시·「적용되지 않는다」는 다, 3·4 를 읽었으면 나", () => {
     const type1 = '<img src="/img/img_opentype01.png">';

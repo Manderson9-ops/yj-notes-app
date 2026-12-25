@@ -203,9 +203,12 @@ function* tags(src: string): Generator<Tag> {
   }
 }
 
-/** 인라인 style 로 숨겼는가. CSS 파일·class 로 숨긴 것은 알 수 없다. */
-const styleHidden = (attrs: string): boolean =>
-  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attrOf(attrs, "style"));
+/** 인라인 style 로 숨겼는가. style 이 있는데 값을 읽지 못하면 숨긴 것으로 본다. CSS 파일·class 로 숨긴 것은 알 수 없다. */
+function styleHidden(attrs: string): boolean {
+  const style = attrOf(attrs, "style").replace(/\/\*[\s\S]*?\*\//g, "");
+  if (style === "") return /(?:^|\s)style\s*=\s*(?:"[^"]|'[^']|[^\s"'>])/i.test(attrs);
+  return /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(style);
+}
 
 function isHidden(attrs: string): boolean {
   if (/aria-hidden\s*=\s*["']?true/i.test(attrs)) return true;
@@ -268,7 +271,8 @@ export function visibleHtml(html: string): string {
 }
 
 const CHROME_TAGS: ReadonlySet<string> = new Set(["header", "nav", "footer"]);
-const CHROME_WORD = /^(?:footer|gnb|nav|contentinfo)$/i;
+/** nav 는 본문 class 에도 흔해 정확히 같을 때만, 나머지는 이름의 한 조각이어도 틀로 본다. */
+const CHROME_WORD = /^nav$|(?:^|[-_])(?:footer|gnb|contentinfo)(?=$|[-_])/i;
 const CONTENT_TAGS: ReadonlySet<string> = new Set(["article", "main"]);
 
 /**
@@ -294,7 +298,7 @@ export function withoutChrome(html: string): string {
     const chrome =
       !["html", "body", "main", "article"].includes(t.name) &&
       ((CHROME_TAGS.has(t.name) && !(t.name === "header" && content > 0)) ||
-        words.some((w) => CHROME_WORD.test(w)));
+        words.some((w) => CHROME_WORD.test(w.replace(/([a-z])(?=[A-Z])/g, "$1-"))));
     stack.push({ start: t.start, chrome });
     if (CONTENT_TAGS.has(t.name)) content++;
   }

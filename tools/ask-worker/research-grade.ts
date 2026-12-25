@@ -17,14 +17,17 @@ const MARK_NAME = /공공누리|KOGL|공공저작물\s*자유\s*이용\s*허락/
 const MARK_WINDOW = 80;
 /** 표시 이름 앞에서 부정·조건 말을 찾는 범위. */
 const MARK_LEAD = 40;
-const MARK_TYPE = /(?<![0-9])([0-9])\s*유형|유형\s*([0-9])(?![0-9])|type\s*([0-9])(?![0-9])/gi;
+const MARK_TYPE = /(?<![0-9])([0-9])\s*유형|유형\s*:?\s*([0-9])(?![0-9])|type\s*([0-9])(?![0-9])/gi;
 /** 표시를 부정하는 말: 있으면 「다」. */
 const NEGATED =
   /(?:적용|해당|유형|표시)[^.]{0,10}?(?:지\s*(?:않|아니|아닙)|제외|대상이\s*아|아니|아닙|아닌|아님|없)/;
 /** 표시 둘레에 있으면 「가」라고 확신하지 않는 말. */
 const DOUBT = /아니|아닙|아닌|아님|않|없|못|제외|불가|금지/;
+/** 표시 앞쪽이나 그림 표시 곁의 분명한 부정: 있으면 「다」. 제4유형의 「변경금지」는 걸리지 않는다. */
+const DENIED = /적용되지\s*않|(?:공공누리|KOGL)[^.]{0,20}?자료가\s*(?:아니|아닙|아닌)/i;
 /** 글 어디에든 있으면 「가」라고 확신하지 않는 이용 조건 말. */
-const CONDITION = /(?:변경|상업|영리|배포|전재|복제|개작)[^.]{0,12}?(?:금지|불가)|비영리/;
+const CONDITION =
+  /(?:변경|상업|영리|배포|전재|복제|개작)[^.]{0,12}?(?:금지|불가)|비영리|BY-N[CD]|(?:변경|상업|영리|이용|사용|적용|허락)[^.]{0,20}?(?:수\s*없|않|제외)/i;
 /** WHO 가 비영리 번역·개작을 허용하기 시작한 날. */
 const WHO_OPEN_FROM = "2016-11-12";
 const MONTH_DAY = /(?:^|[/_-])(\d{2})-(\d{2})-(\d{4})(?=[-/]|$)/;
@@ -52,12 +55,16 @@ interface Marks {
   doubted: boolean;
 }
 
+/** 유형을 찾을 글. 전각 숫자·기호는 보통 글자로 맞춘다. */
+const markText = (html: string): string => textWithLabels(html).normalize("NFKC");
+
 const typeOf = (m: RegExpMatchArray): number => Number(m.slice(1).find(Boolean));
 
 function marksOf(html: string): Marks {
   const out: Marks = { types: new Set(), unread: false, negated: false, doubted: false };
   for (const m of html.matchAll(MARK_CODE)) out.types.add(typeOf(m));
-  const text = textWithLabels(html);
+  const text = markText(html);
+  if (DENIED.test(text)) out.negated = true;
   for (const m of text.matchAll(MARK_NAME)) {
     const near = text.slice(m.index, m.index + MARK_WINDOW);
     if (NEGATED.test(near)) out.negated = true;
@@ -93,7 +100,7 @@ function koglClass(html: string): UseClass {
   const types = new Set([...shown.types, ...marksOf(html).types]);
   if (types.has(3) || types.has(4)) return "나";
   const [only] = types;
-  const text = textWithLabels(visible);
+  const text = markText(visible);
   const sure =
     types.size === 1 &&
     !shown.unread &&

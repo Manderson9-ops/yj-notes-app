@@ -19,6 +19,7 @@ ESC = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
 # 정규식은 입력 길이에 비례해야 한다: 긴 숫자 줄과 닫히지 않은 괄호에서 제곱으로 느려지지 않게 길이를 묶는다
 REF = rb"(?<!\d)(\d{1,10})\s+0\s+R"
 # 읽지 못한 글자는 지우지 않고 빈칸으로 바꾼다(지우면 앞뒤 낱말이 붙어 원문에 없는 글이 된다)
+IMAGE_END = re.compile(rb"\sEI(?=\s|$)")
 CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\ufffd]")
 
 
@@ -180,9 +181,10 @@ def operations(body):
             args.append(t)
         else:
             if t == b"ID":  # 글 안에 든 그림의 바이트는 건너뛴다
-                pos = body.find(b"EI", pos)
-                if pos < 0:
+                end = IMAGE_END.search(body, pos)
+                if not end:
                     return
+                pos = end.end()
             else:
                 yield t, args
             args = []
@@ -210,7 +212,7 @@ def decode(tok, font):
     for i in range(0, len(by) - width + 1, width):
         code = int.from_bytes(by[i : i + width], "big")
         if table:
-            out.append(table.get(code, ""))
+            out.append(table.get(code, "\ufffd"))
         elif width == 1:
             out.append(bytes([code]).decode(encoding, "replace"))
     return "".join(out)
