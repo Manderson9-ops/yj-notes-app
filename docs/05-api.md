@@ -99,7 +99,7 @@
 
 **부모 위기 안내(T-K1, `11` §3-12)** 가 아래 응답·거절에 더하는 것:
 
-- `GET /ask/:id` 에 `crisis: CrisisKind[] | null` 과 `crisisOnly: boolean` 을 더한다. 지금 답이 있으면 `answer.crisis ?? null`, 없으면(기다리는 중·실패·못 읽음) 질문 글의 낱말 판정. `turns[].crisis` 도 같다(짧은 답이 있으면 `reply.crisis`, 없으면 후속 글의 판정). `crisisOnly` 는 첫 종류가 `unclear` 가 아니고 질문·위급 턴에서 걸린 위급 규칙이 17·18뿐일 때 참이다.
+- `GET /ask/:id` 에 `crisis: CrisisKind[] | null` 과 `crisisOnly: boolean` 을 더한다. 지금 답이 있으면 `answer.crisis ?? null`, 없으면(기다리는 중·실패·못 읽음) 질문 글의 낱말 판정. 답이 있는데 `answer.crisis` 가 없고 질문 글의 판정이 `unclear` 뿐이면 `["unclear"]`(저장하지 않고 읽을 때 계산). `turns[].crisis` 도 같다(짧은 답이 있으면 `reply.crisis`, 그것이 없고 후속 글이 `unclear` 뿐이면 `["unclear"]`, 짧은 답이 없으면 후속 글의 판정). `crisisOnly` 는 첫 종류가 `unclear` 가 아니고 질문·위급 턴에서 걸린 위급 규칙이 17·18뿐일 때 참이다.
 - `kind="crisis"` 답의 `level` 은 목록·상세·이력에서 숨긴다(`not_behavior` 와 같다).
 - 위기 낱말이 있는 글(질문·후속·다시 답변 자유 글)은 위급이 아니어도 레이트리밋을 받지 않는다. 진행 중 턴·한도 잠금은 그대로다.
 - `POST /ask/:id/research`: 지금 답에 `crisis` 가 있으면 `422` + `code:"crisis"`. `research` 는 `null`.
