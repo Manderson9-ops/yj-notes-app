@@ -203,6 +203,13 @@ function* tags(src: string): Generator<Tag> {
   }
 }
 
+/** 인라인 style 로 숨겼는가. style 이 있는데 값을 읽지 못하면 숨긴 것으로 본다. CSS 파일·class 로 숨긴 것은 알 수 없다. */
+function styleHidden(attrs: string): boolean {
+  const style = attrOf(attrs, "style").replace(/\/\*[\s\S]*?\*\//g, "");
+  if (style === "") return /(?:^|\s)style\s*=\s*(?:"[^"]|'[^']|[^\s"'>])/i.test(attrs);
+  return /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(style);
+}
+
 function isHidden(attrs: string): boolean {
   if (/aria-hidden\s*=\s*["']?true/i.test(attrs)) return true;
   return /(?:^|\s)hidden(?=\s|=|\/|$)/i.test(attrs.replace(/"[^"]*"|'[^']*'/g, '""'));
@@ -239,8 +246,8 @@ export function extractParagraphs(html: string): string[] {
   return out;
 }
 
-/** 보이는 마크업만: 주석·script·svg 와 hidden 요소, drop 에 든 이름의 요소를 버린다(태그와 속성은 남긴다). */
-export function visibleHtml(html: string, drop: ReadonlySet<string> = new Set()): string {
+/** 보이는 마크업만: 주석·script·svg 와 hidden·인라인 style 로 숨긴 요소를 버린다(태그와 속성은 남긴다). */
+export function visibleHtml(html: string): string {
   const src = dropRaw(html);
   let out = "";
   let skip: { name: string; depth: number } | null = null;
@@ -256,11 +263,52 @@ export function visibleHtml(html: string, drop: ReadonlySet<string> = new Set())
       }
       continue;
     }
-    const gone = !t.closing && (drop.has(t.name) || isHidden(t.attrs));
+    const gone = !t.closing && (isHidden(t.attrs) || styleHidden(t.attrs));
     if (gone && !selfClosed) skip = { name: t.name, depth: 1 };
     else if (!gone && t.name !== "") out += src.slice(t.start, t.end);
   }
   return skip ? out : out + src.slice(last);
+}
+
+const CHROME_TAGS: ReadonlySet<string> = new Set(["header", "nav", "footer"]);
+/** nav 는 본문 class 에도 흔해 정확히 같을 때만, 나머지는 이름의 한 조각이어도 틀로 본다. */
+const CHROME_WORD = /^nav$|(?:^|[-_])(?:footer|gnb|contentinfo)(?=$|[-_])/i;
+const CONTENT_TAGS: ReadonlySet<string> = new Set(["article", "main"]);
+
+/**
+ * 틀 영역(머리·메뉴·꼬리말)을 뺀다: `header`·`nav`·`footer` 요소와 id·class·role 이 footer·gnb·nav·contentinfo 인 요소.
+ * `article`·`main` 안의 `header` 는 글의 머리라서 남긴다. 닫히지 않은 요소는 어디서 끝나는지 몰라 빼지 않는다.
+ */
+export function withoutChrome(html: string): string {
+  const open = new Map<string, { start: number; chrome: boolean }[]>();
+  const cut: [number, number][] = [];
+  let content = 0;
+  for (const t of tags(html)) {
+    if (t.name === "" || VOID.has(t.name) || t.attrs.trimEnd().endsWith("/")) continue;
+    const stack = open.get(t.name) ?? [];
+    open.set(t.name, stack);
+    if (t.closing) {
+      const from = stack.pop();
+      if (!from) continue;
+      if (CONTENT_TAGS.has(t.name)) content--;
+      if (from.chrome) cut.push([from.start, t.end]);
+      continue;
+    }
+    const words = ["id", "class", "role"].flatMap((n) => attrOf(t.attrs, n).split(/\s+/));
+    const chrome =
+      !["html", "body", "main", "article"].includes(t.name) &&
+      ((CHROME_TAGS.has(t.name) && !(t.name === "header" && content > 0)) ||
+        words.some((w) => CHROME_WORD.test(w.replace(/([a-z])(?=[A-Z])/g, "$1-"))));
+    stack.push({ start: t.start, chrome });
+    if (CONTENT_TAGS.has(t.name)) content++;
+  }
+  let out = "";
+  let at = 0;
+  for (const [start, end] of cut.sort((p, q) => p[0] - q[0])) {
+    if (start >= at) out += `${html.slice(at, start)} `;
+    at = Math.max(at, end);
+  }
+  return out + html.slice(at);
 }
 
 const attrPattern = (name: string): RegExp =>

@@ -36,33 +36,42 @@ def starts_word(phrases: list[str], words: list[str], skip: tuple[str, ...]) -> 
     return False
 
 
+def without_skipped(phrases: list[str], words: list[str], skip: list[str]) -> str:
+    """`skip` 의 말을 어절 시작에서만 지우고 이어 붙인 글. 「낮잠 시간」을 「잠시」로 읽어 지우지 않게 어절마다 본다.
+    더 긴 주제 낱말로 시작하는 어절(「잠시간」)은 그대로 둔다."""
+    out = []
+    for token in re.split(r"[^0-9a-z가-힣]+", " ".join(phrases).lower()):
+        cut = next((s for s in skip if token.startswith(s)), "")
+        if any(len(w) > len(cut) and token.startswith(w) for w in words):
+            cut = ""
+        out.append(token[len(cut) :])
+    return "".join(out)
+
+
+def mentions(name: str, phrases: list[str]) -> bool:
+    """질문·낱말이 이 주제를 말하는가. 기존 주제는 글 어디에서나, 새 주제(strict)는 어절 시작에서만 찾는다."""
+    topic = TOPICS[name]
+    words = [w.replace(" ", "") for w in topic["words"]]
+    skip = topic.get("skip", [])
+    if topic.get("strict"):
+        return starts_word(phrases, words, tuple(skip))
+    text = without_skipped(phrases, words, skip)
+    return any(w in text for w in words)
+
+
 def detect_topics(question: str, domains: list[str], keywords: list[str]) -> list[str]:
     """확장이 준 domains 를 먼저, 부족하면 질문·낱말에서 주제를 알아본다.
 
     기존 주제와 새 주제(strict)를 따로 최대 3개씩 골라, 새 주제가 기존 주제를 밀어내지 않게 한다.
-    기존 주제는 띄어쓰기를 지운 글 어디에서나 낱말을 찾고, `skip` 낱말은 그 주제를 알아볼 때만 지우고 본다
-    (「목소리」가 「소리」로 읽히지 않게). 새 주제는 어절 시작에서만 찾는다(`starts_word`).
+    기존 주제는 띄어쓰기를 지운 글 어디에서나 낱말을 찾고, `skip` 낱말은 그 주제를 알아볼 때만 어절 시작에서
+    지우고 본다(「목소리」가 「소리」로 읽히지 않게). 새 주제는 어절 시작에서만 찾는다(`starts_word`).
     """
     phrases = [question, *keywords]
-    blob = " ".join(phrases).lower().replace(" ", "")
 
     def pick(strict: bool) -> list[str]:
         names = [n for n, t in TOPICS.items() if bool(t.get("strict")) == strict]
         found = [d for d in domains if d in names]
-        for name in names:
-            if name in found:
-                continue
-            words = [w.replace(" ", "") for w in TOPICS[name]["words"]]
-            skip = TOPICS[name].get("skip", [])
-            if strict:
-                hit = starts_word(phrases, words, tuple(skip))
-            else:
-                text = blob
-                for s in skip:
-                    text = text.replace(s, "")
-                hit = any(w in text for w in words)
-            if hit:
-                found.append(name)
+        found += [n for n in names if n not in found and mentions(n, phrases)]
         return found[:3]
 
     return [*pick(False), *pick(True)]

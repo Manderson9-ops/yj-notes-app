@@ -77,7 +77,7 @@ def test_resources_inherited_from_parent() -> None:
     assert run(assemble(objs)) == "가나"
 
 
-def test_unknown_font_and_control_chars_are_dropped() -> None:
+def test_unknown_font_is_dropped_and_control_chars_become_spaces() -> None:
     objs = [
         *font_objs("<0001> <AC00>\n<0002> <0000>"),
         b"<< /Type /Page /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>",
@@ -97,17 +97,90 @@ def test_bad_cmap_entries_are_skipped() -> None:
     assert run(assemble(over + page)) == "나"
 
 
-def test_long_brackets_and_digits_stay_linear() -> None:
-    objs = [
-        *font_objs("<0001> <AC00>"),
-        b"<< /Type /Page /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>",
-        _stream("[" * 200_000 + "1" * 300_000 + " BT /F1 12 Tf <0001> Tj ET"),
-    ]
-    r = subprocess.run(
-        [sys.executable, "-I", str(SCRIPT)],
-        input=assemble(objs),
-        capture_output=True,
-        check=True,
-        timeout=10,
+def one_byte_page(body: str, font: str = "/Encoding /WinAnsiEncoding") -> bytes:
+    return assemble(
+        [
+            f"<< /Type /Font /Subtype /TrueType {font} >>".encode("latin-1"),
+            b"<< /Type /Page /Resources << /Font << /F1 1 0 R >> >> /Contents 3 0 R >>",
+            _stream(f"BT /F1 12 Tf {body} ET"),
+        ]
     )
-    assert r.stdout.decode("utf-8") == "가"
+
+
+def test_winansi_quotes_and_dashes_without_tounicode() -> None:
+    body = "(Don\x92t let your child\x97who is tired\x97cry; \x93ok\x94 \\222) Tj"
+    assert run(one_byte_page(body)) == "Don’t let your child—who is tired—cry; “ok” ’"
+
+
+def test_mac_roman_and_unreadable_bytes_do_not_join_words() -> None:
+    assert run(one_byte_page("(it\xd5s) Tj", "/Encoding /MacRomanEncoding")) == "it’s"
+    indirect = one_byte_page("(it\xd5s) Tj", "/Encoding << /BaseEncoding /MacRomanEncoding >>")
+    assert run(indirect) == "it’s"
+    assert run(one_byte_page("(one\x81two\x01three) Tj")) == "one two three"
+
+
+def test_a_glyph_missing_from_the_table_becomes_a_space() -> None:
+    objs = [
+        *font_objs("<0001> <AC00>\n<0002> <B098>"),
+        b"<< /Type /Page /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>",
+        _stream("BT /F1 12 Tf <000100090002> Tj ET"),
+    ]
+    assert run(assemble(objs)) == "가 나"
+
+
+def test_image_bytes_that_contain_ei_do_not_hide_later_text() -> None:
+    assert run(one_byte_page("(a) Tj BI /W 1 ID \x00EI(\x01 EI (b) Tj")) == "ab"
+
+
+def test_tokens_operators_comments_and_inline_images() -> None:
+    body = (
+        "(a \\( b (c) d) Tj % (comment Tj\n"
+        "[(e) -300 (f) 10 (g)] TJ (h) ' 0 -14 Td (i) Tj "
+        "BI /W 1 ID (\x00 EI (j) Tj"
+    )
+    assert run(one_byte_page(body)) == "a ( b (c) de fg h ij"
+
+
+def run_quickly(data: bytes) -> str:
+    r = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT)], input=data, capture_output=True, check=True, timeout=10
+    )
+    return r.stdout.decode("utf-8")
+
+
+def test_long_brackets_and_digits_stay_linear() -> None:
+    for junk in ["[" * 200_000 + "1" * 300_000, "<" + " " * 300_000, "%" * 300_000 + "\n"]:
+        assert run_quickly(one_byte_page(junk + " /F1 12 Tf (ok) Tj")) == "ok"
+    # 닫히지 않은 괄호 뒤는 버리고 곧바로 끝난다
+    assert run_quickly(one_byte_page("(first) Tj " + "(\\" * 300_000)) == "first"
+
+
+def test_heads_without_endobj_are_cut_at_the_next_head() -> None:
+    page = b"<< /Type /Page /Resources << /Font << /F1 1 0 R >> >> /Contents 3 0 R >>"
+    heads = b"".join(f"{i} 0 obj\n".encode() for i in range(10, 20_010))
+    data = (
+        b"%PDF-1.7\n1 0 obj << /Type /Font >>\n2 0 obj "
+        + page
+        + b"\n3 0 obj "
+        + _stream("BT /F1 12 Tf (cut) Tj ET")
+        + b"\n"
+        + heads
+        + b"x" * 500_000
+    )
+    assert run_quickly(data) == "cut"
+
+
+def test_object_stream_copies_are_bounded() -> None:
+    count = 2000
+    head = " ".join(f"{100 + i} {i % 2 * 1_000_000}" for i in range(count)) + " "
+    data = zlib.compress((head + "x" * 1_000_000).encode("latin-1"))
+    objstm = (
+        f"<< /Type /ObjStm /N {count} /First {len(head)} /Filter /FlateDecode >>\nstream\n".encode()
+        + data
+        + b"\nendstream"
+    )
+    # 위치가 0 과 끝을 오가서 객체 둘에 하나가 통째 복사가 된다: 상한에서 멈춘다
+    r = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT)], input=assemble([objstm]), capture_output=True, timeout=10
+    )
+    assert (r.returncode, r.stdout) == (3, b"")

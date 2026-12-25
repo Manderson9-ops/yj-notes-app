@@ -475,13 +475,20 @@ def strict_rows(
 
 
 def pick_evidence(
-    data_dir: Path, kws: list[str], age: int | None, topics: list[str], expansion: dict | None = None
+    data_dir: Path,
+    kws: list[str],
+    age: int | None,
+    topics: list[str],
+    expansion: dict | None = None,
+    spoken: list[str] | None = None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """지금 고르기(`search_evidence`)의 줄을 두고 주제 표시로 고른 줄을 뒤에 더한다. 보기가 없는 DB 는 지금 고르기만 돈다.
 
     `expansion` 은 질문 풀기가 성공했을 때만 온다(실패하면 None). 덜어 내기는 그때만 한다: 새 주제가 있고
     질문 낱말과 풀기가 모두 공격 행동을 말하지 않았으면(주제·domains·aggression 칸에 없음) 공격 행동 줄을 빼고,
-    새 주제만 있으면 주제가 같은 줄만 싣는다."""
+    새 주제만 있으면 주제가 같은 줄만 싣는다.
+    `spoken` 은 주제를 고를 때 쓴 글이다. 주제 셋에서 잘린 공격 행동도 여기 있으면 말한 것으로 본다. 동의어까지
+    넓힌 `kws` 로는 보지 않는다(근거 DB 사전이 「동물」의 「물」을 「때리기」로 넓힌다)."""
     old = [t for t in topics if not cs.TOPICS[t].get("strict")]
     new = [t for t in topics if cs.TOPICS[t].get("strict")]
     db = data_dir / "evidence" / "ops_master_evidence.db"
@@ -489,6 +496,7 @@ def pick_evidence(
         expansion is not None
         and bool(new)
         and "aggression" not in topics
+        and not cs.mentions("aggression", spoken or [])
         and "aggression" not in expansion.get("domains", [])
         and not str(expansion.get("aggression") or "").strip()
     )
@@ -602,13 +610,14 @@ def build_pack(
     kws, raw = keywords_for(data_dir, question)
     exp_kw = [str(k) for k in exp.get("keywords", [])]
     exp_syn = [str(k) for k in exp.get("synonyms", [])]
+    spoken = [question, *exp_kw, *raw]
     topics = cs.detect_topics(question, [str(d) for d in exp.get("domains", [])], exp_kw + raw)
     texts, _texts_hit = cs.load_texts(run, cache_dir, load_export)
     search = cs.exhaustive_search(texts, raw + exp_kw, kws + exp_syn)
     timing["notesMs"] = round((time.perf_counter() - t1) * 1000)
     t2 = time.perf_counter()
     all_kws = list(dict.fromkeys([*kws, *exp_kw, *exp_syn]))
-    ev, ev_notes = pick_evidence(data_dir, all_kws, age, topics, expansion)
+    ev, ev_notes = pick_evidence(data_dir, all_kws, age, topics, expansion, spoken)
     # 월령을 직접 받았으면 생년월일 대신 그 값에서 뺀다.
     ms_age = milestone_age(age, today or date.today(), birth if age_hint is None else None, gestation_weeks)
     ms_month, ms_items = milestone_lines(data_dir, ms_age, topics)
