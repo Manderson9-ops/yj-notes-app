@@ -126,6 +126,12 @@ npm run ask-worker:uninstall
 5. `npm run ask-worker:install` (`run-worker.vbs` 를 새로 쓰고 작업을 덮은 뒤 한 번 시작한다)
 6. `npm run ask-worker:status` 로 「런처 파일(디스크 기준): 재시작 반복 있음」과 새 pid 를 확인하고, 새 런처로 돌고 있는지는 다음 종료 때 `launcher.log` 줄이 생기는지로 본다(「옛 런처(install 다시 필요)」면 5번을 다시). 로그의 `effort_env` 줄 `rev` 가 방금 받은 커밋 앞 7자와 같은지도 본다.
 
+**T-K2(주제 26개·빈칸 종류 6개)를 배포하고 되돌릴 때**: 서버 먼저, 그다음 워커.
+
+- 서버를 올리면 관리자 화면에 주제 26개가 바로 보인다. 워커를 갱신할 때까지 **새 주제로 주소를 넣지 않는다.** 옛 워커는 그 요청을 집은 응답을 읽지 못해 처리하지 못하고, 리스 만료를 되풀이하다 오류로 끝난다.
+- 워커를 옛 판으로 되돌리기 전에 새 주제·종류의 확인 자료 수를 센다: `SELECT COUNT(*) FROM evidence_found WHERE status='confirmed' AND moved_at IS NULL AND (domain IN ('language','gross_motor','fine_motor','cognition','letters_numbers','peer','emotion','temperament','autonomy','attachment','discipline','family','sibling','habit','lying') OR gap_kind='또래 발달은 어떤가');` 하나라도 있으면 옛 워커는 확인 자료 목록 전체를 거절해 미러가 더는 갱신되지 않는다(기존 미러 파일은 그대로 쓴다).
+- 순서: 워커를 먼저 옛 판으로 돌린다. 그다음 `ask_need`·`ask_research`·`evidence_found` 에서 새 주제·종류가 든 행을 센다. 0이면 앱을 통째로 되돌리고, 0이 아니면 `shared/research-consts.ts` 의 주제·종류 목록과 이름은 남기고 고르기 코드만 되돌린다(옛 이름표에 없는 값은 화면 글이 `undefined` 가 된다).
+
 **워커를 멈추는 법**: 작업을 끝내는 것(`schtasks /End /TN YJ-AskWorker`)과 node 를 끝내는 것(`taskkill /PID <pid> /T /F`)을 **둘 다** 한다. node 만 끝내면 런처가 60초 뒤 다시 띄운다. `npm run ask-worker:uninstall` 은 작업을 끝내고 지운 뒤, 잠금을 쥔(살아 있고 신호가 최근인) 워커 node 도 `taskkill /T /F` 로 끝낸다.
 
 ## 4. 로그와 상태
