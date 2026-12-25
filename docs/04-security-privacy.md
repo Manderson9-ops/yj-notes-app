@@ -81,13 +81,13 @@
 | 고르기·검토: claude 호출 | 받아온 본문·인용·요약(웹 글과 주제) | 도구 없음 |
 
 **검색어 재료의 범위**
-- 주제 영역(`expand.ts` 의 11개 값), 빈칸 종류의 고정 문구, 검사를 통과한 주제 문구(40자 이하). 지시문에는 허용 목록의 기관 이름이 더 들어간다.
+- 주제 영역(`expand.ts` 의 26개 값), 빈칸 종류의 고정 문구 6개, 검사를 통과한 주제 문구(40자 이하). 지시문에는 허용 목록의 기관 이름이 더 들어간다.
 - 가족 질문 원문, 알림장, 근거 묶음, 답, 답의 한계 줄, 워커 토큰, 생년월일은 넣지 않는다.
 - 주제 문구 검사는 아래 하나라도 걸리면 문구 전체를 버린다: 실명 목록(`$DATA_DIR/.guard/denylist.txt`, 읽기만) · 날짜 모양 · 4자리 이상 숫자 · 병명(`checks.ts` 의 병명 정규식과 워커의 병명 목록) · 기관·반 이름(`어린이집`·`유치원`·`학교`·`병원`·`센터`, 「○○반」 모양) · 사람 호칭(`친구`·`선생`·`원장`·`형`·`누나`·`언니`·`오빠`·`동생`, 「○○씨」 모양. 이름이 붙었는지 가리지 않고 낱말이 있으면 버린다). **실명 목록 파일을 읽지 못하거나 쓸 줄이 0개면 주제 문구를 쓰지 않는다**(fail closed). 정규식과 목록은 놓치는 것이 있으므로 이 검사는 보장이 아니다.
 - 모델이 `WebSearch` 도구에 넘긴 검색어를 도구 호출 입력에서 읽어 임시 근거에 적는다(검색 백엔드가 한 번의 도구 호출을 여러 검색으로 나눌 수 있어 검색 엔진에 간 문자열과 같다고는 보장하지 못한다). 서버·저장소·로그로는 보내지 않는다.
 
 **자식 프로세스 환경(네 호출 모두)**
-- 답 호출과 같이 `ASK_WORKER_TOKEN`·API 키 류를 뺀다. 더해 `DATA_DIR`·`YJ_CHILD_BIRTH_DATE`·`CHILD_BIRTH_DATE`·`APP_ORIGIN` 을 빼고, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`·`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 을 넣는다.
+- 답 호출과 같이 `ASK_WORKER_TOKEN`·API 키 류를 뺀다. 더해 `DATA_DIR`·`YJ_CHILD_BIRTH_DATE`·`CHILD_BIRTH_DATE`·`YJ_GESTATION_WEEKS`·`CHILD_GESTATION_WEEKS`·`APP_ORIGIN` 을 빼고, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`·`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 을 넣는다.
 - 셸 없이 직접 띄우고, 작업 폴더는 자료가 없는 `%USERPROFILE%\.yj-ask\work` 이다.
 
 **웹 글이 답 프롬프트에 닿는 경로**
