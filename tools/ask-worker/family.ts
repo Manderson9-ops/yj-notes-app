@@ -141,18 +141,30 @@ export const isPositive = (s: string): boolean => !NEGATIVE.test(s) && POSITIVE.
 
 /** 한 건의 메모·👎 이유에서 잘 안 된 방법과 효과 있던 방법을 뽑는다. */
 export function readOutcomes(item: HistoryItem): { failed: string[]; worked: string[] } {
-  const bad: string[] = [];
-  const good: string[] = [];
+  // 의견은 남길 때 보던 판의 할 일과 견준다(T-K4). 판이 없으면 지금 답, 그 판을 못 찾으면 견주지 않는다.
+  const actionsOf = (version: number | undefined): readonly string[] =>
+    version === undefined || version === item.version
+      ? item.tryNowActions
+      : (item.versions?.find((v) => v.version === version)?.actions ?? []);
+  const bad: { text: string; version: number | undefined }[] = [];
+  const good: { text: string; version: number | undefined }[] = [];
   for (const n of item.notes)
-    (isNegative(n.note) ? bad : isPositive(n.note) ? good : []).push(n.note);
-  for (const v of item.votes) {
-    if (!v.helpful && v.reason !== null && isNegative(v.reason)) bad.push(v.reason);
-  }
-  const pick = (texts: string[]): string[] =>
-    item.tryNowActions.filter((a) => {
-      const ta = tokens(a);
-      return texts.some((t) => overlapCount(ta, tokens(t)) >= 1);
+    (isNegative(n.note) ? bad : isPositive(n.note) ? good : []).push({
+      text: n.note,
+      version: n.version,
     });
+  for (const v of item.votes) {
+    if (!v.helpful && v.reason !== null && isNegative(v.reason))
+      bad.push({ text: v.reason, version: v.version });
+  }
+  const pick = (opinions: typeof bad): string[] => [
+    ...new Set(
+      opinions.flatMap((o) => {
+        const words = tokens(o.text);
+        return actionsOf(o.version).filter((a) => overlapCount(tokens(a), words) >= 1);
+      }),
+    ),
+  ];
   return { failed: pick(bad), worked: pick(good) };
 }
 

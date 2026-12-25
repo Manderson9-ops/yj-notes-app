@@ -23,6 +23,26 @@ export const meSchema = z.object({
 });
 export type ResearchMe = z.infer<typeof meSchema>;
 
+/** GET /api/ask/:id 의 `find`(동시에 찾기, T-K4). 문구는 서버가 만든다. */
+export const findBlockSchema = z.object({
+  status: z.enum(["searching", "found", "none", "deferred", "failed"]),
+  line: z.string(),
+  missing: z.string().nullable(),
+  links: z.array(
+    z.object({
+      url: z.string(),
+      title: z.string(),
+      org: z.string(),
+      host: z.string(),
+      tag: z.string(),
+    }),
+  ),
+  places: z.string().nullable(),
+  ask: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type FindBlock = z.infer<typeof findBlockSchema>;
+
 export const researchBlockSchema = z.object({
   request: z
     .object({

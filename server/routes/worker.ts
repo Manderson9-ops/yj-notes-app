@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../app";
 import { touchWorkerSeen } from "../ask/seen";
-import { LEASE_MS, MAX_ATTEMPTS, WORKER_ACTIVE, collectStrings } from "../ask/turns";
+import { LEASE_MS, MAX_ATTEMPTS, WORKER_ACTIVE, collectStrings, parseCard } from "../ask/turns";
 import { bearerMatches } from "../auth/worker";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { SyncFinishSchema, SyncStartSchema } from "../../shared/sync-schema";
@@ -14,6 +14,7 @@ import {
   turnClaimResponse,
 } from "./worker-turn";
 import { registerWorkerFeedbackRoutes } from "./worker-feedback";
+import { registerWorkerFindRoutes } from "./worker-find";
 import { registerWorkerResearchRoutes } from "./worker-research";
 import { SYNC_RETENTION_MS } from "../lib/sync-state";
 import { hasForbiddenWord } from "../../shared/ask-forbidden";
@@ -52,6 +53,7 @@ workerRoutes.use("/api/worker/*", async (c, next) => {
 registerWorkerTurnRoutes(workerRoutes);
 registerWorkerFeedbackRoutes(workerRoutes);
 registerWorkerResearchRoutes(workerRoutes);
+registerWorkerFindRoutes(workerRoutes);
 
 async function readJson(req: Request): Promise<unknown> {
   try {
@@ -242,7 +244,9 @@ workerRoutes.get("/api/worker/ask/history", async (c) => {
     }>();
   const votes = await db
     .prepare(
-      `SELECT question_id, by, helpful, reason, updated_at FROM ask_vote WHERE question_id IN (${base}) ORDER BY updated_at`,
+      `SELECT v.question_id, v.by, v.helpful, v.reason, v.updated_at, o.version FROM ask_vote v
+       LEFT JOIN ask_opinion_version o ON o.question_id = v.question_id AND o.kind = 'vote' AND o.by = v.by AND o.note_id = 0
+       WHERE v.question_id IN (${base}) ORDER BY v.updated_at`,
     )
     .bind(limit)
     .all<{
@@ -251,14 +255,28 @@ workerRoutes.get("/api/worker/ask/history", async (c) => {
       helpful: number;
       reason: string | null;
       updated_at: string;
+      version: number | null;
     }>();
   const notes = await db
     .prepare(
-      `SELECT question_id, by, note, created_at FROM ask_feedback
-       WHERE note IS NOT NULL AND question_id IN (${base}) ORDER BY id`,
+      `SELECT f.question_id, f.by, f.note, f.created_at, o.version FROM ask_feedback f
+       LEFT JOIN ask_opinion_version o ON o.question_id = f.question_id AND o.kind = 'note' AND o.by = f.by AND o.note_id = f.id
+       WHERE f.note IS NOT NULL AND f.question_id IN (${base}) ORDER BY f.id`,
     )
     .bind(limit)
-    .all<{ question_id: number; by: string; note: string; created_at: string }>();
+    .all<{
+      question_id: number;
+      by: string;
+      note: string;
+      created_at: string;
+      version: number | null;
+    }>();
+  const past = await db
+    .prepare(
+      `SELECT question_id, version, answer_json FROM ask_answer_history WHERE question_id IN (${base}) ORDER BY version`,
+    )
+    .bind(limit)
+    .all<{ question_id: number; version: number; answer_json: string }>();
 
   const items: HistoryItem[] = [];
   for (const r of qs.results) {
@@ -269,6 +287,23 @@ workerRoutes.get("/api/worker/ask/history", async (c) => {
       parsed = null;
     }
     if (!parsed?.success) continue;
+    // 지금 판 = 이력의 마지막 번호 + 1. 다시 답한 적이 없으면 판을 싣지 않는다(모두 지금 답에 대한 의견)
+    const current =
+      Math.max(0, ...past.results.filter((h) => h.question_id === r.id).map((h) => h.version)) + 1;
+    const versionOf = (v: number | null) => (current === 1 || v === null ? {} : { version: v });
+    // 의견이 가리키는 옛 판의 할 일만 싣는다(읽지 못하는 판은 뺀다)
+    const wanted = new Set(
+      [...votes.results, ...notes.results]
+        .filter((o) => o.question_id === r.id && o.version !== null)
+        .map((o) => o.version),
+    );
+    const versions = past.results
+      .filter((h) => h.question_id === r.id && wanted.has(h.version))
+      .flatMap((h) => {
+        const old = parseCard(h.answer_json);
+        return old ? [{ version: h.version, actions: old.tryNow.map((t) => t.action) }] : [];
+      })
+      .slice(-5);
     const item: HistoryItem = {
       id: r.id,
       body: r.body,
@@ -284,11 +319,19 @@ workerRoutes.get("/api/worker/ask/history", async (c) => {
           helpful: v.helpful === 1,
           reason: v.reason,
           updatedAt: v.updated_at,
+          ...versionOf(v.version),
         })),
       notes: notes.results
         .filter((n) => n.question_id === r.id)
         .slice(-10)
-        .map((n) => ({ by: n.by, note: n.note, createdAt: n.created_at })),
+        .map((n) => ({
+          by: n.by,
+          note: n.note,
+          createdAt: n.created_at,
+          ...versionOf(n.version),
+        })),
+      ...(current === 1 ? {} : { version: current }),
+      ...(versions.length > 0 ? { versions } : {}),
     };
     items.push(HistoryItemSchema.parse(item));
   }
