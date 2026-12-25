@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
-import { detectCrisis, isCrisisOnly } from "../ask/crisis";
+import { detectCrisis, isClearCrisis, isCrisisOnly, isUnclearOnly } from "../ask/crisis";
 import { instantResults } from "../ask/instant";
 import { detectRedFlag } from "../ask/redflags";
 import { workerOnline } from "../ask/seen";
@@ -126,8 +126,8 @@ askRoutes.post("/api/ask", async (c) => {
 
   // 위급 판정을 레이트리밋보다 먼저: 대화로 한도를 쓴 가족의 위급 글이 429 로 막히지 않게 한다.
   const red = detectRedFlag(text).redFlag ? 1 : 0;
-  // 부모 위기 글도 연락처가 먼저라 한도를 건너뛴다(T-K1)
-  const crisis = detectCrisis(text).kinds.length > 0;
+  // 뚜렷한 부모 위기 글도 연락처가 먼저라 한도를 건너뛴다(T-K1). 애매함만 걸린 글은 보통 한도다
+  const crisis = isClearCrisis(text);
   if (red === 0 && !crisis && (await rateLimited(db, askedBy, nowMs))) return tooMany();
   const newId = await insertQuestion(db, askedBy, text, red, nowIso, null);
   const instant = await instantResults(db, text);
@@ -230,6 +230,11 @@ function wordsCrisis(body: string): CrisisKind[] | null {
   return kinds.length > 0 ? kinds : null;
 }
 
+/** 답이 있을 때: 답에 붙은 판정, 없으면 글이 애매한 경우의 안내만 답 위에 남긴다(답에는 저장하지 않는다). */
+function answeredCrisis(attached: CrisisKind[] | undefined, body: string): CrisisKind[] | null {
+  return attached ?? (isUnclearOnly(body) ? ["unclear"] : null);
+}
+
 /** 단계를 숨기는 답(행동 질문 아님·위기 안내). */
 const hidesLevel = (kind: string): boolean => kind !== "behavior";
 
@@ -248,8 +253,8 @@ function turnView(r: TurnRow) {
     redFlag: r.red_flag === 1,
     status: r.status,
     reply,
-    // 짧은 답이 있으면 그 답의 판정, 없으면 후속 글의 낱말(T-K1)
-    crisis: reply ? (reply.crisis ?? null) : wordsCrisis(r.body),
+    // 짧은 답이 있으면 그 답의 판정(없으면 애매함만), 답이 없으면 후속 글의 낱말(T-K1)
+    crisis: reply ? answeredCrisis(reply.crisis, r.body) : wordsCrisis(r.body),
     reviewScore: r.review_score,
     cardStatus: r.card_status,
     cardNote: note,
@@ -353,8 +358,8 @@ askRoutes.get("/api/ask/:id", async (c) => {
     (r) => ACTIVE_TURN_STATUSES.has(r.status) || r.card_status === "pending",
   );
   const online = await workerOnline(db, c.get("deps").now());
-  // 지금 답이 있으면 그 답의 판정, 없으면(대기·실패·못 읽음) 질문 글의 낱말(T-K1)
-  const crisis = answer ? currentCrisis : wordsCrisis(q.body);
+  // 지금 답이 있으면 그 답의 판정(없으면 애매함만), 답이 없으면(대기·실패·못 읽음) 질문 글의 낱말(T-K1)
+  const crisis = answer ? answeredCrisis(currentCrisis ?? undefined, q.body) : wordsCrisis(q.body);
   const redTurns = turns.filter((t) => t.redFlag);
   const redRules = [
     ...(q.red_flag === 1 ? detectRedFlag(q.body).rules : []),

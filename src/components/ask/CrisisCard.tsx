@@ -4,12 +4,13 @@ import { Notice } from "../Notice";
 
 /**
  * 부모 위기 안내 카드(T-K1, docs/11 §3-12): 진지한 영역(장식·모션 끔) + 안내 줄 + 전화 단추.
- * 답이 오기 전에도, 집 PC 가 꺼져 있어도 먼저 보인다.
+ * 답이 오기 전에도, 집 PC 가 꺼져 있어도 먼저 보인다. 애매함(unclear)뿐이면 경고색 없이 차분한 한 줄이다.
  */
 export function CrisisCard({ kinds }: { kinds: readonly CrisisKind[] }) {
+  const calm = kinds.every((k) => k === "unclear");
   return (
     <div data-tone="serious" className="ask-crisis" data-fb="common.crisis">
-      <Notice tone="alert">
+      <Notice tone={calm ? "info" : "alert"}>
         {linesFor(kinds).map((line) => (
           <strong key={line} className="ask-crisis-line">
             {line}
@@ -45,13 +46,10 @@ export function CallLine() {
         급할 때 <Tel n="119" />
       </span>{" "}
       <span className="ask-callline-item">
-        · 학대 신고 <Tel n="112" />
+        학대 신고 <Tel n="112" />
       </span>{" "}
       <span className="ask-callline-item">
-        · 마음이 힘들 때 <Tel n="109" />,{" "}
-      </span>
-      <span className="ask-callline-item">
-        <Tel n="1577-0199" />
+        마음이 힘들 때 <Tel n="109" /> <Tel n="1577-0199" />
       </span>
     </p>
   );

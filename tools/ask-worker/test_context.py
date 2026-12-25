@@ -536,6 +536,8 @@ def test_detect_topics_skip_words_and_two_groups():
     assert "sleep" not in cs.detect_topics("말을 할 때 문장이 짧고 잠깐 멈춰요", [], [])
     assert "fear" not in cs.detect_topics("친구와 즐겁게 어울리지 못해요", [], [])
     assert cs.detect_topics("말이 늦고 목소리가 작아요", [], []) == ["language"]
+    for question in ("말이 느린 것 같아요", "아직 말을 잘 안 해요"):
+        assert cs.detect_topics(question, [], []) == ["language"]
     many = cs.detect_topics("밥 잠 떼 무서워 친구 가위 숫자 동생", [], [])
     assert many[:3] == ["feeding", "sleep", "tantrum"]
     assert many[3:] == ["fine_motor", "letters_numbers", "peer"]
