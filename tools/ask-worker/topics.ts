@@ -11,6 +11,12 @@ export interface Topic {
   guide: [string, string[] | null][];
   dbwords?: string[];
   note: string;
+  /** 새 주제: 주제가 같은 줄만 싣고, 근거 대조(refDomain)에는 쓰지 않는다. */
+  strict?: boolean;
+  /** 주제를 알아볼 때만 글에서 지우고 보는 말. */
+  skip?: string[];
+  /** 규준 칸이 비어 있어 나이가 맞는 규준을 뒤에 더하는 주제. */
+  normExtra?: boolean;
 }
 
 export const TOPICS_FILE = join(dirname(fileURLToPath(import.meta.url)), "topics.json");
@@ -19,6 +25,7 @@ export const TOPICS = JSON.parse(readFileSync(TOPICS_FILE, "utf8")) as Record<st
 /** 근거 ref 가 속한 주제(INT·NORM 접두어, 주제 가이드 파일). 모르면 null. */
 export function refDomain(ref: string): string | null {
   for (const [name, t] of Object.entries(TOPICS)) {
+    if (t.strict) continue;
     if ([...t.int, ...t.norm].some((p) => ref.startsWith(p))) return name;
     if (t.guide.some(([prefix]) => ref.startsWith(`guide:${prefix}`))) return name;
   }

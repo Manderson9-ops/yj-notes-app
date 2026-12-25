@@ -25,7 +25,7 @@ import sqlite3
 import sys
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import context_search as cs
@@ -36,12 +36,17 @@ MAX_TOKENS = 16_000
 SUMMARY_TOKENS = 6_000
 NOTE_EXCERPTS = 8
 EVIDENCE_ROWS = 8
+EXTRA_ROWS = 4  # 기존 주제의 8행 뒤에 주제 표시로 더하는 줄
+CDC_MAX_AGE = 72  # 이 월령부터는 이정표 구역을 싣지 않는다
+FULL_TERM_WEEKS = 40
+EARLY_WEEKS_MAX = 36  # 태어난 주수가 이 값 이하일 때만 이정표 나이를 어리게 본다
 AGE_EDGE = 2  # 다음 연령대 시작 2개월 전부터 이웃 규준을 함께 본다(상한 이후에는 쓰지 않는다)
 INTERNAL_BRACKET_NOTE = (
     "[내부 규칙 — 가족에게 보이는 글에 쓰지 않아요] 월령이 다음 연령대 직전이라 규준이 둘 들어 있어요. "
     "판단은 더 보수적인(더 일찍 확인을 권하는) 쪽을 따르되, 이 규칙과 경계 이야기는 summary·levelReason·limits 어디에도 적지 않아요."
 )
 GUIDE_SECTIONS = 3
+SUMMARY_VERSION = 2  # 아이 요약 캐시 모양. 올리면 옛 캐시를 다시 만든다
 RECENT_DAYS = 30
 
 FALLBACK_SYNONYMS: dict[str, list[str]] = {
@@ -178,7 +183,7 @@ def build_child_summary(run_dir: Path, budget: int = SUMMARY_TOKENS) -> dict:
     for eid, mko, n, last in _rows(
         conn,
         "SELECT o.evidence_id, m.milestone_ko, COUNT(*) AS n, MAX(o.date) FROM observation o "
-        "LEFT JOIN milestone m ON m.evidence_id = o.evidence_id GROUP BY o.evidence_id ORDER BY n DESC, MAX(o.date) DESC LIMIT 8",
+        "LEFT JOIN milestone m ON m.evidence_id = o.evidence_id WHERE o.subject_near = 1 GROUP BY o.evidence_id ORDER BY n DESC, MAX(o.date) DESC LIMIT 8",
     ):
         refs.append(str(eid))
         obs.append(f"- [ref: {eid}] {clip(mko or '', 60)} (알림장 관측 {n}건, 최근 {last})")
@@ -198,7 +203,7 @@ def build_child_summary(run_dir: Path, budget: int = SUMMARY_TOKENS) -> dict:
     while est_tokens(text) > budget and recent_lines:
         recent_lines.pop()  # 가장 오래된 날부터 줄인다
         text = render(recent_lines)
-    return {"text": text, "refs": refs, "ageMonths": age, "latestNote": latest}
+    return {"v": SUMMARY_VERSION, "text": text, "refs": refs, "ageMonths": age, "latestNote": latest}
 
 
 def months_between(start: date, end: date) -> int:
@@ -226,11 +231,31 @@ def current_age(summary: dict, today: date, birth: date | None = None) -> tuple[
     return None, ""
 
 
+def parse_weeks(text: str | None) -> int | None:
+    """태어난 주수(22~42 정수). 그 밖은 없는 것으로 본다."""
+    s = (text or "").strip()
+    if not re.fullmatch(r"[0-9]{2}", s):
+        return None
+    return int(s) if 22 <= int(s) <= 42 else None
+
+
+def milestone_age(age: int | None, today: date, birth: date | None, weeks: int | None) -> int | None:
+    """이정표를 고를 때만 쓰는 나이. 일찍 태어났으면(36주 이하) 40주에서 모자란 만큼 어리게 본다."""
+    if age is None or weeks is None or weeks > EARLY_WEEKS_MAX:
+        return age
+    early_days = (FULL_TERM_WEEKS - weeks) * 7
+    if birth is not None and birth <= today:
+        return months_between(birth + timedelta(days=early_days), today)
+    return max(0, age - round(early_days / 30.44))
+
+
 def child_summary(run_dir: Path, cache_dir: Path) -> tuple[dict, bool]:
     cache = cache_dir / f"child-{run_dir.name}.json"
     if cache.exists():
         try:
-            return json.loads(cache.read_text("utf-8")), True
+            cached = json.loads(cache.read_text("utf-8"))
+            if isinstance(cached, dict) and cached.get("v") == SUMMARY_VERSION:
+                return cached, True
         except (OSError, ValueError):
             pass
     summary = build_child_summary(run_dir)
@@ -259,6 +284,21 @@ def norm_band(age: int | None, amin: int, amax: int, has_next: bool) -> str | No
     if amin - AGE_EDGE <= age < amin:
         return "upcoming"
     return None
+
+
+def iv_text(r: tuple) -> str:
+    return (
+        f"실천({r[3]}, 등급 {r[5]}, {r[1]}) 대상 {clip(r[2], 40)} / 방법 {clip(r[4], 280)}"
+        f" / 한계 {clip(r[6], 140)} / 금기 {clip(r[7], 140)}"
+    )
+
+
+def nm_text(r: tuple) -> str:
+    return f"월령 규준({r[1]}, {r[2]}~{r[3]}개월) 흔한 모습 {clip(r[4], 200)} / 상담 신호 {clip(r[5], 160)}"
+
+
+def cl_text(r: tuple) -> str:
+    return f"연구 주장(등급 {r[3]}, {r[1]}) {clip(r[2], 240)} / 말할 수 없는 것 {clip(r[4], 200)}"
 
 
 def search_evidence(
@@ -295,10 +335,7 @@ def search_evidence(
             )
             by_topic = bool(int_prefix) and str(iid).startswith(int_prefix)
             if s or by_topic:
-                txt = (
-                    f"실천({atype}, 등급 {grade}, {dom}) 대상 {clip(target, 40)} / 방법 {clip(proto, 280)}"
-                    f" / 한계 {clip(lim, 140)} / 금기 {clip(contra, 140)}"
-                )
+                txt = iv_text((iid, dom, target, atype, proto, grade, lim, contra))
                 ivs.append((s + (1000 if by_topic else 0), str(iid), txt, str(dom)))
         norm_rows = _rows(
             conn,
@@ -316,7 +353,7 @@ def search_evidence(
             s = sum(1 for k in lows if k in blob)
             by_topic = bool(norm_prefix) and str(nid).startswith(norm_prefix)
             if s or by_topic:
-                txt = f"월령 규준({dom}, {amin}~{amax}개월) 흔한 모습 {clip(typ, 200)} / 상담 신호 {clip(warn, 160)}"
+                txt = nm_text((nid, dom, amin, amax, typ, warn))
                 nms.append((s + (1000 if by_topic else 0), str(nid), txt, str(dom), amin, amax, band))
         cls: list[tuple[int, str, str]] = []
         for cid, dom, claim, grade, nl in _rows(
@@ -325,7 +362,7 @@ def search_evidence(
             blob = f"{dom} {claim}".lower()
             s = sum(1 for k in lows if k in blob)
             if s:
-                txt = f"연구 주장(등급 {grade}, {dom}) {clip(claim, 240)} / 말할 수 없는 것 {clip(nl, 200)}"
+                txt = cl_text((cid, dom, claim, grade, nl))
                 cls.append((s, str(cid), txt))
     finally:
         conn.close()
@@ -370,6 +407,158 @@ def search_evidence(
     return picked[:limit], notes
 
 
+def knowledge_topics(conn: sqlite3.Connection) -> dict[str, str]:
+    """원래 번호 → 주제. 옛 DB(보기가 없음)면 빈 사전이라 지금 길로만 고른다."""
+    rows = _rows(conn, "SELECT item_id, topic FROM v_knowledge")
+    return {str(i).split("#")[0]: str(t) for i, t in rows}
+
+
+def norm_bands(conn: sqlite3.Connection, age: int | None) -> dict[str, str]:
+    """지금 월령에 쓰는 규준의 번호 → in·upcoming."""
+    rows = _rows(conn, "SELECT norm_id, domain_ko, age_min_months, age_max_months FROM v_age_norms")
+    starts = {(str(r[1]), r[2]) for r in rows}
+    out: dict[str, str] = {}
+    for nid, dom, amin, amax in rows:
+        band = norm_band(age, amin, amax, (str(dom), amax) in starts)
+        if band:
+            out[str(nid)] = band
+    return out
+
+
+def with_bracket_note(bands: dict[str, str], rows: list[tuple[str, str]], notes: list[str]) -> list[str]:
+    """최종 목록에 in 과 upcoming 규준이 함께 있으면 내부 규칙을 한 번 붙인다."""
+    if INTERNAL_BRACKET_NOTE in notes or not {"in", "upcoming"} <= {bands.get(r) for r, _t in rows}:
+        return notes
+    return [*notes, INTERNAL_BRACKET_NOTE]
+
+
+def strict_rows(
+    conn: sqlite3.Connection,
+    topic_of: dict[str, str],
+    kws: list[str],
+    age: int | None,
+    topics: list[str],
+    limit: int,
+) -> list[tuple[str, str]]:
+    """주제가 같은 줄만: 실천 4 · 규준 2 · 연구 주장 2 를 먼저, 모자라면 남은 순서로(연구 주장은 4까지)."""
+    lows = [k.lower() for k in kws]
+    ivs: list[tuple] = []
+    nms: list[tuple] = []
+    cls: list[tuple] = []
+    for r in _rows(
+        conn,
+        "SELECT intervention_id, domain_ko, target_behavior, action_type, protocol_ko, grade, limitations, contraindications FROM v_behavior_guide",
+    ):
+        if topic_of.get(str(r[0])) in topics:
+            s = sum(
+                10 * (k in (r[2] or "").lower())
+                + 5 * (k in (r[4] or "").lower())
+                + 3 * (k in (r[7] or "").lower())
+                for k in lows
+            )
+            ivs.append((-s, str(r[0]), iv_text(r)))
+    bands = norm_bands(conn, age)
+    for r in _rows(
+        conn,
+        "SELECT norm_id, domain_ko, age_min_months, age_max_months, typical_behavior_ko, warning_sign_ko FROM v_age_norms",
+    ):
+        if topic_of.get(str(r[0])) in topics and str(r[0]) in bands:
+            s = sum(k in f"{r[1]} {r[4]} {r[5]}".lower() for k in lows)
+            far = abs((r[2] + r[3]) / 2 - age) if age is not None else 0
+            nms.append((-s, far, str(r[0]), nm_text(r)))
+    for r in _rows(conn, "SELECT claim_id, domain, claim_ko, evidence_grade, not_licensed_ko FROM claims"):
+        if topic_of.get(str(r[0])) in topics:
+            s = sum(k in f"{r[1]} {r[2]}".lower() for k in lows)
+            cls.append((-s, str(r[0]), cl_text(r)))
+    iv, nm, cl = ([(row[-2], row[-1]) for row in sorted(x)] for x in (ivs, nms, cls))
+    return [*iv[:4], *nm[:2], *cl[:2], *iv[4:], *nm[2:], *cl[2:4]][:limit]
+
+
+def pick_evidence(
+    data_dir: Path,
+    kws: list[str],
+    age: int | None,
+    topics: list[str],
+    expansion: dict | None = None,
+    spoken: list[str] | None = None,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """지금 고르기(`search_evidence`)의 줄을 두고 주제 표시로 고른 줄을 뒤에 더한다. 보기가 없는 DB 는 지금 고르기만 돈다.
+
+    `expansion` 은 질문 풀기가 성공했을 때만 온다(실패하면 None). 덜어 내기는 그때만 한다: 새 주제가 있고
+    질문 낱말과 풀기가 모두 공격 행동을 말하지 않았으면(주제·domains·aggression 칸에 없음) 공격 행동 줄을 빼고,
+    새 주제만 있으면 주제가 같은 줄만 싣는다.
+    `spoken` 은 주제를 고를 때 쓴 글이다. 주제 셋에서 잘린 공격 행동도 여기 있으면 말한 것으로 본다. 동의어까지
+    넓힌 `kws` 로는 보지 않는다(근거 DB 사전이 「동물」의 「물」을 「때리기」로 넓힌다)."""
+    old = [t for t in topics if not cs.TOPICS[t].get("strict")]
+    new = [t for t in topics if cs.TOPICS[t].get("strict")]
+    db = data_dir / "evidence" / "ops_master_evidence.db"
+    narrow = (
+        expansion is not None
+        and bool(new)
+        and "aggression" not in topics
+        and not cs.mentions("aggression", spoken or [])
+        and "aggression" not in expansion.get("domains", [])
+        and not str(expansion.get("aggression") or "").strip()
+    )
+    topic_of: dict[str, str] = {}
+    bands: dict[str, str] = {}
+    extra: list[tuple[str, str]] = []
+    if db.exists():
+        conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            topic_of = knowledge_topics(conn)
+            if topic_of:
+                bands = norm_bands(conn, age)
+            if topic_of and narrow and not old:
+                rows = strict_rows(conn, topic_of, kws, age, new, EVIDENCE_ROWS)
+                return rows, with_bracket_note(bands, rows, [])
+            if topic_of:
+                linked = [t for t in old if cs.TOPICS[t].get("normExtra")]
+                norms = strict_rows(conn, topic_of, kws, age, linked, 99)
+                extra = [r for r in norms if r[0].startswith("NORM-")][:2]
+                extra += strict_rows(conn, topic_of, kws, age, new, EVIDENCE_ROWS)
+        finally:
+            conn.close()
+    ev, notes = search_evidence(data_dir, kws, age, old)
+    have = {r for r, _ in ev}
+    rows = ev + [r for r in extra if r[0] not in have][:EXTRA_ROWS]
+    if narrow:
+        rows = [r for r in rows if topic_of.get(r[0]) != "aggression"]
+    return rows, with_bracket_note(bands, rows, notes)
+
+
+def milestone_lines(data_dir: Path, age: int | None, topics: list[str]) -> tuple[int, list[tuple[str, str]]]:
+    """(점검표 월령, (ref, 글) 목록). 나이 이하에서 가장 큰 CDC 점검표의 고른 주제 항목.
+    그 점검표에 없고 다른 점검표에 있는 주제는 ref 없는 한 줄로 알린다."""
+    db = data_dir / "evidence" / "ops_master_evidence.db"
+    if age is None or age >= CDC_MAX_AGE or not topics or not db.exists():
+        return 0, []
+    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = _rows(
+            conn,
+            "SELECT item_id, topic, age_min, say FROM v_knowledge "
+            "WHERE kind = '이정표' AND source_id = 'CDC' ORDER BY age_min, item_id",
+        )
+    finally:
+        conn.close()
+    ages = [a for _i, _t, a, _s in rows if a <= age]
+    if not ages:
+        return 0, []
+    month = max(ages)
+    out: list[tuple[str, str]] = []
+    for topic in topics:
+        label = cs.TOPICS[topic]["label"]
+        here = [(str(i), f"{label} · {clip(s, 120)}") for i, t, a, s in rows if t == topic and a == month]
+        other = sorted({a for _i, t, a, _s in rows if t == topic})
+        if here:
+            out += here
+        elif other:
+            near = min(other, key=lambda a: (abs(a - month), a))
+            out.append(("", f"- {label}: {month}개월 점검표에는 없음({near}개월 점검표에 있음)"))
+    return month, out
+
+
 def search_guide(data_dir: Path, kws: list[str], limit: int = GUIDE_SECTIONS) -> list[tuple[str, str]]:
     root = data_dir / "guide"
     if not root.is_dir() or not kws:
@@ -400,6 +589,7 @@ def build_pack(
     today: date | None = None,
     birth: date | None = None,
     expansion: dict | None = None,
+    gestation_weeks: int | None = None,
 ) -> dict:
     t0 = time.perf_counter()
     timing: dict[str, int] = {}
@@ -420,13 +610,17 @@ def build_pack(
     kws, raw = keywords_for(data_dir, question)
     exp_kw = [str(k) for k in exp.get("keywords", [])]
     exp_syn = [str(k) for k in exp.get("synonyms", [])]
+    spoken = [question, *exp_kw, *raw]
     topics = cs.detect_topics(question, [str(d) for d in exp.get("domains", [])], exp_kw + raw)
     texts, _texts_hit = cs.load_texts(run, cache_dir, load_export)
     search = cs.exhaustive_search(texts, raw + exp_kw, kws + exp_syn)
     timing["notesMs"] = round((time.perf_counter() - t1) * 1000)
     t2 = time.perf_counter()
     all_kws = list(dict.fromkeys([*kws, *exp_kw, *exp_syn]))
-    ev, ev_notes = search_evidence(data_dir, all_kws, age, topics)
+    ev, ev_notes = pick_evidence(data_dir, all_kws, age, topics, expansion, spoken)
+    # 월령을 직접 받았으면 생년월일 대신 그 값에서 뺀다.
+    ms_age = milestone_age(age, today or date.today(), birth if age_hint is None else None, gestation_weeks)
+    ms_month, ms_items = milestone_lines(data_dir, ms_age, topics)
     guide_root = data_dir / "guide"
     guide: list[tuple[str, str]] = []
     topic_notes: list[str] = []
@@ -483,6 +677,17 @@ def build_pack(
 
     ev_part = lines_for("## B-2. 행동 근거 DB (실천 프로토콜 먼저)", ev, ev_notes)
     guide_part = lines_for("## B-3. 가이드 절", guide, topic_notes)
+    ms_part = (
+        lines_for(
+            f"## B-4. 이정표({ms_month}개월 점검표)",
+            ms_items,
+            [
+                "(CDC 점검표의 관찰 힌트예요. 선별이나 판정이 아니고, 기록에 없다는 것은 못 한다는 뜻이 아니에요)"
+            ],
+        )
+        if ms_items
+        else []
+    )
     srch = cs.render_search_section(search)
     search_part: list[tuple[str, str]] = [("", "## B-1. 키워드 전수 검색"), ("", srch[0][1])]
     search_part += [(r, f"- [ref: {r}] {txt}") for r, txt in srch[1:]]
@@ -493,7 +698,16 @@ def build_pack(
     # 예산: 넘으면 전수 검색 발췌(뒤쪽 낮은 순위) → 가이드 → 근거 DB 순으로 뒤에서부터 덜어 낸다(각 구역 머리말은 남긴다).
     def total_text() -> str:
         return "\n".join(
-            [head, a_text, sev_text, fact_text, render(search_part), render(ev_part), render(guide_part)]
+            [
+                head,
+                a_text,
+                sev_text,
+                fact_text,
+                render(search_part),
+                render(ev_part),
+                render(ms_part),
+                render(guide_part),
+            ]
         )
 
     min_keep = {id(search_part): 2, id(ev_part): 1, id(guide_part): 1}
@@ -504,7 +718,7 @@ def build_pack(
                 break
         else:
             break
-    for sec in (ev_part, guide_part, search_part):
+    for sec in (ev_part, ms_part, guide_part, search_part):
         refs.extend(r for r, _t in sec if r)
     if dinner:
         refs.append(dinner[0])
@@ -517,6 +731,8 @@ def build_pack(
     ]
     if any(r for r, _t in ev_part):
         parts.append(render(ev_part))
+    if ms_part:
+        parts.append(render(ms_part))
     if any(r for r, _t in guide_part):
         parts.append(render(guide_part))
     pack = "\n".join(parts)
@@ -556,6 +772,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-tokens", type=int, default=MAX_TOKENS)
     # 생년월일(YYYY-MM-DD, 선택): 있으면 월령을 이것으로 계산한다. 없으면 가장 최근 알림장 월령에서 계산한다.
     ap.add_argument("--birth-date", default=os.environ.get("YJ_CHILD_BIRTH_DATE", ""))
+    # 태어난 주수(22~42, 선택): 이정표 나이에만 쓴다. 값은 로그에 남기지 않는다.
+    ap.add_argument("--gestation-weeks", default=os.environ.get("YJ_GESTATION_WEEKS", ""))
     ap.add_argument("--today", default=os.environ.get("YJ_TODAY", ""))  # 시험용(YYYY-MM-DD)
     args = ap.parse_args(argv)
     try:
@@ -574,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
             parse_date(args.today),
             parse_date(args.birth_date),
             req.get("expansion") if isinstance(req.get("expansion"), dict) else None,
+            parse_weeks(args.gestation_weeks),
         )
     except LookupError:
         print(json.dumps({"error": "no_export"}))

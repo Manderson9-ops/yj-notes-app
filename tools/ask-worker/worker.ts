@@ -261,6 +261,7 @@ export function makePipelineDeps(
           cacheDir: pack.cacheDir,
           ...(pack.ingestRoot ? { ingestRoot: pack.ingestRoot } : {}),
           ...(cfg.birthDate ? { birthDate: cfg.birthDate } : {}),
+          ...(cfg.gestationWeeks ? { gestationWeeks: cfg.gestationWeeks } : {}),
         },
         question,
         signal,

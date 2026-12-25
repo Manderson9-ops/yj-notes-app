@@ -341,8 +341,8 @@ CREATE TABLE ask_research (
   question_id INTEGER,                       -- 가족 요청이면 질문 번호. 관리자가 주소로 넣은 건(source='admin')은 NULL
   source TEXT NOT NULL CHECK (source IN ('family','admin')),
   device_tag TEXT NOT NULL CHECK (length(device_tag) = 12),   -- 요청한 기기의 표시값(서버가 쿠키에서 만든다, 화면이 보낸 값 아님)
-  domain TEXT CHECK (domain IS NULL OR length(domain) BETWEEN 1 AND 24),     -- 주제 영역(11개 값, zod 가 검사). 가족 요청은 워커가 정하고, 주소 넣기는 관리자가 고른다
-  gap_kind TEXT CHECK (gap_kind IS NULL OR length(gap_kind) BETWEEN 1 AND 40),   -- 빈칸 종류(고정 문구 5개, zod 가 검사). 워커가 정한다
+  domain TEXT CHECK (domain IS NULL OR length(domain) BETWEEN 1 AND 24),     -- 주제 영역(26개 값, zod 가 검사). 가족 요청은 워커가 정하고, 주소 넣기는 관리자가 고른다
+  gap_kind TEXT CHECK (gap_kind IS NULL OR length(gap_kind) BETWEEN 1 AND 40),   -- 빈칸 종류(고정 문구 6개, zod 가 검사). 워커가 정한다
   source_url TEXT CHECK (source_url IS NULL OR length(source_url) BETWEEN 12 AND 300),   -- 주소 넣기에서만. 가족 화면에 나가지 않는다
   status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','working','done','none')),   -- 대기 · 하는 중 · 끝 · 못 찾음
   code TEXT CHECK (code IS NULL OR length(code) BETWEEN 1 AND 40),          -- 끝난 이유 코드(고정 목록, 글 없음)

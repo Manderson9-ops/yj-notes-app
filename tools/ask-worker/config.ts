@@ -62,6 +62,8 @@ export interface WorkerConfig {
   dataDir: string;
   /** 선택: 월령 계산용 생년월일(YYYY-MM-DD). 비밀(S1)이라 worker.env 에만 둔다. */
   birthDate: string;
+  /** 선택: 태어난 주수(22~42). 이정표 나이에만 쓴다. 비밀(S1)이라 worker.env 에만 둔다. */
+  gestationWeeks?: number | undefined;
   pollMs: number;
   targetScore: number;
   minPublishScore: number;
@@ -112,6 +114,12 @@ function num(v: string | undefined, d: number, min: number, max: number): number
   return v !== undefined && v !== "" && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
 }
 
+/** 태어난 주수: 22~42 정수만. 그 밖은 없는 것으로 본다. */
+function weeks(v: string | undefined): number | undefined {
+  const t = (v ?? "").trim();
+  return /^\d{2}$/.test(t) && Number(t) >= 22 && Number(t) <= 42 ? Number(t) : undefined;
+}
+
 /** 비었으면 기본 경로. */
 function pathOr(v: string | undefined, d: string): string {
   const t = (v ?? "").trim();
@@ -159,6 +167,7 @@ export function loadConfig(opts: LoadOptions = {}): WorkerConfig {
     birthDate: /^\d{4}-\d{2}-\d{2}$/.test(f.CHILD_BIRTH_DATE ?? "")
       ? (f.CHILD_BIRTH_DATE ?? "")
       : "",
+    gestationWeeks: weeks(f.CHILD_GESTATION_WEEKS),
     pollMs: num(f.ASK_POLL_MS, 10_000, 2_000, 120_000),
     targetScore: 9.5,
     minPublishScore: num(f.ASK_MIN_PUBLISH_SCORE, 8.5, 0, 10),

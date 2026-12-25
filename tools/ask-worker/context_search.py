@@ -23,16 +23,58 @@ EXCERPT_CHARS = 200
 TOPICS: dict[str, dict] = json.loads(Path(__file__).with_name("topics.json").read_text("utf-8"))
 
 
+def starts_word(phrases: list[str], words: list[str], skip: tuple[str, ...]) -> bool:
+    """낱말의 첫 글자가 어절 시작에 있는가. 여러 어절에 걸친 낱말(「말을못」)은 그 뒤 어절을 이어 붙여 맞춘다.
+    어절 가운데에서는 찾지 않는다(「위험한」 앞의 「가 위」를 「가위」로 읽지 않게).
+    그 자리가 `skip` 의 말로 시작하면 세지 않는다(「별거 아닌」)."""
+    for phrase in phrases:
+        tokens = [t for t in re.split(r"[^0-9a-z가-힣]+", phrase.lower()) if t]
+        for i in range(len(tokens)):
+            tail = "".join(tokens[i:])
+            if tail.startswith(tuple(words)) and not (skip and tail.startswith(skip)):
+                return True
+    return False
+
+
+def without_skipped(phrases: list[str], words: list[str], skip: list[str]) -> str:
+    """`skip` 의 말을 어절 시작에서만 지우고 이어 붙인 글. 「낮잠 시간」을 「잠시」로 읽어 지우지 않게 어절마다 본다.
+    더 긴 주제 낱말로 시작하는 어절(「잠시간」)은 그대로 둔다."""
+    out = []
+    for token in re.split(r"[^0-9a-z가-힣]+", " ".join(phrases).lower()):
+        cut = next((s for s in skip if token.startswith(s)), "")
+        if any(len(w) > len(cut) and token.startswith(w) for w in words):
+            cut = ""
+        out.append(token[len(cut) :])
+    return "".join(out)
+
+
+def mentions(name: str, phrases: list[str]) -> bool:
+    """질문·낱말이 이 주제를 말하는가. 기존 주제는 글 어디에서나, 새 주제(strict)는 어절 시작에서만 찾는다."""
+    topic = TOPICS[name]
+    words = [w.replace(" ", "") for w in topic["words"]]
+    skip = topic.get("skip", [])
+    if topic.get("strict"):
+        return starts_word(phrases, words, tuple(skip))
+    text = without_skipped(phrases, words, skip)
+    return any(w in text for w in words)
+
+
 def detect_topics(question: str, domains: list[str], keywords: list[str]) -> list[str]:
-    """확장이 준 domains 를 먼저, 부족하면 질문·낱말에서 주제를 알아본다."""
-    found = [d for d in domains if d in TOPICS]
-    blob = (question + " " + " ".join(keywords)).lower().replace(" ", "")
-    for name, t in TOPICS.items():
-        if name in found:
-            continue
-        if any(w.replace(" ", "") in blob for w in t["words"]):
-            found.append(name)
-    return found[:3]
+    """확장이 준 domains 를 먼저, 부족하면 질문·낱말에서 주제를 알아본다.
+
+    기존 주제와 새 주제(strict)를 따로 최대 3개씩 골라, 새 주제가 기존 주제를 밀어내지 않게 한다.
+    기존 주제는 띄어쓰기를 지운 글 어디에서나 낱말을 찾고, `skip` 낱말은 그 주제를 알아볼 때만 어절 시작에서
+    지우고 본다(「목소리」가 「소리」로 읽히지 않게). 새 주제는 어절 시작에서만 찾는다(`starts_word`).
+    """
+    phrases = [question, *keywords]
+
+    def pick(strict: bool) -> list[str]:
+        names = [n for n, t in TOPICS.items() if bool(t.get("strict")) == strict]
+        found = [d for d in domains if d in names]
+        found += [n for n in names if n not in found and mentions(n, phrases)]
+        return found[:3]
+
+    return [*pick(False), *pick(True)]
 
 
 # ───────────────────────── 알림장 전체 글 ─────────────────────────

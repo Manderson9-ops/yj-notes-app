@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -494,3 +495,464 @@ def test_dinner_log_fact_reads_date_forms_and_is_absent_without_section():
     assert "부터" not in cs.dinner_log_fact([(ref, "날짜 없는 본문")])[1]  # 하드코딩 안 함
     assert cs.dinner_log_fact([("guide:05-식사#§3", "2026-09-29")]) is None
     assert cs.dinner_log_fact([("guide:04-x#§3-1", "2026-09-29")]) is None
+
+
+# ───────────── 지식 보기 고르기(T-K2) ─────────────
+
+
+@pytest.fixture
+def kenv(tmp_path: Path) -> dict[str, Path]:
+    paths = fixture_builder.build(tmp_path, knowledge=True)
+    return {"data": Path(paths["dataDir"]), "ingest": Path(paths["ingestRoot"]), "cache": tmp_path / "cache"}
+
+
+def section(out: dict, head: str) -> list[str]:
+    lines = out["pack"].split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith(head)), None)
+    if start is None:
+        return []
+    body: list[str] = []
+    for line in lines[start + 1 :]:
+        if line.startswith("## "):
+            break
+        body.append(line)
+    return body
+
+
+def refs_in(lines: list[str]) -> list[str]:
+    return [r for line in lines for r in context.REF_TAG.findall(line)]
+
+
+def aggression(refs: list[str]) -> list[str]:
+    return [r for r in refs if r.startswith(("INT-AGGR", "NORM-AGGRESSION")) or r == "SYN-CL-AGGR"]
+
+
+def milestones(refs: list[str], prefix: str) -> list[str]:
+    return [r for r in refs if r.startswith(prefix)]
+
+
+def test_detect_topics_skip_words_and_two_groups():
+    assert "tantrum" not in cs.detect_topics("말이 늦고 목소리가 작아요", [], [])
+    assert "tantrum" not in cs.detect_topics("말이 늦고,「목소리」가 작아요", [], [])
+    assert "sleep" not in cs.detect_topics("말을 할 때 문장이 짧고 잠깐 멈춰요", [], [])
+    assert "fear" not in cs.detect_topics("친구와 즐겁게 어울리지 못해요", [], [])
+    assert cs.detect_topics("말이 늦고 목소리가 작아요", [], []) == ["language"]
+    for question in ("말이 느린 것 같아요", "아직 말을 잘 안 해요"):
+        assert cs.detect_topics(question, [], []) == ["language"]
+    many = cs.detect_topics("밥 잠 떼 무서워 친구 가위 숫자 동생", [], [])
+    assert many[:3] == ["feeding", "sleep", "tantrum"]
+    assert many[3:] == ["fine_motor", "letters_numbers", "peer"]
+    # 새 주제는 기존 주제를 밀어내지 않고, 확장이 준 영역이 먼저다
+    assert cs.detect_topics("밥", ["lying", "other"], []) == ["feeding", "lying"]
+
+
+def test_every_new_topic_is_strict_with_empty_prefixes():
+    strict = [n for n, t in cs.TOPICS.items() if t.get("strict")]
+    assert len(cs.TOPICS) == 25 and len(strict) == 15
+    assert all(not (cs.TOPICS[n]["int"] or cs.TOPICS[n]["norm"] or cs.TOPICS[n]["guide"]) for n in strict)
+
+
+def test_a2_milestones_for_language_peer_and_hands(kenv):
+    talk = pack(kenv, "말이 늦어요", age_hint=50)
+    assert len(milestones(refs_in(section(talk, "## B-4.")), "CDC-48M-LC")) == 4
+    assert "## B-4. 이정표(48개월 점검표)" in talk["pack"]
+    peer = pack(kenv, "친구를 어려워해요", age_hint=50)
+    assert len(milestones(refs_in(section(peer, "## B-4.")), "CDC-48M-SE")) == 5
+    hands = pack(kenv, "가위질과 단추가 어려워요", age_hint=50)
+    got = refs_in(section(hands, "## B-4."))
+    assert {"CDC-48M-MP-03", "CDC-48M-MP-04"} <= set(got)
+    assert "손 쓰기와 그리기 · 단추를 몇 개 푼다" in hands["pack"]
+    assert set(got) <= set(hands["refs"])
+    assert not [r for r in got if r.startswith("WHO")]
+
+
+def test_a3_topic_missing_from_the_checklist_is_one_line(kenv):
+    out = pack(kenv, "숫자와 글자를 몰라요", age_hint=50)
+    body = section(out, "## B-4.")
+    assert "- 숫자와 글자: 48개월 점검표에는 없음(60개월 점검표에 있음)" in body
+    assert not refs_in(body)
+    assert not milestones(out["refs"], "CDC-60M")
+
+
+def test_no_milestone_section_when_no_topic_has_one(kenv):
+    assert "## B-4." not in pack(kenv, "손톱을 물어뜯어요", age_hint=50)["pack"]
+    assert "## B-4." not in pack(kenv, "zzzz qqqq", age_hint=50)["pack"]
+
+
+# 성공한 질문 풀기가 공격 행동을 말하지 않은 경우
+QUIET = {"keywords": [], "synonyms": [], "domains": [], "aggression": None}
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "말이 서툴러 친구에게 다가갈 때 겁내요",
+        "친구와 즐겁게 어울리지 못해요",
+        "친구들이 하던 놀이에 끼지 못해요",
+        "말이 늦어요",
+    ],
+)
+def test_a4_no_aggression_material_for_talk_and_peer_questions(kenv, question):
+    data = kenv["data"]
+    kws, raw = context.keywords_for(data, question)
+    topics = cs.detect_topics(question, [], raw)
+    old = [t for t in topics if not cs.TOPICS[t].get("strict")]
+    for age in range(18, 72):
+        # 거르기 전에는 공격 행동 줄이 걸린다: 그래야 아래 0건이 거르기를 확인한 것이 된다
+        unfiltered = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
+        assert aggression(unfiltered), age
+        out = pack(kenv, question, age_hint=age, expansion=QUIET)
+        assert not aggression(refs_in(section(out, "## B-2."))), age
+
+
+@pytest.mark.parametrize(
+    ("question", "word"),
+    [
+        ("친구와 어울리지 못해요", "때려"),
+        ("공놀이를 못해요", "던져"),
+        ("친구와 하던 놀이에 끼지 못해요", "때렸"),
+    ],
+)
+def test_a4_expansion_words_do_not_bring_aggression_back(kenv, question, word):
+    expansion = {"keywords": [word], "synonyms": [word, "말이"], "domains": ["peer"]}
+    for age in range(18, 72):
+        out = pack(kenv, question, age_hint=age, expansion=expansion)
+        assert not aggression(refs_in(section(out, "## B-2."))), age
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "친구를 때릴 때가 있어요",
+        "친구를 때립니다",
+        "친구를 물어요",
+        "친구 팔을 자꾸 물었어요",
+        "친구를 무는 버릇이 있어요",
+        "친구를 물 때가 있어요",
+        "친구를 물면 어떻게 해요",
+        "친구를 물지 않게 하고 싶어요",
+        "친구를 콱 물어요",
+        "친구 손등을 물었어요",
+        "친구를 또 물어 왔어요",
+        "친구가 물렸어요",
+        "친구를 꼬집어요",
+        "화나면 친구를 할퀴어요",
+        "친구를 발로 차요",
+        "친구를 걷어차요",
+        "친구를 주먹으로 쳐요",
+        "친구 머리를 잡아당겨요",
+        "친구 얼굴에 공을 던져요",
+        "공을 던져서 친구를 맞혀요",
+        "친구에게 공을 살살 던져요",
+        "친구가 던져 준 공을 못 받아요",
+        "동생을 무는데 어떻게 해요",
+        "동생을 문 적이 있어요",
+    ],
+)
+@pytest.mark.parametrize(
+    "expansion",
+    [
+        None,
+        {"domains": ["peer"], "aggression": "친구를 아프게 해요"},
+        {"domains": ["aggression", "peer"], "aggression": None},
+    ],
+    ids=["failed", "aggression-field", "aggression-domain"],
+)
+def test_a5_nothing_is_dropped_when_expansion_fails_or_says_aggression(kenv, question, expansion):
+    data = kenv["data"]
+    kws, raw = context.keywords_for(data, question)
+    topics = cs.detect_topics(question, (expansion or {}).get("domains", []), raw)
+    old = [t for t in topics if not cs.TOPICS[t].get("strict")]
+    seen = False
+    for age in range(18, 72):
+        before = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
+        after = [r for r, _ in context.pick_evidence(data, kws, age, topics, expansion)[0]]
+        assert after[: len(before)] == before, age
+        seen = seen or bool(aggression(before))
+    # 합성 주장의 낱말(「친구를」·「친구」)이 질문에 있으면 거를 대상이 실제로 있었는지도 본다
+    assert seen or not {"친구", "친구를"} & set(raw)
+
+
+@pytest.mark.parametrize("expansion", [None, QUIET], ids=["failed", "succeeded"])
+def test_new_topic_rows_narrow_only_after_a_successful_expansion(kenv, expansion):
+    data = kenv["data"]
+    kws = ["친구", "밥"]
+    before = [r for r, _ in context.search_evidence(data, kws, 40, [])[0]]
+    assert aggression(before)
+    rows = [r for r, _ in context.pick_evidence(data, kws, 40, ["peer"], expansion)[0]]
+    if expansion is None:
+        assert rows[: len(before)] == before and "SYN-CL-PEER1" in rows[len(before) :]
+    else:
+        assert sorted(rows) == ["SYN-CL-PEER1", "SYN-CL-PEER2"]
+
+
+@pytest.mark.parametrize(
+    ("question", "topic"),
+    [
+        ("양말을 못 신어요", "language"),
+        ("주말을 못 견뎌해요", "language"),
+        ("정말을 못 믿어요", "language"),
+        ("창문 장난을 쳐요", "language"),
+        ("선생님이 혼내요", "family"),
+        ("아이 혼자 자요", "family"),
+        ("아이 혼잣말을 해요", "family"),
+        ("형이 혼자 놀아요", "family"),
+        ("선생님께 혼났어요", "family"),
+        ("별거 아닌 일에 울어요", "family"),
+        ("혼자 매일 놀아요", "sibling"),
+        ("벌을 무서워해요", "discipline"),
+        ("집 중간에서 뛰어요", "cognition"),
+        ("아이가 위험한 행동을 해요", "fine_motor"),
+        ("아이가 위로 올라가요", "fine_motor"),
+        ("엄마가 위로해 줘도 울어요", "fine_motor"),
+        ("방문 장난을 쳐요", "language"),
+        ("과자 매일 달라고 해요", "sibling"),
+        ("인형 제일 좋아해요", "sibling"),
+        ("싫어 울어요", "peer"),
+        ("자꾸 떨어 울어요", "peer"),
+        ("아기 분유를 거부해요", "emotion"),
+        ("어린이집 중에 어디가 좋아요", "cognition"),
+        ("선생님이 혼낸 뒤 울어요", "family"),
+        ("아이 혼란스러워해요", "family"),
+    ],
+)
+def test_words_across_a_word_boundary_do_not_pick_a_topic(question, topic):
+    assert topic not in cs.detect_topics(question, [], [])
+
+
+@pytest.mark.parametrize(
+    ("question", "topic"),
+    [
+        ("낮잠 시간에 안 자요", "sleep"),
+        ("잠 시간이 자꾸 늦어져요", "sleep"),
+        ("밤잠 시간이 짧아요", "sleep"),
+        ("잠시간이 짧아요", "sleep"),
+        ("정말 소리를 질러요", "tantrum"),
+        ("주말 소리 지르기가 심해요", "tantrum"),
+        ("양말 소리지르며 벗어요", "tantrum"),
+    ],
+)
+def test_skip_does_not_reach_across_a_word_boundary(question, topic):
+    assert topic in cs.detect_topics(question, [], [])
+
+
+def test_aggression_rows_stay_when_three_other_topics_push_it_out(kenv):
+    data = kenv["data"]
+    question = "밥도 안 먹고 잠도 안 자고 떼쓰면서 친구를 때리기도 해요"
+    kws, raw = context.keywords_for(data, question)
+    quiet = {**QUIET, "domains": ["peer"]}
+    topics = cs.detect_topics(question, quiet["domains"], raw)
+    assert "aggression" not in topics and "peer" in topics
+    for age in range(18, 72):
+        base = {r for r, _ in context.pick_evidence(data, kws, age, topics)[0]}
+        kept = {r for r, _ in context.pick_evidence(data, kws, age, topics, quiet, [question, *raw])[0]}
+        assert base <= kept
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["말이 늦고 동물 이름을 못 말해요", "말이 늦어서 물 달라는 말을 못 해요", "친구에게 선물을 못 줘요"],
+)
+def test_widened_synonyms_do_not_count_as_speaking_of_aggression(kenv, question):
+    data = kenv["data"]
+    kws, raw = context.keywords_for(data, question)
+    widened = [*kws, "공격", "물기", "때리기"]  # 근거 DB 사전이 「물」을 넓힌 모양
+    topics = cs.detect_topics(question, [], raw)
+    for age in range(18, 72):
+        rows = context.pick_evidence(data, widened, age, topics, QUIET, [question, *raw])[0]
+        assert not aggression([r for r, _ in rows])
+
+
+def test_skip_words_keep_the_real_ones():
+    for question, topic in [
+        ("말을 못 해요", "language"),
+        ("긴 문장을 못 만들어요", "language"),
+        ("부모가 이혼했어요", "family"),
+        ("남매가 자주 싸워요", "sibling"),
+        ("벌을 세워도 되나요", "discipline"),
+        ("집중을 못 해요", "cognition"),
+        ("말 을 못 해요", "language"),
+        ("가위질이 어려워요", "fine_motor"),
+        ("「친구」랑 놀기", "peer"),
+        ("부모 이혼 자녀는 어떻게 도와요", "family"),
+        ("부모가 이혼 날짜를 정했어요", "family"),
+        ("이혼 내용을 어떻게 말해요", "family"),
+        ("이혼 나쁜 영향", "family"),
+        ("별거 아이에게 어떻게 말해요", "family"),
+        ("이혼 자녀를 어떻게 훈육해요", "family"),
+        ("여동생을 밀어요", "sibling"),
+        ("남자친구와 놀아요", "peer"),
+        ("색연필을 못 잡아요", "fine_motor"),
+        ("세발자전거를 못 타요", "gross_motor"),
+    ]:
+        assert topic in cs.detect_topics(question, [], []), question
+
+
+@pytest.mark.parametrize(
+    ("age", "topics", "noted"),
+    [
+        (14, ["aggression"], False),
+        (15, ["aggression"], True),
+        (16, ["aggression"], True),
+        (33, ["emotion"], False),
+        (34, ["emotion"], True),
+        (36, ["emotion"], False),
+    ],
+)
+def test_upcoming_norm_added_by_topic_gets_the_bracket_note(kenv, age, topics, noted):
+    rows, notes = context.pick_evidence(kenv["data"], ["zzzz"], age, topics)
+    assert [r for r, _ in rows if r.startswith("NORM-")]
+    assert notes == ([context.INTERNAL_BRACKET_NOTE] if noted else [])
+
+
+def test_a5_question_words_keep_aggression_rows_when_a_quiet_expansion_misses_them(kenv):
+    data = kenv["data"]
+    question = "친구를 때리고 던져요"
+    kws, raw = context.keywords_for(data, question)
+    topics = cs.detect_topics(question, [], raw)
+    assert {"aggression", "peer"} <= set(topics)
+    before = [r for r, _ in context.search_evidence(data, kws, 40, ["aggression"])[0]]
+    after = [r for r, _ in context.pick_evidence(data, kws, 40, topics, QUIET)[0]]
+    assert aggression(before) and set(before) <= set(after)
+
+
+def test_a4_drops_only_aggression_when_new_topic_joins_an_old_one(kenv):
+    data = kenv["data"]
+    kws = ["친구", "말", "놀이", "겁"]
+    before, _ = context.search_evidence(data, kws, 40, ["fear"])
+    assert aggression([r for r, _ in before])  # 지금 고르기는 낱말만 스쳐도 싣는다
+    after, _ = context.pick_evidence(data, kws, 40, ["fear", "peer"], QUIET)
+    kept = [r for r, _ in before if not aggression([r])]
+    assert [r for r, _ in after][: len(kept)] == kept
+    assert not aggression([r for r, _ in after])
+    assert len(after) <= len(kept) + context.EXTRA_ROWS
+
+
+@pytest.mark.parametrize(
+    ("question", "new_topic"),
+    [
+        ("떼를 쓰며 드러누워요", False),
+        ("밥을 안 먹고 편식해요", False),
+        ("친구를 때려요", True),
+        ("친구 얼굴을 때렸어요", True),
+        ("장난감을 친구에게 던져요", True),
+        ("화가 나면 친구를 때리고 물건을 던져요", True),
+    ],
+)
+def test_a5_rows_picked_before_are_all_kept(kenv, question, new_topic):
+    data = kenv["data"]
+    kws, raw = context.keywords_for(data, question)
+    topics = cs.detect_topics(question, [], raw)
+    old = [t for t in topics if not cs.TOPICS[t].get("strict")]
+    assert any(cs.TOPICS[t].get("strict") for t in topics) is new_topic
+    for age in range(18, 72):
+        before = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
+        after = [r for r, _ in context.pick_evidence(data, kws, age, topics)[0]]
+        assert before and set(before) <= set(after), age
+
+
+def test_a5_aggression_gets_age_matched_norm_after_the_old_rows(kenv):
+    rows = [r for r, _ in context.pick_evidence(kenv["data"], ["때리"], 30, ["aggression"])[0]]
+    assert "NORM-AGGRESSION-12-48" in rows
+
+
+def test_new_topic_only_uses_only_rows_of_that_topic(kenv):
+    rows = [r for r, _ in context.pick_evidence(kenv["data"], ["친구", "밥"], 50, ["peer"], QUIET)[0]]
+    assert sorted(rows) == ["SYN-CL-PEER1", "SYN-CL-PEER2"]
+    assert context.pick_evidence(kenv["data"], ["밥"], 50, ["habit"], QUIET) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("age", "month"), [(8, 0), (9, 9), (47, 36), (48, 48), (59, 48), (60, 60), (71, 60), (72, 0)]
+)
+def test_a7_checklist_month_by_age(kenv, age, month):
+    got, lines = context.milestone_lines(kenv["data"], age, ["language"])
+    assert got == month and bool(lines) is bool(month)
+
+
+def test_a9_without_the_view_the_rows_are_the_old_ones(env):
+    kws, raw = context.keywords_for(env["data"], "밥을 안 먹고 친구를 때려요")
+    topics = cs.detect_topics("밥을 안 먹고 친구를 때려요", [], raw)
+    old = [t for t in topics if not cs.TOPICS[t].get("strict")]
+    assert context.pick_evidence(env["data"], kws, 30, topics) == context.search_evidence(
+        env["data"], kws, 30, old
+    )
+    assert "## B-4." not in pack(env, "말이 늦어요", age_hint=50)["pack"]
+
+
+def test_a10_refs_match_and_milestones_survive_the_budget(kenv):
+    full = pack(kenv, "친구와 말이 어려워요", age_hint=50)
+    tight = pack(kenv, "친구와 말이 어려워요", age_hint=50, max_tokens=200)
+    for out in (full, tight):
+        assert set(context.REF_TAG.findall(out["pack"])) == set(out["refs"])
+    assert section(tight, "## B-4.") == section(full, "## B-4.")
+    assert len(refs_in(section(tight, "## B-2."))) < len(refs_in(section(full, "## B-2.")))
+
+
+def test_a8_observation_of_others_is_left_out_and_old_cache_is_rebuilt(env):
+    run = env["ingest"] / fixture_builder.RUN_ID
+    (run / "50_observation.002.sql").write_text(
+        "INSERT INTO observation (id, evidence_id, date, age_months, section, confidence, subject_near, snippet) "
+        "VALUES (2, 'SYN-MS-OTHER', '2020-03-05', 30, '본문', 'MED', 0, '다른 아이 이야기');\n",
+        "utf-8",
+    )
+    out = pack(env)
+    assert "SYN-MS-01" in out["refs"] and "SYN-MS-OTHER" not in out["refs"]
+    assert "SYN-MS-OTHER" not in out["pack"]
+    cache = env["cache"] / f"child-{fixture_builder.RUN_ID}.json"
+    cache.write_text(json.dumps({"text": "옛 캐시", "refs": []}), "utf-8")
+    again = pack(env)
+    assert again["cacheHit"] is False and "옛 캐시" not in again["pack"]
+    assert json.loads(cache.read_text("utf-8"))["v"] == context.SUMMARY_VERSION
+    assert pack(env)["cacheHit"] is True
+
+
+def test_a11_parse_weeks_and_milestone_age():
+    assert context.parse_weeks("32") == 32 and context.parse_weeks(" 42 ") == 42
+    for bad in (None, "", "21", "43", "삼십", "32.5", "-32", "３２"):
+        assert context.parse_weeks(bad) is None
+    today = date(2020, 3, 6)
+    assert context.milestone_age(50, today, None, 32) == 48
+    assert context.milestone_age(50, today, None, 37) == 50
+    assert context.milestone_age(50, today, None, None) == 50
+    assert context.milestone_age(None, today, None, 32) is None
+    assert context.milestone_age(1, today, None, 22) == 0
+    # 생일이 있으면 8주 뒤를 생일로 본다
+    assert context.milestone_age(30, today, date(2017, 9, 1), 32) == 28
+
+
+def test_a11_weeks_change_only_the_milestones(kenv):
+    q = "말이 늦고 떼를 써요"
+    plain = pack(kenv, q, age_hint=49)
+    early = pack(kenv, q, age_hint=49, gestation_weeks=32)
+    assert "## B-4. 이정표(48개월 점검표)" in plain["pack"]
+    assert "## B-4. 이정표(36개월 점검표)" in early["pack"]
+    assert section(early, "## B-2.") == section(plain, "## B-2.")
+    assert section(early, "## A.") == section(plain, "## A.")
+    assert pack(kenv, q, age_hint=49, gestation_weeks=37)["pack"] == plain["pack"]
+
+
+def test_a11_cli_reads_weeks_from_the_environment(kenv):
+    args = [
+        sys.executable,
+        str(HERE / "context.py"),
+        "--data-dir",
+        str(kenv["data"]),
+        "--ingest-root",
+        str(kenv["ingest"]),
+        "--cache-dir",
+        str(kenv["cache"]),
+        "--today",
+        "2020-03-06",
+    ]
+    for value, month in (("32", 36), ("abc", 48), ("", 48)):
+        done = subprocess.run(
+            args,
+            input=json.dumps({"question": "말이 늦어요", "ageMonths": 49}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            env={**os.environ, "YJ_GESTATION_WEEKS": value},
+        )
+        assert f"## B-4. 이정표({month}개월 점검표)" in json.loads(done.stdout)["pack"]
