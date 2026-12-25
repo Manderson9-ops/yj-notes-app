@@ -199,6 +199,8 @@ wrangler d1 execute DB --remote --command "INSERT OR REPLACE INTO app_setting (k
 - **옮긴 날 기록**: 관리자 작업창이 승인된 자료를 정식 근거 DB 에 올린 뒤 그 자료 번호로 `moved` 를 돌린다. 번호는 「찾은 자료」 화면의 항목에 보인다.
 - 출력·오류에 질문 글·자료 글·표시값 외의 기기 값을 쓰지 않는다. 표시값은 비밀이 아니지만 문서·PR 에 옮겨 적지 않는다.
 
+- **동시에 찾기(T-K4)**: 배포 순서는 마이그레이션 `0015` → 앱 → 확인 → 집 PC 워커(`ASK_RESEARCH_PARALLEL` 없이) → `research_show_unconfirmed` 가 `0` 이 아닌지 본 뒤 `worker.env` 에 `ASK_RESEARCH_PARALLEL=1` 을 넣고 워커를 다시 켠다. 끄려면 값을 지우고 다시 켠다. 파일과 표는 남아도 해가 없다. 백업 추출의 앱 표 목록에 `ask_find`·`ask_find_link`·`ask_opinion_version` 이 더해진다.
+
 ### 5-1. 백업 복구 절차 (2026-10-05 연습으로 확정)
 `wrangler d1 export` 백업은 report_doc 본문을 한 문장으로 써서 `wrangler d1 execute --file` 로 통째로 되넣으면 `SQLITE_TOOBIG`(문장 100KB 초과)으로 실패한다. 그래서 두 갈래로 복구한다.
 1. **다시 만들 수 있는 표**(알림장·관측·근거·검진·문서): `npm run db:migrate:prod` → `npm run ingest:export` → `ingest:verify` → `ingest:upload -- --remote --yes` (DATA_DIR 가 정본).

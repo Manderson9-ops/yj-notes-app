@@ -405,6 +405,18 @@ CREATE INDEX idx_research_audit_at ON research_audit(at, id);
 - **설정 값**(`app_setting`, 행이 없으면 꺼짐·기본): `research_ui`(`1` 이면 단추·줄·확인 화면·워커의 요청 집기와 미러 읽기를 켠다), `admin_device_tags`(관리자 기기 표시값, 쉼표로 구분, 5개 이하), `research_show_unconfirmed`(`0` 이면 확인 전 자료를 가족 화면에서 숨긴다). 값 형식은 서버가 읽을 때 검사하고, 틀리면 꺼짐으로 본다(`admin_device_tags` 는 값 전체가 `^[0-9a-f]{12}(,[0-9a-f]{12}){0,4}$` 에 맞아야 하고 하나라도 틀리면 부분 수락 없이 관리자 기기 없음). 바꾸는 명령은 `09` §5-4.
 - 백업 추출(`tools/admin/backup-extract.py`)의 앱 표 목록에 네 표를 `app_feedback_context` 뒤에 더한다(`09` §5-1). 새 표가 모두 외래 키를 쓰지 않으므로 순서 제약은 없다.
 
+### 2-g3. 동시에 찾기 표 (마이그레이션 `0015_ask_find.sql`, T-K4, 흐름은 `11` §3-10, API 는 `05`, ADR-0016)
+
+| 표 | 열 | 뜻 |
+|---|---|---|
+| `ask_find` | `question_id`, `turn_id`(첫 답 0), `status`(`searching`·`found`·`none`·`deferred`·`failed`·`closed`), `code`, `domain`, `missing`(빈칸 종류 JSON 배열), `places`(찾아본 호스트 JSON 배열), `created_at`, `updated_at` | 워커가 스스로 시작한 찾기의 상태. (질문, 턴)마다 한 행 |
+| `ask_find_link` | `find_id`, `seq`(1~4), `kind`(`usable`·`seen`), `url`, `title`, `org`, `evidence_id` | 그 찾기의 링크. 글(인용·요약)은 없다 |
+| `ask_opinion_version` | `question_id`, `kind`(`vote`·`note`), `by`, `note_id`, `version` | 표·메모가 어느 답(판 번호)을 보고 남겼는지 |
+
+- 워커가 올린 인용이 있는 자료는 `evidence_found` 에 `research_id=0` 으로 들어간다. 어떤 요청에도 속하지 않고, 연결은 `ask_find_link` 가 맡는다. 주제 문구·질문 글·요지는 D1 에 넣지 않는다.
+- 세 표 모두 가족 등급(S1)이다. 백업 추출의 앱 표 목록에 더한다(`09` §5-1).
+- 서버 상태 전이: 없음→보고한 상태, `searching`→`searching`(시각만)·끝 상태·`deferred`, `deferred`→`searching`·끝 상태(`deferred` 가 다시 오면 시각도 그대로), 끝 상태(`found`·`none`·`failed`)는 바뀌지 않는다. 질문이 지워지거나 위급 잠금·위기면 있던 행은 `closed` 가 되고 행이 없으면 만들지 않는다.
+
 ## 3. 가족 기록 종류 (`log_type.schema_json`)
 
 | code | 필드 (모두 목록 선택, 메모 제외) | 출처 |
