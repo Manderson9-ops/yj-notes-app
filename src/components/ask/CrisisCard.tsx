@@ -41,14 +41,18 @@ function Tel({ n }: { n: string }) {
 export function CallLine() {
   return (
     <p className="meta ask-callline" data-testid="ask-callline" data-fb="common.callline">
-      <span>급할 때 </span>
-      <Tel n="119" />
-      <span> · 학대 신고 </span>
-      <Tel n="112" />
-      <span> · 마음이 힘들 때 </span>
-      <Tel n="109" />
-      <span>, </span>
-      <Tel n="1577-0199" />
+      <span className="ask-callline-item">
+        급할 때 <Tel n="119" />
+      </span>{" "}
+      <span className="ask-callline-item">
+        · 학대 신고 <Tel n="112" />
+      </span>{" "}
+      <span className="ask-callline-item">
+        · 마음이 힘들 때 <Tel n="109" />,{" "}
+      </span>
+      <span className="ask-callline-item">
+        <Tel n="1577-0199" />
+      </span>
     </p>
   );
 }

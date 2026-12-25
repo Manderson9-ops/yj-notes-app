@@ -62,6 +62,11 @@
   margin-top: var(--space-3);
 }
 
+.ask-callline-item {
+  display: inline-block;
+  white-space: nowrap;
+}
+
 .ask-callline-tel {
   display: inline-flex;
   align-items: center;
