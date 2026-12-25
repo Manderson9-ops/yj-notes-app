@@ -215,6 +215,40 @@ describe("B5 등급 판별", () => {
     ])
       expect(kr(html), html).toBe("나");
   });
+  it("확실하지 않으면 「가」가 아니다: 앞선 유형·부정·이름 없는 조건·먼 유형·그림 파일 이름", () => {
+    const type1 = '<img src="/img/img_opentype01.png">';
+    const far = "합성 설명이에요 ".repeat(12);
+    const strict: [string, "나" | "다"][] = [
+      [`${type1}<p>제4유형(공공누리 출처표시)</p>`, "다"],
+      ["공공누리 제1유형이 아닙니다", "다"],
+      ["공공누리 제1유형 표시가 없는 자료는 이용할 수 없습니다", "다"],
+      [`${type1}<p>공공저작물 자유이용허락 : 출처표시, 상업적 이용금지, 변경금지</p>`, "나"],
+      [`${type1}<p>공공누리 출처표시 ${far}제4유형</p>`, "다"],
+      [`${type1}<img src="/img/kogl_type4.png">`, "나"],
+      [`${type1}<p>상업적 이용금지</p>`, "다"],
+      [`${type1}<p>${far}무단 전재 및 재배포 금지</p>`, "다"],
+      [`${type1}<p>${far}2유형</p>`, "다"],
+      [`${type1}<img src="/img/img_opentype02.png">`, "다"],
+      [`${type1}<!-- licenseType2.do -->`, "다"],
+      ["licenseType1.do licenseType0.do", "다"],
+      ["이 자료는 아닌 경우를 빼고 공공누리 제1유형", "다"],
+    ];
+    for (const [html, cls] of strict) expect(kr(html), html).toBe(cls);
+    const sure = `<img src="/img/kogl-type1.png" alt="OPEN 공공누리 공공저작물 자유이용허락-본 저작물은 “공공누리 제1유형(출처표시)” 조건에 따라 이용할 수 있습니다.">`;
+    expect(kr(sure)).toBe("가");
+  });
+  it("인라인 style 로 숨긴 표시는 보이는 것으로 치지 않는다", () => {
+    const type1 = '<img src="/img/img_opentype01.png">';
+    for (const html of [
+      `<div style="display:none">${type1}</div>`,
+      `<div style="color:red; VISIBILITY : hidden">${type1}</div>`,
+      '<img style="display: none !important" src="/img/img_opentype01.png">',
+    ])
+      expect(kr(html), html).toBe("다");
+    expect(kr(`<div style="display:block">${type1}</div>`)).toBe("가");
+    const pdf = '<div style="display:none"><a href="/old.pdf">o</a></div><a href="/g.pdf">g</a>';
+    expect(attachedPdf(KR_URL, pdf)).toBe("https://health.kdca.go.kr/g.pdf");
+  });
   it("읽지 못한 표시·「적용되지 않는다」는 다, 3·4 를 읽었으면 나", () => {
     const type1 = '<img src="/img/img_opentype01.png">';
     expect(kr("공공누리 제1유형이 적용되지 않습니다")).toBe("다");
@@ -293,6 +327,28 @@ describe("B7 첨부 링크와 PDF 글", () => {
     expect(pick('<a href="/down.do?id=1"><span>자료.pdf</span></a>')).toBe(`${base}/down.do?id=1`);
     expect(pick("<a href=/files/u.pdf>u</a>")).toBe(`${base}/files/u.pdf`);
     expect(pick('<a data-x="a>b" href="/q.pdf">q</a>')).toBe(`${base}/q.pdf`);
+  });
+  it("틀은 id·class·role 로도 가리고, 글 머리의 첨부와 닫히지 않은 틀 뒤의 첨부는 찾는다", () => {
+    const pick = (html: string) => attachedPdf(KR_URL, html);
+    const base = "https://health.kdca.go.kr";
+    const privacy = '<a href="/privacy.pdf">개인정보</a>';
+    for (const [open, close] of [
+      ['<div id="footer">', "</div>"],
+      ['<div class="wrap gnb">', "</div>"],
+      ['<ul role="contentinfo"><li>', "</li></ul>"],
+      ['<div id="nav"><div>안</div>', "</div>"],
+    ])
+      expect(pick(`${open ?? ""}${privacy}${close ?? ""}<a href="/g.pdf">g</a>`), open).toBe(
+        `${base}/g.pdf`,
+      );
+    expect(pick('<article><header><a href="/att.pdf">a</a></header></article>')).toBe(
+      `${base}/att.pdf`,
+    );
+    expect(pick('<main><header><a href="/att.pdf">a</a></header></main>')).toBe(`${base}/att.pdf`);
+    expect(pick('<nav><a href="/menu">메뉴</a><div><a href="/att.pdf">a</a></div>')).toBe(
+      `${base}/att.pdf`,
+    );
+    expect(pick('<body class="nav"><a href="/att.pdf">a</a></body>')).toBe(`${base}/att.pdf`);
   });
   it("첨부가 다른 허용 호스트로 리디렉트되면 그 글은 붙이지 않는다", async () => {
     const pdfUrl = "https://health.kdca.go.kr/files/a.pdf";
