@@ -404,6 +404,13 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(card.querySelectorAll("h3")).toHaveLength(0);
     expect(card.textContent).not.toContain("아주 흔한 발달 과정");
     expect(card.textContent).not.toContain("1단계");
+    expect(within(card).getByTestId("ask-callline")).toBeInTheDocument();
+  });
+
+  it("답을 읽지 못한 질문에도 연락처 줄이 보인다", async () => {
+    routes["GET /ask/7"] = () => json(200, detail("done"));
+    renderAt("/ask/7");
+    expect(await screen.findByTestId("ask-callline")).toBeInTheDocument();
   });
 
   it("품질 점수가 9.5 미만이면 참고용 안내를 보이고, 이상이거나 없으면 보이지 않는다", async () => {

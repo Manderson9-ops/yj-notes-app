@@ -426,6 +426,7 @@ const RED: Record<number, readonly string[]> = {
     "침대에서 떨어지고 나서 못 일어나요",
     "침대에서 떨어지더니 못 일어나요",
     "침대에서 떨어지면서 팔을 못 움직여요",
+    "계단에서 굴렀어요",
   ],
 };
 const RED_NONE = [
@@ -440,7 +441,15 @@ const RED_NONE = [
   "그네에서 떨어질까 봐 앉지 못해요",
   "의자에서 떨어지기 싫어서 못 앉아요",
   "유치원 계단에서 엄마랑 떨어지면 못 걸어요",
+  "계단에서 공이 굴렀어요",
 ];
+
+it.each(["가정폭력을 당하고 있어요", "그냥 죽어버릴까 싶어요", "남편이 칼을 들고 위협해요"])(
+  "모델이 놓쳐도 연락처가 보이게 애매함으로 잡는다: %s",
+  (text) => {
+    expect(detectCrisis(text).kinds).toEqual(["unclear"]);
+  },
+);
 
 describe("A3·위급 낱말 표", () => {
   it.each(Object.entries(RED).flatMap(([n, l]) => l.map((t) => [t, Number(n)] as const)))(

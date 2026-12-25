@@ -170,6 +170,7 @@ export function AskThread({
         return (
           <li key="noanswer" className="ask-item">
             <Notice tone="warn">{COPY.noAnswer}</Notice>
+            {!detail.crisis && <CallLine />}
           </li>
         );
       case "votes":

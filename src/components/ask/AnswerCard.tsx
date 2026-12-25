@@ -102,6 +102,7 @@ export function AnswerCard({
         <p className="meta ask-guidance" data-testid="ask-guidance">
           {answer.levelReason}
         </p>
+        <CallLine />
       </article>
     );
   }
