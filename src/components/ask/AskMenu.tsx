@@ -2,7 +2,7 @@
 import { Link } from "react-router-dom";
 import type { AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
-import { isUrgent } from "../../lib/ask/thread";
+import { isCrisisAnswer, isUrgent } from "../../lib/ask/thread";
 import { ChevronIcon } from "../icons";
 import type { SheetView } from "./AskThread";
 
@@ -12,7 +12,7 @@ export function menuViews(detail: AskDetail, admin: boolean): SheetView[] {
   const views: SheetView[] = [];
   if (done) views.push("memo");
   if (detail.history.length > 0) views.push("old");
-  if (detail.answer) views.push("vote");
+  if (detail.answer && !isCrisisAnswer(detail)) views.push("vote");
   views.push("instant");
   if (admin && done && !isUrgent(detail) && (detail.research?.found.length ?? 0) > 0)
     views.push("review");

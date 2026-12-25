@@ -1,6 +1,7 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
 import type { ReactNode } from "react";
 import { GENERAL_BASIS, type Answer } from "../../../shared/ask-schema";
+import { CallLine } from "./CrisisCard";
 import { LevelBadge } from "./LevelBadge";
 
 /**
@@ -101,6 +102,20 @@ export function AnswerCard({
         <p className="meta ask-guidance" data-testid="ask-guidance">
           {answer.levelReason}
         </p>
+      </article>
+    );
+  }
+  if (answer.kind === "crisis") {
+    // 위기 안내 답(T-K1): 안내는 대화 맨 위의 카드가 한다. 여기는 요약 한 줄만(이전 답 시트·미리보기).
+    return (
+      <article
+        className="card ask-answer"
+        aria-label={label}
+        data-kind="crisis"
+        data-fb="common.answer"
+      >
+        {lead}
+        <p>{answer.summary}</p>
       </article>
     );
   }
@@ -239,6 +254,7 @@ export function AnswerCard({
           {rest}
         </>
       )}
+      <CallLine />
     </article>
   );
 }

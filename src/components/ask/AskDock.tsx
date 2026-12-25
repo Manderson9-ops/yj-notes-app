@@ -2,7 +2,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ASK_BODY_MAX } from "../../../shared/ask-schema";
+import { detectCrisis, isCrisisOnly } from "../../../server/ask/crisis";
 import { detectRedFlag } from "../../../server/ask/redflags";
+import type { CrisisKind } from "../../../shared/crisis";
 import { ApiError } from "../../lib/api";
 import { useAskTurn, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
@@ -11,6 +13,7 @@ import { lockKind, type LockKind } from "../../lib/ask/thread";
 import { getDefaultRecorder } from "../../lib/logs/ids";
 import { MenuIcon } from "../icons";
 import { Notice } from "../Notice";
+import { CrisisCard } from "./CrisisCard";
 import { RedFlagCard } from "./RedFlagCard";
 
 /** 보내기 실패를 고정 문구로(서버 응답의 error 값으로 가른다 — 본문·SQL 은 화면에 내지 않는다). */
@@ -50,6 +53,8 @@ export function DockForm({
   lock,
   sending,
   red,
+  crisis = [],
+  crisisOnly = false,
   status,
   onNewBelow,
   idBase = "ask-chat",
@@ -61,6 +66,10 @@ export function DockForm({
   lock: LockKind | null;
   sending: boolean;
   red: boolean;
+  /** 쓰는 글에서 본 부모 위기 종류(T-K1). */
+  crisis?: readonly CrisisKind[];
+  /** 위급 신호가 자해·학대뿐이라 위급 카드 대신 위기 카드만 보인다. */
+  crisisOnly?: boolean;
   /** 실패 같은 알림(줄 위에 보인다). */
   status?: ReactNode;
   /** 새 말·새 답이 보이지 않는 아래쪽에 왔을 때 줄 위에 띄우는 「아래에 새 글이 있어요」(없으면 그리지 않는다). */
@@ -96,7 +105,13 @@ export function DockForm({
           {COPY.newBelow}
         </button>
       )}
-      {red && <RedFlagCard hideAfter />}
+      {red && !crisisOnly && <RedFlagCard hideAfter />}
+      {crisis.length > 0 && (
+        <>
+          <CrisisCard kinds={crisis} />
+          <p className="meta">{COPY.familyWrite}</p>
+        </>
+      )}
       <p
         id={`${idBase}-lock`}
         role="status"
@@ -172,7 +187,8 @@ export function AskDock({
   const send = useAskTurn(id);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
-  const red = detectRedFlag(text).redFlag;
+  const { redFlag: red, rules } = detectRedFlag(text);
+  const crisis = detectCrisis(text).kinds;
 
   const submit = () => {
     const by = getDefaultRecorder() ?? "가족";
@@ -206,6 +222,8 @@ export function AskDock({
       lock={lockKind(detail)}
       sending={send.isPending}
       red={red}
+      crisis={crisis}
+      crisisOnly={isCrisisOnly(crisis, rules)}
       {...(onNewBelow ? { onNewBelow } : {})}
       status={
         <>

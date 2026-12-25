@@ -142,6 +142,8 @@ export function buildShareText(input: ShareInput): string {
   const a = input.answer;
   const head = `📝 아이 물어보기 (${monthDay(seoulDateOf(input.createdAt))} · 질문: ${input.askedBy})`;
   const foot = `앱에서 보기: ${shareUrl(input.origin, input.id)} (가족 PIN 필요)`;
+  // 부모 위기 안내가 붙은 답은 내용을 밖으로 내보내지 않는다(T-K1)
+  if (a.crisis !== undefined) return "앱에서 안내를 확인해요";
   const notBehavior = a.kind === "not_behavior";
 
   // 위급: 맨 위 한 줄. 행동 질문이 아닌 글이 위급으로 들어오면 고정 문구(처치 내용 없음)

@@ -6,6 +6,7 @@ import { COPY } from "../../lib/ask/copy";
 import { evidenceLabel, replyParagraphs } from "../../lib/ask/evidence";
 import { STATUS_LINE, cardChangeLine, whenKo } from "../../lib/ask/format";
 import { Notice } from "../Notice";
+import { CrisisCard } from "./CrisisCard";
 
 /** 카드 상태·진행 줄(라이브 영역 안: 바뀌면 스크린리더가 읽는다). 짧은 답이 이미 보인 뒤의 카드 단계도 여기서 보인다. */
 function TurnState({
@@ -80,6 +81,7 @@ export function TurnBubble({
       </div>
       <div className="ask-bubble" data-role="reply">
         <p className="meta ask-bubble-by">{COPY.askerSays}</p>
+        {turn.crisis && <CrisisCard kinds={turn.crisis} />}
         {reply !== null && (
           <>
             {replyParagraphs(reply.reply).map((p, i, all) => (

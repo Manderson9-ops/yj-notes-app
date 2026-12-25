@@ -389,9 +389,11 @@ describe("입력창", () => {
     routes["POST /ask/7/turn"] = () => json(201, { id: 9, seq: 2, redFlag: true });
     renderAt();
     const field = await box();
-    expect(screen.queryByText(/119/)).toBeNull();
+    // 답 카드 아래의 연락처 줄(T-K1)에도 119 가 있어 입력 줄 안에서만 본다
+    const dock = within(screen.getByTestId("ask-dock"));
+    expect(dock.queryByText(/119/)).toBeNull();
     await userEvent.type(field, "자다가 경련을 했어요");
-    const warn = await screen.findByText(/119/);
+    const warn = await dock.findByText(/119/);
     expect(warn.closest("[data-tone='serious']")).not.toBeNull();
     expect(sendBtn()).toBeEnabled();
     expect(screen.getByTestId("ask-chat-lock")).toHaveTextContent(
@@ -407,7 +409,7 @@ describe("입력창", () => {
     routes["GET /ask/7"] = () => json(200, detail());
     renderAt();
     await userEvent.type(await box(), "낮에는 잘 지내요");
-    expect(screen.queryByText(/119/)).toBeNull();
+    expect(within(screen.getByTestId("ask-dock")).queryByText(/119/)).toBeNull();
   });
 
   it("후속 10번을 채우면 입력창 대신 「새 질문으로 이어가기」 — 원 질문 링크가 든 초안으로 /ask 로 간다", async () => {

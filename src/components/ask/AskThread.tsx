@@ -8,6 +8,7 @@ import { COPY } from "../../lib/ask/copy";
 import { lastSeenLine, turnCountLine, whenKo } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
 import {
+  canAskAsParenting,
   continueDraft,
   currentVotes,
   hasRedCardFailed,
@@ -21,6 +22,8 @@ import { useNow } from "../../lib/useNow";
 import { AlertIcon, ChevronIcon } from "../icons";
 import { Notice } from "../Notice";
 import { TurnBubble } from "./ChatBubble";
+import { CrisisCard } from "./CrisisCard";
+import { ParentingButton } from "./ParentingButton";
 import { ThreadAnswer } from "./ThreadAnswer";
 import { VoteNames } from "./VoteNames";
 import { WaitingBubble } from "./Waiting";
@@ -90,6 +93,8 @@ export function AskThread({
 }) {
   const items = threadItems(detail);
   const urgent = isUrgent(detail);
+  // 자해·학대 신호뿐인 위기 글은 붉은 줄 대신 위기 안내가 맨 위다(T-K1)
+  const redBar = urgent && !detail.crisisOnly;
   const lastBody = items.findLastIndex(isBodyItem);
   const { question } = detail;
   const draw = (item: ThreadItem, i: number) => {
@@ -129,6 +134,11 @@ export function AskThread({
               onCompare={() => {
                 onSheet("compare", item.card.no);
               }}
+              crisisAction={
+                item.card.current && canAskAsParenting(detail) ? (
+                  <ParentingButton detail={detail} onDone={onReasked} />
+                ) : null
+              }
             />
           </li>
         );
@@ -227,13 +237,21 @@ export function AskThread({
       <h2 id="ask-chat" ref={headingRef} tabIndex={-1} className="sr-only">
         {LABELS.chatTitle}
       </h2>
-      {urgent && (
+      {redBar && (
         <div className="ask-red-top" data-tone="serious" data-testid="ask-red-top">
           <AlertIcon />
           <strong>{COPY.redTop}</strong>
         </div>
       )}
-      {urgent && <p className="ask-red-after">{COPY.redAfter}</p>}
+      {redBar && <p className="ask-red-after">{COPY.redAfter}</p>}
+      {detail.crisis && (
+        <div data-testid="ask-crisis-top">
+          <CrisisCard kinds={detail.crisis} />
+          <p className="meta">
+            <span>{COPY.familyRead1}</span> <span>{COPY.familyRead2}</span>
+          </p>
+        </div>
+      )}
       {hasRedCardFailed(detail) && (
         <div role="alert" data-testid="ask-red-failed">
           <Notice tone="alert">{COPY.redFailed}</Notice>
