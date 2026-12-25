@@ -262,6 +262,20 @@
 - `PUT /ask/:id/vote`·`POST /ask/:id/feedback` 에 선택 칸 `version`(1~999, 보고 있던 답 번호). 1 이상 지금 판 이하면 그 값, 아니면 지금 판으로 저장한다.
 - `GET /worker/ask/history`: 표·메모에 선택 칸 `version`, 항목에 선택 칸 `versions:[{version, actions}]`(의견이 가리키는 옛 판의 할 일, 최대 5).
 
+### 찾은 자료로 답 고치기 (T-K5, `11` §3-10, 표 `03` §2-g4, ADR-0017)
+
+- `POST /worker/ask/find` 본문에 선택 칸 `revise:"yes"|"no"`(`status:"found"` 에만). 서버는 같은 묶음에서 `ask_revise` 행을 만든다(`yes` 는 `waiting`, `no` 는 `kept`·`not_usable`). 칸이 없으면 행을 만들지 않는다.
+
+| 메서드 | 경로 (Bearer) | 요청/응답 |
+|---|---|---|
+| POST | `/worker/ask/revise/claim` | 정리(닫기·시도 소진) 뒤 한 건을 집는다. 없으면 `204`. 있으면 `{id, attempts, questionId, turnId, baseVersion, question:{body, askedBy}, turnBody, answer}`. 본문이 들어 있어 `no-store`·로그 금지 |
+| POST | `/worker/ask/revise/:id/progress` | `{attempts}` → `204`(리스 5분 연장) / `409` |
+| POST | `/worker/ask/revise/:id/finish` | `{attempts, result:"revised"\|"kept"\|"failed"\|"release", code, answer?, model?, workMs?, sources?, holds}` → `200 {status}`. `sources` = `[{ref, org, url, grade, use:"basis"\|"brief", quote}]`, `holds` = `[{url, code}]`. `409`: 시도·리스·질문 상태가 안 맞음(`closed`) 또는 지금 답의 판이 바뀜·활성 턴 처리 중(`stale`, 행은 `waiting` 으로 돌아가고 시도 하나를 돌려준다). `422`: 아래 서버 검사 위반(행은 `failed` 규칙) |
+
+- `revised` 의 서버 검사: 답 스키마·크기·금지어, `kind="behavior"`, `fromRecords` 가 지금 답과 같음, 단계가 지금 답 이상 9 이하, `basis`·근거 ref 가 지금 답의 값·「일반 권고」·`sources[].ref` 가운데 하나, `use="brief"` ref 는 할 일의 근거가 아님, 주소가 허용 호스트. 바뀜(`change`·`changed`)은 서버가 다시 계산한다. 가족의 카드 갱신 횟수는 올리지 않는다.
+- `GET /ask/:id` 에 `revisions:[{version, afterTurnId, lines, changed, sources:[{ref, tag, url, quote}]}]`(끝난 것만). `find.status` 에 `revising` 을 더한다(고치는 중, 30분 안). `GET /ask` 목록의 `note` 는 미뤘다가 찾아 고친 건이면 「답을 고쳤어요」.
+- `GET /research/found` 항목에 선택 칸 `hold`(`earlier_consult`·`conflict`). `POST /evidence-found/:id/decision` 은 같은 묶음에서 보류를 지운다.
+
 ## 관리
 
 관리 기능(적재·세션 무효화·**관리자 기기 등록·앱 안 자료 찾기의 켜고 끄기**)은 **웹 API 로 노출하지 않는다.** 관리자 PC 의 `tools/ingest`·`tools/admin` 이 wrangler 로 D1 에 직접 실행한다(공격 표면 축소).

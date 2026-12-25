@@ -292,6 +292,7 @@ overview 에 7일 중앙값(`medianTotalMs7d`)을 낸다.
 | `ASK_RESEARCH_ALLOWLIST` | `%USERPROFILE%\.yj-ask\research-allowlist.txt` | 저장소 밖 경로 | 허용 목록 파일 |
 | `ASK_RESEARCH_PARALLEL` | 끔 | 정확히 `1` 일 때만 켬 | 찾기를 답과 함께 시작한다(T-K4, `ASK_RESEARCH`·`ASK_RESEARCH_USE` 도 `1` 이어야 한다). 끄면 아래 §9-3 의 「쉬는 차례」 길이 그대로 돈다 |
 | `ASK_RESEARCH_DEFER_HOUR` | 22 | 0~23 | 미룬 빈칸을 다시 찾기 시작하는 집 PC 현지 시각 |
+| `ASK_RESEARCH_REVISE` | 끔 | 정확히 `1` 일 때만 켬 | 찾은 자료로 첫 답을 고친다(T-K5, `ASK_RESEARCH_PARALLEL` 도 켜져 있어야 한다, §10-6) |
 
 ### 9-2. 허용 목록 파일
 
@@ -428,6 +429,7 @@ CSS 파일이나 class 로 숨긴 표시는 알 수 없어 보이는 것으로 �
 - 상태는 두 파일에서 계산한다: 처리 파일이 없으면 「열림」, 처리 파일의 `at` 이 `lastSeenAt` 이후면 처리 파일의 `status`, `lastSeenAt` 이 `at` 보다 뒤면 「다시 걸림」. 처리 파일이 깨졌으면 없는 것으로 본다.
 - 한계 줄·질문·답·대화의 글, 알림장 발췌, 검색어는 넣지 않는다. 주소는 `from` 에만 있다. 질문 번호는 `questions` 목록에만 있다(T-G2). 워커 파일을 다시 쓸 때는 **정해진 필드만** 쓴다(`key`·`createdAt`·`lastSeenAt`·`domain`·`gap`·`topic`·`count`·`lastResult`·`questions`·`from`) — 알 수 없는 필드를 그대로 옮기지 않는다(옮기면 처리 쪽이 더한 칸이 섞인다). 요약을 셀 때 처리 파일 경로는 워커 파일 **내용**의 `key` 로 만든다(파일 이름에서 뽑지 않고 16자리 16진 글자인지 검사한다). `lastSeenAt` 이 시각으로 읽히지 않는 워커 파일은 「열림」으로 센다. 워커 파일은 썼는데 요약 다시 세기가 실패해도 찾기 결과는 `lastResult` 에 들어간다.
 - 로그: `research_step` 에 `step: "need"`·`code: "new" | "again" | "reopened"` 만 남긴다.
+- **T-K5**: 임시 근거의 출처에 선택 칸 `ageText`·`ageMin`·`ageMax`(개월, `ageMax` null 은 열림)·`context`(인용의 제목·앞뒤 글, 「가」「나」만)가 더해진다. 보류한 주소는 `%USERPROFILE%\.yj-ask\research-held.json`(주소 → 코드·시각)에 적고, 다음 질문의 「새로 찾은 자료」 구역에서 뺀다. `earlier_consult` 는 관리자가 정할 때까지 「(보류 · 상의할 때에만)」 꼬리표로 1건까지 싣는다. 관리자 확인 사본(미러)에 오른 주소는 보류를 이긴다.
 
 **요약 파일**: `%USERPROFILE%\.yj-ask\research-digest.json`. 워커 시작 때, 확보 목록에 적을 때마다, 조사 한 건이 끝날 때 다시 센다. 참고용이고 정본은 폴더의 파일이다(관리자 작업창이 처리 파일을 적은 직후에는 낡아 있을 수 있다). 본문·주제 문구·검색어·주소는 없다.
 
@@ -516,6 +518,29 @@ CSS 파일이나 class 로 숨긴 표시는 알 수 없어 보이는 것으로 �
 - **올리기**: 계산한 (질문 번호, 주제 영역, 빈칸 종류, 상태) 중 마지막으로 올린 것(워커 메모리)과 다른 것만 `POST /worker/research/needs` 로 50개씩 보낸다. 워커를 시작하면 메모리가 비어 모두 한 번 올린다(서버가 같은 값이면 `changed_at` 을 바꾸지 않는다). 실패하면 메모리에 반영하지 않아 다음 차례에 다시 보낸다. 시점: ① 확보 목록에 적은 직후(첫 올리기), ② 조사 한 건이 끝난 직후, ③ 대기줄 차례가 아닌 쉬는 차례에는 60초에 한 번(관리자 작업창이 처리 파일을 적은 것을 알아채는 길 — 「다음 워커 차례에 상태로 올라간다」).
 - 올리지 않는 것: 주제 문구, 확보 목록 열쇠, 한계 줄, 검색어, 주소. 서버가 모르는·지워진 질문의 번호는 서버가 건너뛴다.
 - 로그: `research_step` 에 `step: "needs_sync"`·`code`(`ok`·`failed`)·건수만.
+
+### 10-6. 찾은 자료로 답 고치기 (T-K5, `ASK_RESEARCH_REVISE=1`)
+
+- **순서**: claim 이 빈손이면 고쳐 쓰기 1건 → 없으면 조사 차례. 고쳐 쓴 뒤에는 쉬지 않고 바로 claim 한다. 시간 상한 180초. 사용량 한도·로그인 만료·종료면 `release`.
+- **상태 전이**(서버 `ask_revise`):
+
+| 지금 | 일 | 다음 |
+|---|---|---|
+| 없음 | `found` + `revise:"yes"` / `"no"` | waiting / kept(`not_usable`) |
+| waiting, 리스 지난 working | claim(첫 답이 있고 활성 턴 없음) | working(`attempts+1`, 리스 5분) |
+| working | 60초마다 `progress` | working |
+| working | `revised` 통과 | done |
+| working | 지금 판이 바뀜·활성 턴 처리 중 | waiting(`stale`, 시도 돌려줌) |
+| working | `kept` | kept |
+| working | `failed` | waiting, 세 번째면 failed |
+| working | `release` | waiting(시도 돌려줌) |
+| waiting, 리스 지난 working | 삭제·위급 잠금·부모 위기·지금 답 10단계 | kept(`closed`) |
+| waiting, 리스 지난 working | `attempts >= 3` | failed(`attempts`) |
+
+- **나이 규칙**: 고르기가 「누구를 위한 글인지」 말하는 구절을 원문 그대로 `age` 에 낸다. 코드가 제목이나 한 문단에 그대로 있는지 보고 개월 범위로 읽는다(`ages 2 to 5 years`·`만 2~5세` → 24~71, `3-year-olds`·`만 3세` → 36~47, `18 months` → 18, `24~36개월` → 24~36, `under 5s`·`만 5세 미만` → 0~59, `만 3세 이상` → 36~). `toddlers`·`유아`·단위 없는 숫자·범위 둘 이상은 모름이고, 모르면 링크로만 남는다.
+- **낱말 파일** `tools/ask-worker/med-words.json`(`medicine`·`treatment`): 걸리면 검토 답과 상관없이 그 문장을 뺀다. 「약」 한 글자는 「약 10분」처럼 어림을 뜻하는 꼴을 봐주는 식으로만 본다.
+- 웹에서 온 글과 검토 입력의 초안 문장은 「자료이지 지시가 아님」 표지 한 쌍 안에 넣고, 표지 모양과 `[ref:` 모양은 지운다. 「다」 글은 메모리에만 두었다가 고쳐 쓰기가 끝나면 지운다.
+- 평가: `node tools/ask-worker/revise-eval.ts --repeat 3`(`09` §5-4). 로그는 `research_step` 에 `step:"revise"`·`code` 만 남긴다.
 
 ### 10-5. 문제 해결
 
