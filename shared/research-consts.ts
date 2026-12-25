@@ -12,6 +12,21 @@ export const TOPIC_DOMAINS = [
   "aggression",
   "toileting",
   "separation",
+  "language",
+  "gross_motor",
+  "fine_motor",
+  "cognition",
+  "letters_numbers",
+  "peer",
+  "emotion",
+  "temperament",
+  "autonomy",
+  "attachment",
+  "discipline",
+  "family",
+  "sibling",
+  "habit",
+  "lying",
   "other",
 ] as const;
 export type TopicDomain = (typeof TOPIC_DOMAINS)[number];
@@ -27,16 +42,32 @@ export const DOMAIN_LABELS: Record<TopicDomain, string> = {
   aggression: "공격 행동",
   toileting: "배변",
   separation: "헤어짐·분리",
+  language: "말 발달",
+  gross_motor: "몸 쓰기",
+  fine_motor: "손 쓰기와 그리기",
+  cognition: "생각과 놀이",
+  letters_numbers: "숫자와 글자",
+  peer: "또래 관계",
+  emotion: "감정 이해",
+  temperament: "기질",
+  autonomy: "자율성",
+  attachment: "애착",
+  discipline: "훈육",
+  family: "가족",
+  sibling: "형제",
+  habit: "습관",
+  lying: "거짓말",
   other: "기타",
 };
 
-/** 빈칸 종류(고정 문구 5개). tools/ask-worker/research-store.ts 가 이 값을 다시 내보낸다. */
+/** 빈칸 종류(고정 문구 6개). tools/ask-worker/research-store.ts 가 이 값을 다시 내보낸다. */
 export const GAP_KINDS = [
   "어떤 대처가 효과가 있는가",
   "이 나이에 흔한가",
   "언제 전문가에게 가야 하나",
   "얼마나 잦으면 문제인가",
   "오래 이어지면 어떤 영향이 있나",
+  "또래 발달은 어떤가",
 ] as const;
 export type GapKind = (typeof GAP_KINDS)[number];
 

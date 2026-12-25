@@ -906,7 +906,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
             dropped("paused");
             continue;
           }
-          // 종류를 모르면 다섯 가지를 모두 조사한 주제만 판정 전에 거를 수 있다
+          // 종류를 모르면 여섯 가지를 모두 조사한 주제만 판정 전에 거를 수 있다
           if (GAP_KINDS.every(recent)) {
             dropped("all_recent");
             continue;

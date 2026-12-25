@@ -24,15 +24,25 @@ TOPICS: dict[str, dict] = json.loads(Path(__file__).with_name("topics.json").rea
 
 
 def detect_topics(question: str, domains: list[str], keywords: list[str]) -> list[str]:
-    """확장이 준 domains 를 먼저, 부족하면 질문·낱말에서 주제를 알아본다."""
-    found = [d for d in domains if d in TOPICS]
+    """확장이 준 domains 를 먼저, 부족하면 질문·낱말에서 주제를 알아본다.
+
+    기존 주제와 새 주제(strict)를 따로 최대 3개씩 골라, 새 주제가 기존 주제를 밀어내지 않게 한다.
+    `skip` 낱말은 그 주제를 알아볼 때만 지우고 본다(「목소리」가 「소리」로 읽히지 않게).
+    """
     blob = (question + " " + " ".join(keywords)).lower().replace(" ", "")
-    for name, t in TOPICS.items():
-        if name in found:
-            continue
-        if any(w.replace(" ", "") in blob for w in t["words"]):
-            found.append(name)
-    return found[:3]
+
+    def pick(strict: bool) -> list[str]:
+        names = [n for n, t in TOPICS.items() if bool(t.get("strict")) == strict]
+        found = [d for d in domains if d in names]
+        for name in names:
+            text = blob
+            for s in TOPICS[name].get("skip", []):
+                text = text.replace(s, "")
+            if name not in found and any(w.replace(" ", "") in text for w in TOPICS[name]["words"]):
+                found.append(name)
+        return found[:3]
+
+    return [*pick(False), *pick(True)]
 
 
 # ───────────────────────── 알림장 전체 글 ─────────────────────────

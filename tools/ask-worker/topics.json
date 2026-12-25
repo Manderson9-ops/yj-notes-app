@@ -13,7 +13,8 @@
     "int": ["INT-SLEEP"],
     "norm": ["NORM-SLEEP"],
     "guide": [],
-    "note": ""
+    "note": "",
+    "skip": ["잠깐", "잠시", "어깨"]
   },
   "tantrum": {
     "label": "떼쓰기",
@@ -21,7 +22,8 @@
     "int": ["INT-TANTRUM"],
     "norm": ["NORM-TANTRUM"],
     "guide": [],
-    "note": ""
+    "note": "",
+    "skip": ["말소리", "목소리"]
   },
   "fear": {
     "label": "무서움·불안",
@@ -29,7 +31,8 @@
     "int": ["INT-FEAR"],
     "norm": ["NORM-FEAR"],
     "guide": [],
-    "note": ""
+    "note": "",
+    "skip": ["즐겁"]
   },
   "fluency": {
     "label": "말 더듬",
@@ -62,7 +65,9 @@
     "int": ["INT-AGGR"],
     "norm": [],
     "guide": [],
-    "note": ""
+    "note": "",
+    "skip": ["밀가루", "비밀"],
+    "normExtra": true
   },
   "toileting": {
     "label": "배변",
@@ -70,7 +75,8 @@
     "int": ["INT-TOILET"],
     "norm": [],
     "guide": [],
-    "note": ""
+    "note": "",
+    "normExtra": true
   },
   "separation": {
     "label": "헤어짐·분리",
@@ -78,6 +84,202 @@
     "int": ["INT-SEPAR"],
     "norm": [],
     "guide": [],
-    "note": ""
+    "note": "",
+    "normExtra": true
+  },
+  "language": {
+    "label": "말 발달",
+    "words": [
+      "문장",
+      "단어",
+      "언어",
+      "어휘",
+      "발음",
+      "말이늦",
+      "말을늦",
+      "말이트",
+      "말문",
+      "말을못",
+      "말을안해",
+      "말을잘못",
+      "말이또래",
+      "말수가",
+      "말하기"
+    ],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "gross_motor": {
+    "label": "몸 쓰기",
+    "words": [
+      "대근육",
+      "달리기",
+      "점프",
+      "계단",
+      "자전거",
+      "걸음마",
+      "한발로",
+      "공차",
+      "운동발달",
+      "몸을잘못"
+    ],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "fine_motor": {
+    "label": "손 쓰기와 그리기",
+    "words": [
+      "가위",
+      "단추",
+      "소근육",
+      "젓가락",
+      "연필",
+      "크레용",
+      "색칠",
+      "그림을",
+      "그리기",
+      "손힘",
+      "손을잘못"
+    ],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "cognition": {
+    "label": "생각과 놀이",
+    "words": [
+      "집중",
+      "기억력",
+      "색깔",
+      "색이름",
+      "퍼즐",
+      "역할놀이",
+      "상상놀이",
+      "가장놀이",
+      "혼자놀이",
+      "놀이방법"
+    ],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "letters_numbers": {
+    "label": "숫자와 글자",
+    "words": ["숫자", "글자", "한글", "수세기", "이름쓰", "알파벳"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "peer": {
+    "label": "또래 관계",
+    "words": ["친구", "어울", "또래와", "또래랑", "또래들", "또래관계", "사회성"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "emotion": {
+    "label": "감정 이해",
+    "words": ["감정", "기분", "속상해", "공감", "마음을표현"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "temperament": {
+    "label": "기질",
+    "words": ["기질", "예민", "까다로", "내성적", "소심"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "autonomy": {
+    "label": "자율성",
+    "words": ["스스로", "혼자하려", "혼자입", "옷입", "자율성", "자기조절"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "attachment": {
+    "label": "애착",
+    "words": ["애착", "껌딱지", "안아달", "엄마만찾", "아빠만찾"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "discipline": {
+    "label": "훈육",
+    "words": ["훈육", "혼내", "혼냈", "벌을", "체벌", "타임아웃", "말을안들", "칭찬", "버릇없"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "family": {
+    "label": "가족",
+    "words": ["부부", "이혼", "별거", "엄마아빠가싸", "조부모", "육아분담"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "sibling": {
+    "label": "형제",
+    "words": ["동생", "형제", "자매", "남매", "질투"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "habit": {
+    "label": "습관",
+    "words": [
+      "손톱",
+      "물어뜯",
+      "손가락빨",
+      "손을빨",
+      "공갈",
+      "쪽쪽이",
+      "코파",
+      "코를파",
+      "머리카락을뽑"
+    ],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
+  },
+  "lying": {
+    "label": "거짓말",
+    "words": ["거짓말", "지어내"],
+    "int": [],
+    "norm": [],
+    "guide": [],
+    "note": "",
+    "strict": true
   }
 }
