@@ -25,7 +25,7 @@ afterEach(() => {
 
 const sql = (s: string, ...args: (string | number | null)[]) =>
   h.fake.sqlite.prepare(s).run(...args);
-const one = <T>(s: string): T => rows<T>(h, s)[0] as T;
+const one = (s: string): unknown => rows(h, s)[0];
 
 const URL_A = "https://www.cdc.gov/synthetic/food";
 const URL_NHS = "https://www.nhs.uk/synthetic/food";
@@ -103,12 +103,18 @@ async function claim(): Promise<Claim> {
 
 const revisedAnswer = {
   ...FIRST,
-  tryNow: [FIRST.tryNow![0]!, { action: NEW_ACTION, basis: REF }],
+  tryNow: [...FIRST.tryNow.slice(0, 1), { action: NEW_ACTION, basis: REF }],
   evidence: [...FIRST.evidence, { ref: REF, point: "확인 전 자료: 하나씩 권하라고 해요" }],
 };
-const sources = [
-  { ref: REF, org: "합성 보건 기관", url: URL_A, grade: "가", use: "basis", quote: null },
-];
+const SOURCE = {
+  ref: REF,
+  org: "합성 보건 기관",
+  url: URL_A,
+  grade: "가",
+  use: "basis",
+  quote: null,
+};
+const sources = [SOURCE];
 const finishBody = (c: Claim, over: Record<string, unknown> = {}) => ({
   attempts: c.attempts,
   result: "revised",
@@ -128,14 +134,19 @@ const progress = (c: Claim) =>
   });
 
 const row = () =>
-  one<{ status: string; code: string | null; attempts: number; version: number | null }>(
-    "SELECT status, code, attempts, version FROM ask_revise",
-  );
+  one("SELECT status, code, attempts, version FROM ask_revise") as {
+    status: string;
+    code: string | null;
+    attempts: number;
+    version: number | null;
+  };
 const history = () => rows<{ version: number }>(h, "SELECT version FROM ask_answer_history");
 const current = () =>
-  one<{ answer_json: string; review_score: number; level: number }>(
-    "SELECT answer_json, review_score, level FROM ask_answer",
-  );
+  one("SELECT answer_json, review_score, level FROM ask_answer") as {
+    answer_json: string;
+    review_score: number;
+    level: number;
+  };
 
 interface Detail {
   find: { status: string; line: string; missing: string | null; ask: string | null } | null;
@@ -350,8 +361,8 @@ describe("서버 검사(A2·A10)", () => {
       "모르는 ref",
       { answer: { ...revisedAnswer, tryNow: [{ action: NEW_ACTION, basis: "모르는 자료" }] } },
     ],
-    ["brief 를 할 일에", { sources: [{ ...sources[0]!, use: "brief" }] }],
-    ["허용 밖 주소", { sources: [{ ...sources[0]!, url: "https://example.test/a" }] }],
+    ["brief 를 할 일에", { sources: [{ ...SOURCE, use: "brief" }] }],
+    ["허용 밖 주소", { sources: [{ ...SOURCE, url: "https://example.test/a" }] }],
     ["답 없음", { answer: undefined }],
   ];
   it.each(bad)("%s 은 422 이고 답은 그대로", async (_n, over) => {
@@ -376,7 +387,7 @@ describe("서버 검사(A2·A10)", () => {
     const c = await claim();
     await finish(c, {
       answer: { ...FIRST, limits: "합성 한계 글이에요." },
-      sources: [{ ...sources[0]!, url: URL_NHS, grade: "나", quote: "A synthetic quote." }],
+      sources: [{ ...SOURCE, url: URL_NHS, grade: "나", quote: "A synthetic quote." }],
     });
     const [r] = (await detail(id)).revisions;
     expect(r).toMatchObject({ lines: ["빈 부분을 채웠어요"], changed: [] });

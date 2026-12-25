@@ -555,10 +555,7 @@ const AGE_FORMS: readonly [RegExp, (m: RegExpExecArray) => AgeRange | null][] = 
     (m) => ({ min: Number(m[1]) * (isMonths(m[2] ?? "") ? 1 : 12), max: null }),
   ],
   [
-    new RegExp(
-      `(\\d+)(${YEARS}|${MONTHS})\\s*(?:이상|(?:and|or)\\s+(?:older|over|up|above))`,
-      "g",
-    ),
+    new RegExp(`(\\d+)(${YEARS}|${MONTHS})\\s*(?:이상|(?:and|or)\\s+(?:older|over|up|above))`, "g"),
     (m) => ({ min: Number(m[1]) * (isMonths(m[2] ?? "") ? 1 : 12), max: null }),
   ],
   [
@@ -571,7 +568,8 @@ const AGE_FORMS: readonly [RegExp, (m: RegExpExecArray) => AgeRange | null][] = 
 ];
 
 /** 읽지 못한 조건 말이 남으면 범위를 모르는 것으로 본다. */
-const AGE_QUALIFIER = /이하|이전|이후|부터|까지|넘|up to|until|younger|older|under|over|after|before|from\b.*\bto\b/;
+const AGE_QUALIFIER =
+  /이하|이전|이후|부터|까지|넘|up to|until|younger|older|under|over|after|before|from\b.*\bto\b/;
 
 /** 나이 구절 → 개월 범위. 단위가 없거나, 범위가 둘 이상이거나, 읽지 못한 조건이 있으면 null. */
 export function parseAge(text: string): AgeRange | null {
@@ -581,7 +579,7 @@ export function parseAge(text: string): AgeRange | null {
     .replace(/(months?|years?|개월|세)\s+to\s+(\d)/g, "$1-$2");
   const found: (AgeRange | null)[] = [];
   for (const [form, read] of AGE_FORMS) {
-    for (const m of [...rest.matchAll(form)]) found.push(read(m as RegExpExecArray));
+    for (const m of [...rest.matchAll(form)]) found.push(read(m));
     rest = rest.replace(form, " ");
   }
   const only = found[0];

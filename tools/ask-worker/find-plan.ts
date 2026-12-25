@@ -49,6 +49,10 @@ export interface KnowledgeRow {
   say: string;
   status: "sealed" | "confirmed" | "unconfirmed" | "held" | "dropped";
   usable: boolean;
+  /** 고쳐 쓰기의 검토가 견줄 칸(T-K5). */
+  doNotSay?: string;
+  direction?: string;
+  caution?: string;
 }
 
 const AGE_LINE = /현재 월령: (\d{1,3})개월/;
@@ -135,6 +139,9 @@ export function adaptRow(raw: unknown): KnowledgeRow | null {
     say,
     status,
     usable: say !== "",
+    doNotSay: text(r.do_not_say).trim(),
+    direction: text(r.direction).trim(),
+    caution: text(r.caution).trim(),
   };
 }
 
