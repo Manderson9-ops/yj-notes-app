@@ -12,6 +12,7 @@ import {
   type NeedItem,
   type NeedStatus,
 } from "../../shared/research-schema.ts";
+import { linkOnly, USE_CLASSES } from "../../shared/research-hosts.ts";
 import { cleanWeb, QUOTE_MAX, researchRef } from "./research-text.ts";
 
 export const RESEARCH_DIR = "research";
@@ -47,6 +48,8 @@ const sourceSchema = z.object({
   summary: z.string().nullable(),
   summaryReview: z.enum(["pass", "fail", "skipped"]),
   dropped: z.array(z.enum(DROP_CODES)),
+  /** 이용 조건 등급(T-K3). 옛 기록에는 없다. */
+  useClass: z.enum(USE_CLASSES).optional(),
 });
 export type ResearchSource = z.infer<typeof sourceSchema>;
 
@@ -136,6 +139,7 @@ export function researchedRecently(
     if (!(Date.parse(r.createdAt) >= since)) return false; // 날짜로 못 읽으면 세지 않는다
     if (
       r.result === "found" &&
+      r.sources.some((s) => s.quotes.length > 0) && // 링크만 찾은 기록은 넓게 세지 않는다
       r.topic.trim() !== "" &&
       repeatKey(r.domain, r.topic, r.gap) === wide
     )
@@ -487,6 +491,70 @@ export function needStatusItems(dir: string, researchUse: boolean): NeedItem[] {
       a.domain.localeCompare(b.domain) ||
       a.gapKind.localeCompare(b.gapKind),
   );
+}
+
+// ── 저장하지 않는 글 비우기(워커 시작 때, docs/12 §9-2) ───────
+
+/** 「다」 호스트 출처의 인용·요약을 비운다. 고친 파일 수. 파일 하나가 실패해도 계속한다. */
+export function scrubLinkRecords(dir: string): number {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+  } catch {
+    return 0;
+  }
+  let changed = 0;
+  for (const n of names) {
+    try {
+      const path = join(dir, n);
+      const record = recordSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+      const stale = record.sources.filter(
+        (s) => linkOnly(s.url) && (s.quotes.length > 0 || s.summary !== null),
+      );
+      if (stale.length === 0) continue;
+      for (const s of stale)
+        Object.assign(s, { quotes: [], summary: null, summaryReview: "skipped", useClass: "다" });
+      writeAtomic(path, record);
+      changed += 1;
+    } catch {
+      // 깨진 파일
+    }
+  }
+  return changed;
+}
+
+/**
+ * `found` 인데 같은 (영역, 주제, 종류)의 조사 기록에 쓸 인용이 남지 않은 확보 목록을 `empty` 로 바꾼다.
+ * 처리 파일(.done.json)은 건드리지 않는다. 고친 파일 수.
+ */
+export function scrubNeedResults(dir: string, needsDir: string): number {
+  let names: string[];
+  try {
+    names = readdirSync(needsDir).filter(isWorkerFile);
+  } catch {
+    return 0;
+  }
+  const usable = new Set(
+    readRecords(dir)
+      .filter(
+        (r) =>
+          r.result === "found" && r.sources.some((s) => !linkOnly(s.url) && s.quotes.length > 0),
+      )
+      .map((r) => topicKey(r.domain, r.topic, r.gap)),
+  );
+  let changed = 0;
+  for (const n of names) {
+    try {
+      const need = needSchema.parse(JSON.parse(readFileSync(join(needsDir, n), "utf8")));
+      if (need.lastResult !== "found" || usable.has(topicKey(need.domain, need.topic, need.gap)))
+        continue;
+      setNeedResult(needsDir, need.key, "empty");
+      changed += 1;
+    } catch {
+      // 깨진 파일
+    }
+  }
+  return changed;
 }
 
 // ── 근거 묶음 구역 ──────────────────────────────────────────

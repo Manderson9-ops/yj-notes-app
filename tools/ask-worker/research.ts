@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { GENERAL_BASIS } from "../../shared/ask-schema.ts";
+import { hostClass } from "../../shared/research-hosts.ts";
 import type { Answer } from "./answer-schema.ts";
 import {
   domainSchema,
@@ -26,6 +27,7 @@ import type { Logger } from "./logger.ts";
 import { readMirror } from "./research-mirror.ts";
 import type { PromptQuestion } from "./prompts.ts";
 import { allowedUrl, fetchPage, type Allowlist, type HttpFetch } from "./research-fetch.ts";
+import { attachedPdf, pageClass } from "./research-grade.ts";
 import {
   buildResearchDigest,
   countNeeds,
@@ -237,6 +239,8 @@ export interface ResearchDeps {
   model: string;
   prompts: { judge: string; search: string; pick: string; review: string };
   fetch: HttpFetch;
+  /** PDF → 문단(research-pdf.ts). 없으면 PDF 는 받지 못한 것으로 친다. */
+  pdf?: (bytes: Uint8Array, signal: AbortSignal) => Promise<string[]>;
   timeoutMs: number;
   dailyMax: number;
   /** 빈칸 판정 하루 상한(첫 답·후속 답 합산). */
@@ -369,6 +373,18 @@ export async function runResearch(
     }
   };
 
+  /** 첨부 PDF 의 문단. 최종 주소의 호스트가 글과 다르거나 읽지 못하면 빈 목록. */
+  const attachment = async (url: string, host: string): Promise<string[]> => {
+    const file = await step("fetch", () =>
+      fetchPage(url, deps.allow, { fetch: deps.fetch, signal: ctrl.signal }),
+    );
+    ctrl.signal.throwIfAborted();
+    const read = deps.pdf;
+    if (!read || !file.ok || !file.pdf || new URL(file.url).hostname !== host) return [];
+    const { pdf } = file;
+    return step("pdf", () => read(pdf, ctrl.signal));
+  };
+
   const handle = async (c: { title: string; url: string }): Promise<void> => {
     const page = await step("fetch", () =>
       fetchPage(c.url, deps.allow, { fetch: deps.fetch, signal: ctrl.signal }),
@@ -379,7 +395,26 @@ export async function runResearch(
       if (page.network) broken = true;
       return;
     }
-    const paragraphs = extractParagraphs(page.html);
+    // 등급(docs/12 §9-2)과 문단. 「다」 글의 문장은 대조에만 쓰고 파일에 쓰지 않는다
+    const host = new URL(page.url).hostname;
+    const cls = pageClass(page.url, page.html);
+    let paragraphs: string[];
+    if (page.pdf) {
+      const { pdf } = page;
+      const read = deps.pdf;
+      if (!read) {
+        drop("fetch_failed");
+        return;
+      }
+      paragraphs = await step("pdf", () => read(pdf, ctrl.signal));
+    } else {
+      paragraphs = extractParagraphs(page.html);
+      // 글마다 등급을 정하는 호스트(WHO 제외)의 첨부 PDF 1개. 실패하면 글 문단만으로 이어 간다
+      const graded = cls !== "다" && hostClass(host) === "page" && !/(^|\.)who\.int$/.test(host);
+      const link = graded && deps.pdf ? attachedPdf(page.url, page.html) : null;
+      if (link) paragraphs = paragraphs.concat(await attachment(link, host));
+    }
+    ctrl.signal.throwIfAborted();
     const body = paragraphs.join("\n");
     if (body.length < MIN_BODY_CHARS) {
       drop("too_short");
@@ -406,7 +441,7 @@ export async function runResearch(
     }
     const source: ResearchSource = {
       url: page.url,
-      title: cleanWeb(pageTitle(page.html) || c.title, 200),
+      title: cleanWeb(page.pdf ? c.title || page.org : pageTitle(page.html) || c.title, 200),
       org: page.org,
       fetchedAt: now().toISOString(),
       bodySha256: createHash("sha256").update(body).digest("hex"),
@@ -414,6 +449,7 @@ export async function runResearch(
       summary: null,
       summaryReview: "skipped",
       dropped: [],
+      useClass: cls,
     };
     for (const q of picked.quotes.slice(0, 3)) {
       const hit = matchQuote(q, paragraphs);
@@ -421,8 +457,11 @@ export async function runResearch(
       else if (!source.quotes.includes(hit)) source.quotes.push(hit);
     }
     if (source.quotes.length === 0) return;
+    if (cls === "다") source.quotes = []; // 파일에 한 번도 쓰지 않는다
     record.sources.push(source);
+    if (cls === "다") return;
     record.firstQuoteMs ??= Math.round(performance.now() - t0);
+    if (cls === "나") return;
     const summary = picked.summary.slice(0, 300);
     if (!summaryPasses(summary, source.quotes)) {
       drop("summary_check", source);
@@ -572,14 +611,21 @@ interface RequestOutcome {
   sources: UploadSource[];
 }
 
-/** 조사 기록의 통과한 출처(인용이 있는 것) → 업로드 모양. 주소가 300자를 넘으면 그 출처는 보내지 않는다. */
+/** 확보 목록에 적을 결과. 링크만 찾았으면 「확보했어요」가 되지 않게 empty 다. */
+function needResultOf(record: ResearchRecord): NeedResult {
+  if (record.result === "running") return "error";
+  if (record.result === "found" && !record.sources.some((s) => s.quotes.length > 0)) return "empty";
+  return record.result;
+}
+
+/** 조사 기록의 통과한 출처(인용이 있거나 링크 자료) → 업로드 모양. 주소가 300자를 넘으면 그 출처는 보내지 않는다. */
 function uploadSources(
   record: ResearchRecord,
   domain: TopicDomain,
   gapKind: GapKind,
 ): UploadSource[] {
   return record.sources
-    .filter((s) => s.quotes.length > 0 && s.url.length <= RESEARCH_URL_MAX)
+    .filter((s) => (s.quotes.length > 0 || s.useClass === "다") && s.url.length <= RESEARCH_URL_MAX)
     .slice(0, RESEARCH_SOURCES_MAX)
     .map((s, i) => ({
       url: s.url,
@@ -588,7 +634,11 @@ function uploadSources(
       domain,
       gapKind,
       quotes: s.quotes.slice(0, RESEARCH_QUOTES_MAX).map((x) => x.slice(0, 1000)),
-      summary: s.summaryReview === "pass" && s.summary ? s.summary.slice(0, 300) : null,
+      summary:
+        s.useClass !== "나" && s.useClass !== "다" && s.summaryReview === "pass" && s.summary
+          ? s.summary.slice(0, 300)
+          : null,
+      ...(s.useClass ? { useClass: s.useClass } : {}),
       fetchedAt: s.fetchedAt.slice(0, 40),
     }));
 }
@@ -852,7 +902,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     let out: Awaited<ReturnType<typeof runResearch>>;
     try {
       out = await runResearch(deps, { domain: domainName, topic, kind }, signal);
-      last = out.record.result === "running" ? "error" : out.record.result;
+      last = needResultOf(out.record);
     } finally {
       result(key, last);
     }
@@ -944,7 +994,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
         try {
           const out = await runResearch(deps, { domain, topic, kind }, signal);
           exitKind = out.exitKind;
-          last = out.record.result === "running" ? "error" : out.record.result;
+          last = needResultOf(out.record);
         } finally {
           result(key, last);
         }

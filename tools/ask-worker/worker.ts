@@ -38,8 +38,11 @@ import {
   RESEARCH_DIGEST_FILE,
   NEEDS_DIR,
   RESEARCH_DIR,
+  scrubLinkRecords,
+  scrubNeedResults,
 } from "./research-store.ts";
-import { MIRROR_FILE, readMirror, refreshMirror } from "./research-mirror.ts";
+import { MIRROR_FILE, readMirror, refreshMirror, scrubMirror } from "./research-mirror.ts";
+import { pdfParagraphs } from "./research-pdf.ts";
 import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import { createLogger, pruneLogs } from "./logger.ts";
@@ -130,6 +133,23 @@ export function makeResearcher(
     off("bad_path");
     return undefined;
   }
+  // 확보 목록 폴더도 저장소·DATA_DIR 밖일 때만 쓴다
+  const needsDir = join(cfg.home, NEEDS_DIR);
+  const needsOk = researchDirAllowed(needsDir, cfg.dataDir);
+  // 저장하지 않는 자료의 옛 글을 비운다(허용 목록이 없어도 한다). 하나가 실패해도 다음을 한다
+  let scrubbed = 0;
+  const scrub = (fn: () => number): void => {
+    try {
+      scrubbed += fn();
+    } catch {
+      off("scrub_error");
+    }
+  };
+  scrub(() => scrubLinkRecords(dir));
+  if (needsOk) scrub(() => scrubNeedResults(dir, needsDir));
+  const { mirrorPath } = o;
+  if (mirrorPath) scrub(() => scrubMirror(mirrorPath));
+  o.log("research_step", { step: "scrub", count: scrubbed });
   let listText: string;
   try {
     listText = readFileSync(cfg.researchAllowlist, "utf8");
@@ -149,9 +169,6 @@ export function makeResearcher(
     off("empty_allowlist");
     return undefined;
   }
-  // 확보 목록 폴더도 저장소·DATA_DIR 밖일 때만 쓴다
-  const needsDir = join(cfg.home, NEEDS_DIR);
-  const needsOk = researchDirAllowed(needsDir, cfg.dataDir);
   if (!needsOk) off("bad_needs_path");
   const work = join(cfg.home, "work");
   mkdirSync(work, { recursive: true });
@@ -179,6 +196,7 @@ export function makeResearcher(
       review: RESEARCH_REVIEW_PROMPT_FILE,
     },
     fetch: o.fetch ?? ((url, init) => fetch(url, init)),
+    pdf: (bytes, signal) => pdfParagraphs(bytes, { pythonBin: cfg.pythonBin, signal }),
     timeoutMs: cfg.researchTimeoutMs,
     dailyMax: cfg.researchDailyMax,
     judgeDailyMax: cfg.researchJudgeDailyMax,

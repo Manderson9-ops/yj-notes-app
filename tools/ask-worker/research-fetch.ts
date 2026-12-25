@@ -50,11 +50,12 @@ export function allowedUrl(raw: string, list: Allowlist): { url: URL; org: strin
 export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type FetchOutcome =
-  | { ok: true; url: string; org: string; html: string }
+  | { ok: true; url: string; org: string; html: string; pdf?: Uint8Array }
   | { ok: false; code: "not_allowed" | "fetch_failed"; network: boolean };
 
 export const FETCH_TIMEOUT_MS = 20_000;
 export const FETCH_MAX_BYTES = 2 * 1024 * 1024;
+export const PDF_MAX_BYTES = 12 * 1024 * 1024;
 export const MAX_REDIRECTS = 3;
 const USER_AGENT = "Mozilla/5.0 (compatible; guideline-reader/1.0)";
 
@@ -106,7 +107,7 @@ export async function fetchPage(
       const res = await o.fetch(ok.url.href, {
         method: "GET",
         redirect: "manual",
-        headers: { "user-agent": USER_AGENT, accept: "text/html" },
+        headers: { "user-agent": USER_AGENT, accept: "text/html, application/pdf" },
         signal,
       });
       if (res.status >= 300 && res.status < 400) {
@@ -117,12 +118,14 @@ export async function fetchPage(
         continue;
       }
       const type = res.headers.get("content-type") ?? "";
-      if (res.status !== 200 || !/^\s*text\/html\b/i.test(type)) {
+      const isPdf = /^\s*application\/pdf\b/i.test(type);
+      if (res.status !== 200 || !(isPdf || /^\s*text\/html\b/i.test(type))) {
         await res.body?.cancel();
         return failed("fetch_failed");
       }
-      const bytes = await readCapped(res, o.maxBytes ?? FETCH_MAX_BYTES);
+      const bytes = await readCapped(res, o.maxBytes ?? (isPdf ? PDF_MAX_BYTES : FETCH_MAX_BYTES));
       if (!bytes) return failed("fetch_failed");
+      if (isPdf) return { ok: true, url: ok.url.href, org: ok.org, html: "", pdf: bytes };
       return { ok: true, url: ok.url.href, org: ok.org, html: decode(bytes, type) };
     }
     return failed("fetch_failed");

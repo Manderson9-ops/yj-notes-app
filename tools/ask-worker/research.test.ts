@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { RESEARCH_HOSTS } from "../../shared/research-hosts.ts";
 import { goodAnswer, PACK, review } from "./fixtures.ts";
 import { checkAnswer } from "./checks.ts";
 import { claudeArgs, createClaudeRunner, researchEnv } from "./claude.ts";
@@ -1010,7 +1011,7 @@ describe("설정", () => {
     const logs: (LogFields | undefined)[] = [];
     const o = { log: (_e: string, f?: LogFields) => logs.push(f), ping: () => Promise.resolve() };
     expect(makeResearcher(cfg, o)).toBeUndefined();
-    expect(logs).toEqual([{ code: "no_allowlist" }]);
+    expect(logs).toEqual([{ step: "scrub", count: 0 }, { code: "no_allowlist" }]);
     mkdirSync(cfg.home, { recursive: true });
     writeFileSync(cfg.researchAllowlist, "cdc.gov | CDC\n");
     expect(makeResearcher(cfg, o)).toBeDefined();
@@ -1210,7 +1211,7 @@ describe("연결", () => {
     const doc = readFileSync(join(REPO_ROOT, "docs", "12-ask-worker.md"), "utf8");
     const block = /```\r?\n(cdc\.gov \| CDC[\s\S]*?)```/.exec(doc)?.[1] ?? "";
     const list = parseAllowlist(block);
-    expect(list.allow.length).toBeGreaterThanOrEqual(7);
+    expect(list.allow.map((a) => a.host)).toEqual([...RESEARCH_HOSTS]);
     expect(allowedUrl("https://www.healthychildren.org/a", list)).not.toBeNull();
     for (const paper of [
       "https://www.ncbi.nlm.nih.gov/a",
