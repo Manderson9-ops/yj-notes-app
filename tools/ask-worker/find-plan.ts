@@ -289,7 +289,8 @@ const TAILS: ReadonlySet<string> = new Set([
 ]);
 // 긴 낱말이 앞에 온다(SWAPS 의 순서)
 const TITLE = new RegExp(
-  `^([^가-힣A-Za-z0-9]*)(${Object.keys(SWAPS).join("|")})([가-힣]*)([^가-힣A-Za-z0-9]*)$`,
+  `^([^\\p{L}\\p{M}\\p{N}]*)(${Object.keys(SWAPS).join("|")})([가-힣]*)([^\\p{L}\\p{M}\\p{N}]*)$`,
+  "u",
 );
 
 /**
@@ -326,15 +327,15 @@ const titleOf = (token: string): { swapped: string } | null => {
   return TAILS.has(tail) ? { swapped: lead + role + josaFor(role, tail) + end } : null;
 };
 const safeWord = (token: string): boolean =>
-  SAFE_WORDS.has(token.replace(/[^가-힣A-Za-z0-9]/g, "")) || titleOf(token) !== null;
+  SAFE_WORDS.has(token.replace(/[^\p{L}\p{M}\p{N}]/gu, "")) || titleOf(token) !== null;
 
 /** 호칭이 든 글에 이름일 수 있는 낱말이 하나라도 있으면 null. */
 function swapWords(s: string): string | null {
   if (NAMED_ELDER.test(s)) return null;
   const tokens = s.split(/(\s+)/);
   if (!tokens.some(titleOf)) return s;
-  // 문장부호뿐인 토막은 낱말이 아니다
-  if (!tokens.every((t) => !/[가-힣A-Za-z0-9]/.test(t) || safeWord(t))) return null;
+  // 문장부호뿐인 토막은 낱말이 아니다. 자모·한자·다른 나라 글자는 이름일 수 있으므로 낱말로 본다
+  if (!tokens.every((t) => !/[\p{L}\p{M}\p{N}]/u.test(t) || safeWord(t))) return null;
   return tokens
     .map((t) => titleOf(t)?.swapped ?? t)
     .join("")
