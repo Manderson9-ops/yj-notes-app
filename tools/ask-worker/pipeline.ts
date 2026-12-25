@@ -138,6 +138,8 @@ export interface PipelineHooks {
    * 운영 워커는 넘기지 않는다(아무 일도 하지 않음).
    */
   onFirstDraft?: (answer: Answer | null, hard: readonly CheckIssue[], ctx: DraftContext) => void;
+  /** 질문 풀기와 근거 묶음이 끝났다(질문 풀기가 성공했을 때만). 기다리지 않는다(T-K4). */
+  onPlanned?: (p: { expansion: Expansion; pack: string }) => void;
   /** claude 호출 단계별 실제 모델 ID(평가 기록용). */
   onModel?: (stage: string, model: string) => void;
 }
@@ -339,11 +341,19 @@ export async function answerQuestion(
       : suggestLevel(q.body, sevOf, exp?.ok ? exp.expansion.domains : []),
     isBehavior: exp?.ok ? exp.expansion.isBehaviorQuestion : undefined,
     topic: exp?.ok ? exp.expansion.topic : undefined,
+    scope: exp?.ok ? exp.expansion.scope : undefined,
   };
   const packed = await stage("pack", () =>
     deps.buildPack(q.body, signal, exp?.ok ? exp.expansion : undefined),
   );
   const e = exp?.ok ? exp.expansion : undefined;
+  if (e) {
+    try {
+      hooks.onPlanned?.({ expansion: e, pack: packed.pack });
+    } catch {
+      // 찾기 준비가 답을 막지 않는다
+    }
+  }
   let info: PackInfo & { tokens: number } = {
     ...packed,
     isBehavior: pq.isBehavior,

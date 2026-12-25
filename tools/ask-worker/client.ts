@@ -17,6 +17,7 @@ import {
   RESEARCH_APPROVED_MAX_BYTES,
   type NeedItem,
   type ResearchFinish,
+  type FindReport,
 } from "../../shared/research-schema.ts";
 import type { Answer } from "./answer-schema.ts";
 
@@ -131,6 +132,14 @@ export interface ResearchClient {
   researchApproved(signal?: AbortSignal): Promise<ApprovedResponse>;
 }
 
+/** 동시에 찾기(T-K4) 보고. */
+export interface FindClient {
+  findReport(
+    body: FindReport,
+    signal?: AbortSignal,
+  ): Promise<{ enabled: boolean; status?: string }>;
+}
+
 export const APPROVED_TIMEOUT_MS = 5_000;
 
 export interface AskClient {
@@ -150,7 +159,7 @@ export interface AskClient {
   ping(): Promise<void>;
 }
 
-export function createClient(o: ClientOptions): AskClient & ResearchClient {
+export function createClient(o: ClientOptions): AskClient & ResearchClient & FindClient {
   const doFetch = o.fetchFn ?? fetch;
   const timeoutMs = o.timeoutMs ?? 15_000;
   const base = o.origin.replace(/\/$/, "");
@@ -292,6 +301,21 @@ export function createClient(o: ClientOptions): AskClient & ResearchClient {
         attempts === undefined ? body : { ...body, attempts },
         signal,
       );
+    },
+    async findReport(body, signal) {
+      const res = await call("/api/worker/ask/find", "POST", body, signal);
+      let json: unknown;
+      try {
+        json = await res.json();
+      } catch {
+        throw new ApiError(502);
+      }
+      const o = json as { enabled?: unknown; status?: unknown } | null;
+      if (typeof o?.enabled !== "boolean") throw new ApiError(502);
+      return {
+        enabled: o.enabled,
+        ...(typeof o.status === "string" ? { status: o.status } : {}),
+      };
     },
     async researchNeeds(items, signal) {
       await call("/api/worker/research/needs", "POST", { items }, signal);

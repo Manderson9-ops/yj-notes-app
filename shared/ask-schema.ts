@@ -154,6 +154,8 @@ export const AskCreateSchema = z.strictObject({
 export const AskFeedbackSchema = z.strictObject({
   by: AskerSchema,
   note: z.string().trim().min(1).max(ASK_NOTE_MAX),
+  /** 의견을 남길 때 보고 있던 답의 판(T-K4). */
+  version: z.number().int().min(1).max(999).optional(),
 });
 
 export const ASK_VOTE_REASON_MAX = 200;
@@ -169,6 +171,7 @@ export const AskVoteSchema = z
     by: AskerSchema,
     helpful: z.boolean().nullable(),
     reason: z.string().trim().min(1).max(ASK_VOTE_REASON_MAX).optional(),
+    version: z.number().int().min(1).max(999).optional(),
   })
   .refine((v) => v.reason === undefined || v.helpful === false);
 
@@ -231,9 +234,23 @@ export const HistoryItemSchema = z.object({
       reason: z.string().nullable(),
       /** 표를 남기거나 바꾼 시각(ISO). 워커의 최근 30일 요약에 쓴다. */
       updatedAt: z.string(),
+      version: z.number().int().optional(),
     }),
   ),
-  notes: z.array(z.object({ by: z.string(), note: z.string(), createdAt: z.string() })),
+  notes: z.array(
+    z.object({
+      by: z.string(),
+      note: z.string(),
+      createdAt: z.string(),
+      version: z.number().int().optional(),
+    }),
+  ),
+  /** 지금 답의 판 번호(T-K4). */
+  version: z.number().int().optional(),
+  /** 의견이 가리키는 옛 판의 할 일. */
+  versions: z
+    .array(z.object({ version: z.number().int(), actions: z.array(z.string()) }))
+    .optional(),
 });
 export type HistoryItem = z.infer<typeof HistoryItemSchema>;
 export const HistoryResponseSchema = z.object({ items: z.array(HistoryItemSchema) });

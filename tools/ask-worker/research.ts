@@ -27,10 +27,16 @@ import type { Logger } from "./logger.ts";
 import { readMirror } from "./research-mirror.ts";
 import type { PromptQuestion } from "./prompts.ts";
 import { allowedUrl, fetchPage, type Allowlist, type HttpFetch } from "./research-fetch.ts";
+import type { PlannedAsk } from "./find-plan.ts";
+import { findKeyOf } from "./find-store.ts";
+import { createFinder, type FindOptions } from "./finder.ts";
 import { attachedPdf, pageClass } from "./research-grade.ts";
 import {
   buildResearchDigest,
   countNeeds,
+  forgetFindRecords,
+  forgetNeedTopic,
+  needKey,
   GAP_KIND,
   GAP_KINDS,
   localDay,
@@ -77,6 +83,13 @@ export interface ResearchJob {
   kind: GapKind;
   /** 관리자가 넣은 주소(있으면 찾기를 건너뛰고 이 주소 하나만 받아온다). */
   url?: string | undefined;
+  // 아래는 동시에 찾기(T-K4)만 넘긴다. 없으면 지금과 똑같이 돈다.
+  kinds?: GapKind[] | undefined;
+  /** 먼저 다시 받아 새 물음으로 고르는 이미 받은 글. 하나라도 통과하면 찾기 호출을 하지 않는다. */
+  revisit?: readonly { url: string; title: string }[] | undefined;
+  /** 다시 고르지 않을 주소. 찾기 호출의 입력에만 새것부터 20개를 넣는다. */
+  exclude?: readonly string[] | undefined;
+  findKey?: string | undefined;
 }
 
 /** 대기줄의 한 건. kind 가 null 이면 꺼낸 뒤 판정한다. limits·rows 는 판정 호출에만 쓴다. */
@@ -174,13 +187,25 @@ export function judgeMaterial(job: QueuedJob): string {
   ].join("\n");
 }
 
-/** 찾기 호출의 입력. 재료는 이 셋뿐이다. */
+export const EXCLUDE_MAX = 20;
+export const AUTH_BLOCK_MS = 10 * 60_000;
+export const OPENED_MAX = 4;
+
+/** 찾기·고르기의 재료. 셋뿐이다(찾기 호출에는 이미 본 주소가 더해진다). */
 export function searchMaterial(job: ResearchJob): string {
   return [
     `주제 영역: ${job.domain}`,
-    `찾는 것: ${job.kind}`,
+    `찾는 것: ${job.kinds?.join(", ") ?? job.kind}`,
     ...(job.topic !== "" ? [`주제: ${job.topic}`] : []),
   ].join("\n");
+}
+
+/** 찾기 호출의 입력: 이미 본 주소(허용 기관의 공개 주소)는 여기에만 넣는다. */
+export function searchInput(job: ResearchJob): string {
+  const seen = (job.exclude ?? []).slice(0, EXCLUDE_MAX);
+  return seen.length === 0
+    ? searchMaterial(job)
+    : `${searchMaterial(job)}\n이미 본 주소(다시 고르지 않아요): ${seen.join(" ")}`;
 }
 
 /** 찾기 지시문 = 고정 글 + 허용 목록의 기관 이름·호스트. */
@@ -213,6 +238,15 @@ const PICK_SCHEMA = obj({
   quotes: { type: "array", maxItems: 3, items: { type: "string" } },
   summary: { type: "string", maxLength: 300 },
 });
+const pickSchema = (kinds: readonly GapKind[] | undefined): string =>
+  kinds
+    ? obj({
+        relevant: { type: "boolean" },
+        quotes: { type: "array", maxItems: 3, items: { type: "string" } },
+        summary: { type: "string", maxLength: 300 },
+        kind: { type: "string", enum: [...kinds] },
+      })
+    : PICK_SCHEMA;
 const REVIEW_SCHEMA = obj({ pass: { type: "boolean" } });
 const JUDGE_SCHEMA = obj({
   gap: { type: "boolean" },
@@ -226,6 +260,7 @@ const pickOut = z.object({
   relevant: z.boolean(),
   quotes: z.array(z.string()),
   summary: z.string(),
+  kind: z.string().optional(),
 });
 const reviewOut = z.object({ pass: z.boolean() });
 const judgeOut = z.object({ gap: z.boolean(), kind: z.enum(GAP_KINDS) });
@@ -261,6 +296,8 @@ export interface ResearchDeps {
   expand?: (q: PromptQuestion, signal?: AbortSignal) => Promise<ExpandResult>;
   /** ASK_RESEARCH_USE: 화면 상태 ①(찾기 결과 found → 확보했어요)의 조건. */
   useResearch?: boolean;
+  /** 동시에 찾기(`ASK_RESEARCH_PARALLEL=1`). 없으면 지금의 대기줄이 돈다. */
+  find?: FindOptions | undefined;
   /** finish 업로드를 네트워크 오류로 다시 보내기 전 기다림(기본 2초, 시험은 0). */
   retryMs?: number;
 }
@@ -302,6 +339,8 @@ export async function runResearch(
     dropped: [],
     ms: {},
     firstQuoteMs: null,
+    ...(job.kinds ? { gaps: [...job.kinds] } : {}),
+    ...(job.findKey ? { findKey: job.findKey, opened: [] } : {}),
   };
   writeRecord(deps.dir, record);
   deps.log("research_start", { researchId: id });
@@ -395,6 +434,12 @@ export async function runResearch(
       if (page.network) broken = true;
       return;
     }
+    if (record.opened && record.opened.length < OPENED_MAX)
+      record.opened.push({
+        url: page.url,
+        title: cleanWeb(page.pdf ? c.title || page.org : pageTitle(page.html) || c.title, 200),
+        org: page.org,
+      });
     // 등급(docs/12 §9-2)과 문단. 「다」 글의 문장은 대조에만 쓰고 파일에 쓰지 않는다
     const host = new URL(page.url).hostname;
     const cls = pageClass(page.url, page.html);
@@ -429,7 +474,7 @@ export async function runResearch(
     let picked: z.infer<typeof pickOut>;
     try {
       picked = pickOut.parse(
-        await step("pick", () => ask(wrapped, deps.prompts.pick, PICK_SCHEMA)),
+        await step("pick", () => ask(wrapped, deps.prompts.pick, pickSchema(job.kinds))),
       );
     } catch (e) {
       claudeFailed(e);
@@ -451,6 +496,8 @@ export async function runResearch(
       dropped: [],
       useClass: cls,
     };
+    if (job.kinds)
+      source.gap = job.kinds.find((k) => k === picked.kind) ?? job.kinds[0] ?? job.kind;
     for (const q of picked.quotes.slice(0, 3)) {
       const hit = matchQuote(q, paragraphs);
       if (hit === null) drop("quote_mismatch", source);
@@ -486,21 +533,25 @@ export async function runResearch(
   };
 
   try {
+    for (const r of job.revisit ?? []) if (allowedUrl(r.url, deps.allow)) await handle(r);
     let found: z.infer<typeof searchOut> = { candidates: [] };
-    if (job.url) {
+    if (record.sources.length > 0) {
+      // 이미 받은 글에서 새 문장이 나왔다: 찾기를 부르지 않는다
+    } else if (job.url) {
       found = { candidates: [{ title: "", url: job.url }] }; // 관리자가 넣은 주소: 찾기를 건너뛴다
     } else {
+      broken = false; // 옛 글을 다시 받다 난 연결 오류는 새 찾기의 결과를 가리지 않는다
       try {
         found = searchOut.parse(
           await step("search", () =>
-            ask(searchMaterial(job), deps.prompts.search, SEARCH_SCHEMA, true),
+            ask(searchInput(job), deps.prompts.search, SEARCH_SCHEMA, true),
           ),
         );
       } catch (e) {
         claudeFailed(e);
       }
     }
-    const seen = new Set<string>();
+    const seen = new Set<string>(job.exclude);
     const targets = found.candidates.slice(0, MAX_CANDIDATES).filter((c) => {
       const ok = allowedUrl(c.url, deps.allow);
       if (!ok) {
@@ -651,6 +702,17 @@ export interface Researcher {
   offerReply: (o: ReplyOffer) => void;
   /** 대기줄에서 한 건. 아무것도 하지 않았으면 ran=false. 던지지 않는다. */
   runOne: (signal: AbortSignal) => Promise<{ ran: boolean; authFailed: boolean }>;
+  // ── 동시에 찾기(T-K4). parallel 이 아니면 루프는 부르지 않는다 ──
+  parallel?: boolean;
+  plan?: (p: PlannedAsk) => void;
+  answered?: (o: { questionId: number; turnId: number; general: boolean }) => void;
+  halt?: () => void;
+  resume?: () => void;
+  close?: () => Promise<void>;
+  /** 로그인 확인이 끝났다: 막아 둔 찾기 줄을 다시 연다. */
+  authResumed?: () => void;
+  /** 찾기 줄이 빌 때까지(시험용). */
+  settled?: () => Promise<void>;
 }
 
 export function createResearcher(deps: ResearchDeps): Researcher {
@@ -733,10 +795,10 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       count: todo.length,
     });
   };
-  const result = (key: string | null, last: NeedResult): void => {
+  const result = (key: string | null, last: NeedResult | null, from?: readonly string[]): void => {
     if (!key || !deps.needsDir) return;
     try {
-      setNeedResult(deps.needsDir, key, last);
+      setNeedResult(deps.needsDir, key, last, from);
     } catch {
       deps.log("research_off", { code: "need_error" });
     }
@@ -749,7 +811,74 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       deps.log("research_off", { code: "need_error" });
     }
   }
+  /** 찾기 쪽 로그인 만료. told = runOne 이 루프에 한 번 알렸다. */
+  let auth: { at: number; told: boolean } | null = null;
+  const finder = deps.find
+    ? createFinder({
+        options: deps.find,
+        recordsDir: deps.dir,
+        runClaude: deps.runClaude,
+        model: deps.model,
+        judgeTimeoutMs: Math.min(JUDGE_TIMEOUT_MS, deps.timeoutMs),
+        judgeDailyMax: deps.judgeDailyMax,
+        dailyMax: deps.dailyMax,
+        pingMs: deps.pingMs ?? RESEARCH_PING_MS,
+        mirrorPath: deps.mirrorPath,
+        allowHosts: deps.allow.allow.map((a) => a.host),
+        denylist: deps.denylist,
+        log: deps.log,
+        now,
+        run: (job, signal) => runResearch(deps, job, signal),
+        paused: () => pausedDay === localDay(now()),
+        stop: (kind) => {
+          if (kind === "auth") auth = { at: now().getTime(), told: false };
+          else pausedDay = localDay(now());
+        },
+        // 시험 호출이 없는 워커(ASK_AUTH_PAUSE 끔)는 시간이 지나면 한 건으로 다시 본다
+        blocked: () => auth !== null && now().getTime() - auth.at < AUTH_BLOCK_MS,
+        forget: (job) => {
+          try {
+            forgetFindRecords(deps.dir, findKeyOf(job));
+            if (deps.needsDir)
+              for (const kind of new Set([...job.noted, ...job.gapKinds]))
+                forgetNeedTopic(
+                  deps.needsDir,
+                  needKey(job.domain, job.topic, kind),
+                  job.questionId,
+                );
+          } catch {
+            deps.log("research_off", { code: "find_store" });
+          }
+        },
+        note: (job, kind, search) => note(job, kind, now(), search),
+        result,
+      })
+    : null;
   return {
+    ...(finder
+      ? {
+          parallel: true,
+          plan: (p: PlannedAsk) => {
+            finder.plan(p);
+          },
+          answered: (o: { questionId: number; turnId: number; general: boolean }) => {
+            finder.answered(o);
+          },
+          halt: () => {
+            pausedDay = localDay(now());
+            finder.halt();
+          },
+          resume: () => {
+            finder.resume();
+          },
+          close: () => finder.close(),
+          authResumed: () => {
+            auth = null;
+            finder.wake();
+          },
+          settled: () => finder.settled(),
+        }
+      : {}),
     offer(o) {
       push(researchJobOf(o, deps.denylist()));
     },
@@ -758,11 +887,23 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     },
     async runOne(signal) {
       let out: { ran: boolean; authFailed: boolean } = { ran: false, authFailed: false };
+      if (finder) {
+        if (auth && !auth.told) {
+          auth.told = true;
+          return { ran: false, authFailed: true };
+        }
+        if (finder.busy()) return out;
+        finder.hold();
+      }
       try {
         const req = await takeRequest(signal);
-        out = req ? await handleRequest(req, signal) : await runQueued(signal);
+        if (req) out = await handleRequest(req, signal);
+        else if (finder) await finder.idle(signal);
+        else out = await runQueued(signal);
       } catch {
         deps.log("research_off", { code: "internal_error" });
+      } finally {
+        finder?.release();
       }
       // 한 차례가 끝난 뒤, 쉬는 차례에는 60초에 한 번(워커를 시작한 뒤 첫 쉬는 차례에 전부 한 번 올린다)
       if (out.ran || now().getTime() - lastSyncAt >= NEEDS_SYNC_MS) await syncNeeds(signal);

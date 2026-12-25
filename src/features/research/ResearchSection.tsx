@@ -39,18 +39,28 @@ export function ResearchSection({
   const pending = req?.status === "waiting" || req?.status === "working";
   const err = errorLine(request.error ?? reask.error);
   const by = getDefaultRecorder() ?? "가족";
-  const found = block.found.length > 0;
-  // 상태 한 줄: 찾는 중(집 PC 꺼짐이면 이어서 찾는다는 안내) · 찾음 · 못 찾음·쉬는 중(서버의 상태 줄) · 요청 없음
+  // 동시에 찾기(T-K4): 가족 요청이 진행 중이 아니고 요청보다 새것이면 그 상태 줄을 앞세운다
+  const own = detail.find;
+  const auto = !pending && own && (!req || own.updatedAt > req.createdAt) ? own : null;
+  // 같은 주소가 종류만 달리 두 번 올 수 있어 주소를 key 로 쓰지 않는다
+  const items = [
+    ...block.found.map((f) => ({ ...f, key: String(f.id) })),
+    ...(auto?.links ?? []).map((f) => ({ ...f, key: `find:${f.url}` })),
+  ];
+  const found = items.length > 0;
+  // 상태 한 줄: 찾는 중(집 PC 꺼짐이면 이어서 찾는다는 안내) · 동시에 찾기 · 찾음 · 못 찾음·쉬는 중(서버의 상태 줄) · 요청 없음
   const line = pending
     ? detail.workerOnline
       ? req.line
       : COPY.resOff
-    : found
-      ? foundLine(block.found.length)
-      : req
-        ? req.line
-        : COPY.resAsk;
-  const find = !pending && (
+    : auto
+      ? auto.line
+      : found
+        ? foundLine(block.found.length)
+        : req
+          ? req.line
+          : COPY.resAsk;
+  const find = !pending && auto?.status !== "searching" && auto?.status !== "deferred" && (
     <button
       type="button"
       className="btn ask-bodyfont"
@@ -60,7 +70,7 @@ export function ResearchSection({
         request.mutate();
       }}
     >
-      {req || found ? COPY.resAgain : COPY.resFind}
+      {req || found || auto ? COPY.resAgain : COPY.resFind}
     </button>
   );
   return (
@@ -84,10 +94,11 @@ export function ResearchSection({
         <p>{line}</p>
         {!found && find}
       </div>
+      {auto?.missing && <p className="meta">{auto.missing}</p>}
       {found && (
         <ul className="ask-list" data-testid="ask-found">
-          {block.found.map((f) => (
-            <li key={f.id}>
+          {items.map((f) => (
+            <li key={f.key}>
               {f.org} · {f.title}{" "}
               <a
                 href={f.url}
@@ -107,6 +118,8 @@ export function ResearchSection({
           ))}
         </ul>
       )}
+      {auto?.places && <p className="meta">{auto.places}</p>}
+      {auto?.ask && <p>{auto.ask}</p>}
       {(found || block.canReask) && (
         <div className="ask-cap-actions">
           {block.canReask && (
@@ -122,7 +135,7 @@ export function ResearchSection({
               {REASK_NEW_MATERIAL}
             </button>
           )}
-          {found && admin && (
+          {block.found.length > 0 && admin && (
             <button
               type="button"
               className="btn ask-bodyfont"

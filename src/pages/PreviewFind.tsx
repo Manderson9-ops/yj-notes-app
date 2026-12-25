@@ -1,0 +1,64 @@
+// font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
+// S91 디자인 미리보기: 동시에 찾기(T-K4)의 다섯 상태 자료 캡슐. 합성 예시만.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ResearchSection } from "../features/research/ResearchSection";
+import type { AskDetail } from "../lib/ask/api";
+import type { FindBlock } from "../../shared/research-view";
+
+const noop = () => undefined;
+
+const link = {
+  url: "https://www.cdc.gov/synthetic-example-find",
+  title: "합성 안내문 제목",
+  org: "합성 기관",
+  host: "www.cdc.gov",
+  tag: "확인 전",
+};
+const STATES: [FindBlock["status"], string][] = [
+  ["searching", "아는 것부터 답하고, 없는 자료는 찾고 있어요"],
+  ["found", "자료를 찾았어요"],
+  ["none", "이 기관들에서 찾았지만 바로 쓸 자료가 없었어요"],
+  ["deferred", "오늘은 더 찾지 못해요. 적어 두었다가 찾으면 알려 드릴게요"],
+  ["failed", "자료를 찾다가 멈췄어요"],
+];
+
+const detailOf = (status: FindBlock["status"], line: string, i: number): AskDetail =>
+  ({
+    question: { id: 101 + i },
+    status: "done",
+    redLock: false,
+    redFlag: false,
+    workerOnline: true,
+    research: { request: null, needs: [], found: [], canReask: false },
+    find: {
+      status,
+      line,
+      missing: "아직 확인하지 못했어요: 이 나이에 흔한가",
+      links: status === "found" ? [link] : [],
+      places: status === "none" ? "찾아본 곳: cdc.gov" : null,
+      ask:
+        status === "none"
+          ? "영유아 검진을 받는 소아청소년과나 가까운 육아종합지원센터에 물어봐요"
+          : null,
+      updatedAt: "2020-01-15T08:00:00.000Z",
+    },
+  }) as unknown as AskDetail;
+
+// 캡슐은 보내기 훅을 쓴다. 미리보기에는 서버가 없으니 따로 만든 클라이언트를 준다(단추를 누르지 않으면 요청도 없다).
+const client = new QueryClient();
+
+export function PreviewFind() {
+  return (
+    <QueryClientProvider client={client}>
+      {STATES.map(([status, line], i) => (
+        <ResearchSection
+          key={status}
+          detail={detailOf(status, line, i)}
+          admin={false}
+          onReview={noop}
+          onReasked={noop}
+        />
+      ))}
+    </QueryClientProvider>
+  );
+}

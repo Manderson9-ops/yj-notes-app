@@ -88,6 +88,9 @@ export function WaitingBubble({
       {status !== "failed" && (
         <WorkerStatus detail={detail} medianTotalMs={medianTotalMs} checkedAt={checkedAt} />
       )}
+      {status !== "failed" && detail.find?.status === "searching" && (
+        <p className="meta">{detail.find.line}</p>
+      )}
       {status === "failed" && (
         <>
           <Notice tone="alert">

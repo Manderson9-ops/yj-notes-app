@@ -12,7 +12,7 @@ import {
 } from "../../../shared/ask-schema";
 import { CRISIS_KINDS, type REASK_AS_PARENTING } from "../../../shared/crisis";
 import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
-import type { ResearchBlock } from "../../../shared/research-view.ts";
+import type { FindBlock, ResearchBlock } from "../../../shared/research-view.ts";
 import { ApiError, api } from "../api";
 import { overviewKey } from "../notesApi";
 
@@ -49,6 +49,8 @@ const listItemSchema = z.object({
   createdAt: z.string(),
   /** 가족 표 수(👍/👎). */
   votes: z.object({ up: z.number().int(), down: z.number().int() }).optional(),
+  /** 미뤘던 자료를 찾았을 때의 알림 글(서버가 만든다). */
+  note: z.string().optional(),
 });
 export type AskListItem = z.infer<typeof listItemSchema>;
 const listSchema = z.object({
@@ -157,6 +159,8 @@ const detailBase = z.object({
   turns: z.array(turnSchema).default([]),
   /** T-G2 앱 안 자료 찾기. 꺼짐·옛 서버 응답에는 없다(null). */
   research: z.unknown().transform(readBlock).optional(),
+  /** T-K4 동시에 찾기. 꺼짐·행 없음·옛 서버 응답에는 없다(null). */
+  find: z.unknown().transform(readFind).optional(),
 });
 /** cardUpdates 가 없는 옛 응답은 다시 답변 횟수(reask.count)를 쓴다(서버 이행: card_updates = reask_count). */
 const detailSchema = detailBase.transform((d) => ({
@@ -175,6 +179,12 @@ function readBlock(x: unknown): ResearchBlock | null {
     typeof o.canReask === "boolean"
     ? (x as ResearchBlock)
     : null;
+}
+
+/** 상세 응답의 find 필드: 모양이 어긋나면 null. */
+function readFind(x: unknown): FindBlock | null {
+  const o = x as { line?: unknown; links?: unknown } | null;
+  return typeof o?.line === "string" && Array.isArray(o.links) ? (x as FindBlock) : null;
 }
 
 export const askKey = ["ask"] as const;
@@ -200,13 +210,14 @@ export function useAskList() {
  * - 실패한 질문(활성 턴 없음): 멈춘다(더 바뀌는 것이 없다).
  */
 export function detailPollMs(
-  d: Pick<AskDetail, "status" | "threadActive" | "workerOnline" | "research"> | undefined,
+  d: Pick<AskDetail, "status" | "threadActive" | "workerOnline" | "research" | "find"> | undefined,
 ): number | false {
   if (d === undefined) return POLL_MS;
   if (d.status !== "done" && d.status !== "failed") return POLL_MS;
   if (d.threadActive) return d.workerOnline ? POLL_MS : POLL_OFFLINE_MS;
   if (d.research?.request && ["waiting", "working"].includes(d.research.request.status))
     return POLL_MS;
+  if (d.status === "done" && d.find?.status === "searching") return POLL_MS;
   return d.status === "done" ? POLL_IDLE_MS : false;
 }
 
@@ -247,7 +258,7 @@ export function useCreateAsk() {
 export function useAskFeedback(id: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { by: string; note: string }) =>
+    mutationFn: (v: { by: string; note: string; version?: number }) =>
       api("POST", `/ask/${String(id)}/feedback`, { body: v }),
     onSuccess: () => qc.invalidateQueries({ queryKey: [...askKey, "detail", id] }),
   });
@@ -257,7 +268,7 @@ export function useAskFeedback(id: number) {
 export function useAskVote(id: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { by: string; helpful: boolean | null; reason?: string }) =>
+    mutationFn: (v: { by: string; helpful: boolean | null; reason?: string; version?: number }) =>
       api("PUT", `/ask/${String(id)}/vote`, { body: v, schema: votesSchema }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: [...askKey, "detail", id] });

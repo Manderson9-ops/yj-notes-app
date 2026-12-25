@@ -49,6 +49,52 @@ export const ResearchFinishSchema = z.strictObject({
 });
 export type ResearchFinish = z.infer<typeof ResearchFinishSchema>;
 
+// ── 동시에 찾기(T-K4): POST /api/worker/ask/find ─────────────
+
+export const FIND_STATUSES = ["searching", "found", "none", "deferred", "failed"] as const;
+export type FindStatus = (typeof FIND_STATUSES)[number];
+export const FIND_SOURCES_MAX = 4;
+export const FIND_USABLE_MAX = 2;
+export const FIND_PLACES_MAX = 5;
+
+export const FindSourceSchema = z.strictObject({
+  kind: z.enum(["usable", "seen"]),
+  url: oneLine(RESEARCH_URL_MAX),
+  title: oneLine(400),
+  org: oneLine(200),
+  gapKind: gapKindSchema,
+  quotes: z.array(oneLine(1000)).max(RESEARCH_QUOTES_MAX),
+  summary: z.string().max(1000).nullable(),
+  useClass: z.enum(USE_CLASSES).optional(),
+  fetchedAt: z.string().max(40),
+});
+export type FindSource = z.infer<typeof FindSourceSchema>;
+
+export const FindReportSchema = z
+  .strictObject({
+    questionId: z.number().int().positive().max(999_999_999),
+    turnId: z.number().int().min(0).max(999_999_999),
+    // check 는 상태가 아니라 「이 질문에 아직 찾아도 되는가」를 묻는 것이다(서버는 아무것도 쓰지 않는다)
+    status: z.enum([...FIND_STATUSES, "check"]),
+    code: z.string().regex(/^[a-z0-9_]{1,40}$/),
+    domain: domainSchema,
+    missing: z.array(gapKindSchema).max(6),
+    places: z.array(oneLine(253)).max(FIND_PLACES_MAX),
+    sources: z.array(FindSourceSchema).max(FIND_SOURCES_MAX),
+  })
+  .superRefine((v, ctx) => {
+    const kinds = v.sources.map((s) => s.kind);
+    const usable = kinds.filter((k) => k === "usable").length;
+    const ok =
+      v.status === "found"
+        ? usable === kinds.length && usable >= 1 && usable <= FIND_USABLE_MAX
+        : v.status === "none"
+          ? usable === 0
+          : kinds.length === 0;
+    if (!ok) ctx.addIssue({ code: "custom", message: "sources" });
+  });
+export type FindReport = z.infer<typeof FindReportSchema>;
+
 export const ResearchProgressSchema = z.strictObject({ attempts: attemptsSchema.optional() });
 
 export const NeedItemSchema = z.strictObject({

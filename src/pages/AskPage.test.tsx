@@ -514,7 +514,7 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
     const posts = calls.filter((c) => c.method === "POST").map((c) => c.body);
-    expect(posts).toEqual([{ by: "아빠", note: "안아 주니 그쳤어요" }]);
+    expect(posts).toEqual([{ by: "아빠", note: "안아 주니 그쳤어요", version: 1 }]);
   });
 
   it("지우기는 확인을 거친다", async () => {

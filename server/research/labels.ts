@@ -28,3 +28,16 @@ export function foundTag(state: "unconfirmed" | "confirmed"): string {
 export function domainChoices(): [string, string][] {
   return TOPIC_DOMAINS.map((d) => [d, DOMAIN_LABELS[d]]);
 }
+
+/** 동시에 찾기(T-K4)의 정해진 문구. 화면 코드에 넣지 않고 서버가 만들어 보낸다. */
+export const FIND_COPY = {
+  searching: "아는 것부터 답하고, 없는 자료는 찾고 있어요",
+  found: "자료를 찾았어요",
+  none: "이 기관들에서 찾았지만 바로 쓸 자료가 없었어요",
+  deferred: "오늘은 더 찾지 못해요. 적어 두었다가 찾으면 알려 드릴게요",
+  failed: "자료를 찾다가 멈췄어요",
+  missing: "아직 확인하지 못했어요: ",
+  places: "찾아본 곳: ",
+  ask: "영유아 검진을 받는 소아청소년과나 가까운 육아종합지원센터에 물어봐요",
+  seen: "열어 본 글",
+} as const;

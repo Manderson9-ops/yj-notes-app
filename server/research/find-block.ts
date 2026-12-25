@@ -1,0 +1,112 @@
+// GET /api/ask/:id 의 `find` 와 목록의 알림 글(동시에 찾기, T-K4 · docs/05).
+import { FIND_COPY, foundTag } from "./labels";
+import { hostOf } from "./sanitize";
+import { researchEnabled, showUnconfirmed } from "./settings";
+import type { FindStatus } from "../../shared/research-schema";
+import type { FindBlock } from "../../shared/research-view";
+
+/** 이 시간 넘게 「찾는 중」이면 멈춘 것으로 보인다. */
+export const FIND_STALE_MS = 15 * 60_000;
+/** 미뤘다가 찾은 자료를 목록에서 알리는 기간. */
+export const FIND_NOTE_MS = 7 * 24 * 60 * 60_000;
+
+async function findOn(db: D1Database): Promise<boolean> {
+  return (await researchEnabled(db)) && (await showUnconfirmed(db));
+}
+
+function strings(json: string): string[] {
+  try {
+    const v = JSON.parse(json) as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 미뤘다가 찾은 지 7일 안인 질문 번호. */
+export async function laterFound(db: D1Database, now: number): Promise<Set<number>> {
+  if (!(await findOn(db))) return new Set();
+  const { results } = await db
+    .prepare(
+      `SELECT f.question_id FROM ask_find f JOIN ask_question q ON q.id = f.question_id
+       WHERE f.status = 'found' AND f.code = 'later' AND f.updated_at > ?1
+         AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0`,
+    )
+    .bind(new Date(now - FIND_NOTE_MS).toISOString())
+    .all<{ question_id: number }>();
+  return new Set(results.map((r) => r.question_id));
+}
+
+/**
+ * 가장 새 찾기 한 건. 꺼짐·행 없음·잠금·위기·닫힘이면 null.
+ * `hidden` = 가족 요청 구역(research.found)에 이미 보이는 주소.
+ */
+export async function findBlock(
+  db: D1Database,
+  q: { id: number; red_lock: number; red_flag: number },
+  crisis: boolean,
+  hidden: ReadonlySet<string>,
+  now: number,
+): Promise<FindBlock | null> {
+  if (crisis || q.red_lock === 1 || q.red_flag === 1 || !(await findOn(db))) return null;
+  const row = await db
+    .prepare(
+      `SELECT id, status, missing, places, updated_at FROM ask_find
+       WHERE question_id = ?1 ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(q.id)
+    .first<{
+      id: number;
+      status: FindStatus | "closed";
+      missing: string;
+      places: string;
+      updated_at: string;
+    }>();
+  if (!row || row.status === "closed") return null;
+  const { results } = await db
+    .prepare(
+      `SELECT l.kind, l.url, l.title, l.org, e.status AS state FROM ask_find_link l
+       LEFT JOIN evidence_found e ON e.id = l.evidence_id
+       WHERE l.find_id = ?1 ORDER BY l.seq`,
+    )
+    .bind(row.id)
+    .all<{ kind: string; url: string; title: string; org: string; state: string | null }>();
+  const kept = results.filter((l) => l.state !== "discarded");
+  let status: FindStatus = row.status;
+  if (status === "searching" && now - Date.parse(row.updated_at) > FIND_STALE_MS) status = "failed";
+  if (status === "found" && kept.length === 0) status = "none";
+  const links = kept
+    .filter((l) => !hidden.has(l.url))
+    .map((l) => ({
+      url: l.url,
+      title: l.title,
+      org: l.org,
+      host: hostOf(l.url),
+      tag:
+        l.kind === "seen"
+          ? FIND_COPY.seen
+          : foundTag(l.state === "confirmed" ? "confirmed" : "unconfirmed"),
+    }));
+  // 이 찾기 뒤에 카드가 새로 만들어졌으면 빈칸 줄은 지난 말이다
+  const renewed = await db
+    .prepare(
+      `SELECT 1 AS x FROM ask_answer a WHERE a.question_id = ?1 AND a.created_at > ?2
+         AND EXISTS (SELECT 1 FROM ask_answer_history h WHERE h.question_id = ?1)`,
+    )
+    .bind(q.id, row.updated_at)
+    .first<{ x: number }>();
+  const missing = strings(row.missing);
+  const places = strings(row.places);
+  return {
+    status,
+    line: FIND_COPY[status],
+    missing: missing.length > 0 && !renewed ? FIND_COPY.missing + missing.join(", ") : null,
+    links,
+    places:
+      status === "none" && links.length === 0 && places.length > 0
+        ? FIND_COPY.places + places.slice(0, 5).join(", ")
+        : null,
+    ask: status === "none" ? FIND_COPY.ask : null,
+    updatedAt: row.updated_at,
+  };
+}

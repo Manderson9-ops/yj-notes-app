@@ -4,6 +4,7 @@ import { useAskFeedback, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
 import { whenKo } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
+import { versionSeen } from "../../lib/ask/thread";
 import { getDefaultRecorder } from "../../lib/logs/ids";
 import { Notice } from "../Notice";
 
@@ -45,7 +46,7 @@ export function AskMemo({ detail }: { detail: AskDetail }) {
           disabled={send.isPending || note.trim() === ""}
           onClick={() => {
             send.mutate(
-              { by, note: note.trim() },
+              { by, note: note.trim(), ...versionSeen(detail) },
               {
                 onSuccess: () => {
                   setNote("");

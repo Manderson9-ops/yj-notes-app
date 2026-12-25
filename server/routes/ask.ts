@@ -8,6 +8,8 @@ import { detectRedFlag } from "../ask/redflags";
 import { workerOnline } from "../ask/seen";
 import { parseFollowup } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
+import { findBlock, laterFound } from "../research/find-block";
+import { FIND_COPY } from "../research/labels";
 import { researchBlock } from "./research";
 import {
   AnswerSchema,
@@ -173,6 +175,7 @@ askRoutes.get("/api/ask", async (c) => {
       down: number;
     }>();
   const page = results.slice(0, LIST_LIMIT);
+  const later = await laterFound(c.env.DB, c.get("deps").now());
   return jsonResponse(200, {
     items: page.map((r) => ({
       id: r.id,
@@ -183,10 +186,30 @@ askRoutes.get("/api/ask", async (c) => {
       ...(r.level === null ? {} : { level: r.level }),
       createdAt: r.created_at,
       votes: { up: r.up, down: r.down },
+      ...(later.has(r.id) ? { note: FIND_COPY.found } : {}),
     })),
     nextBefore: results.length > LIST_LIMIT ? (page[page.length - 1]?.id ?? null) : null,
   });
 });
+
+/** 의견이 가리킬 답의 판: 보낸 값이 1 이상 지금 판 이하면 그 값, 아니면 지금 판(이력 마지막 번호 + 1). */
+async function opinionVersion(
+  db: D1Database,
+  id: number,
+  sent: number | undefined,
+): Promise<number> {
+  const row = await db
+    .prepare(
+      "SELECT COALESCE(MAX(version), 0) + 1 AS v FROM ask_answer_history WHERE question_id = ?1",
+    )
+    .bind(id)
+    .first<{ v: number }>();
+  const current = row?.v ?? 1;
+  return sent !== undefined && sent <= current ? sent : current;
+}
+
+const realCrisis = (kinds: readonly CrisisKind[] | null | undefined): boolean =>
+  kinds?.some((k) => k !== "unclear") ?? false;
 
 async function loadQuestion(db: D1Database, id: number): Promise<QuestionRow | null> {
   return db
@@ -369,6 +392,7 @@ askRoutes.get("/api/ask/:id", async (c) => {
     orderKinds([...(crisis ?? []), ...redTurns.flatMap((t) => t.crisis ?? [])]),
     redRules,
   );
+  const research = currentCrisis ? null : await researchBlock(db, q, threadActive);
   return jsonResponse(200, {
     question: { id: q.id, askedBy: q.asked_by, body: q.body, createdAt: q.created_at },
     status: q.status,
@@ -402,7 +426,14 @@ askRoutes.get("/api/ask/:id", async (c) => {
     })),
     history,
     reask: { count: q.reask_count, reason: q.reask_reason, by: q.reask_by },
-    research: currentCrisis ? null : await researchBlock(db, q, threadActive),
+    research,
+    find: await findBlock(
+      db,
+      q,
+      realCrisis(currentCrisis) || turns.some((t) => realCrisis(t.reply?.crisis)),
+      new Set(research?.found.map((f) => f.url)),
+      c.get("deps").now(),
+    ),
   });
 });
 
@@ -431,14 +462,22 @@ askRoutes.post("/api/ask/:id/feedback", async (c) => {
   if ((count?.n ?? 0) >= FEEDBACK_MAX_PER_QUESTION) {
     return errorResponse(429, "too_many", "의견을 너무 많이 남겼어요.");
   }
-  const { by, note } = parsed.data;
-  const ins = await db
-    .prepare(
-      "INSERT INTO ask_feedback (question_id, by, helpful, note, created_at) VALUES (?1, ?2, NULL, ?3, ?4)",
-    )
-    .bind(id, by, note, iso(c.get("deps").now()))
-    .run();
-  return jsonResponse(201, { id: ins.meta.last_row_id });
+  const { by, note, version } = parsed.data;
+  const seen = await opinionVersion(db, id, version);
+  const [ins] = await db.batch([
+    db
+      .prepare(
+        "INSERT INTO ask_feedback (question_id, by, helpful, note, created_at) VALUES (?1, ?2, NULL, ?3, ?4)",
+      )
+      .bind(id, by, note, iso(c.get("deps").now())),
+    db
+      .prepare(
+        `INSERT OR REPLACE INTO ask_opinion_version (question_id, kind, by, note_id, version)
+         VALUES (?1, 'note', ?2, last_insert_rowid(), ?3)`,
+      )
+      .bind(id, by, seen),
+  ]);
+  return jsonResponse(201, { id: ins?.meta.last_row_id });
 });
 
 // 표: 사람당 질문당 한 표. helpful null 이면 취소. 바꾸기는 같은 호출로(upsert).
@@ -453,9 +492,16 @@ askRoutes.put("/api/ask/:id/vote", async (c) => {
   const q = await loadQuestion(db, id);
   if (!q) return notFound();
   if (q.status !== "done") return conflict();
-  const { by, helpful, reason } = parsed.data;
+  const { by, helpful, reason, version } = parsed.data;
   if (helpful === null) {
-    await db.prepare("DELETE FROM ask_vote WHERE question_id = ?1 AND by = ?2").bind(id, by).run();
+    await db.batch([
+      db.prepare("DELETE FROM ask_vote WHERE question_id = ?1 AND by = ?2").bind(id, by),
+      db
+        .prepare(
+          "DELETE FROM ask_opinion_version WHERE question_id = ?1 AND kind = 'vote' AND by = ?2",
+        )
+        .bind(id, by),
+    ]);
   } else {
     // 서로 다른 사람 수 상한: 이미 표가 있는 사람은 바꾸기라 통과한다.
     const cnt = await db
@@ -468,13 +514,21 @@ askRoutes.put("/api/ask/:id/vote", async (c) => {
     if ((cnt?.mine ?? 0) === 0 && (cnt?.n ?? 0) >= ASK_VOTERS_MAX) {
       return errorResponse(429, "too_many", "의견을 너무 많이 남겼어요.");
     }
-    await db
-      .prepare(
-        `INSERT INTO ask_vote (question_id, by, helpful, reason, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (question_id, by) DO UPDATE SET helpful = excluded.helpful, reason = excluded.reason, updated_at = excluded.updated_at`,
-      )
-      .bind(id, by, helpful ? 1 : 0, helpful ? null : (reason ?? null), iso(c.get("deps").now()))
-      .run();
+    const seen = await opinionVersion(db, id, version);
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO ask_vote (question_id, by, helpful, reason, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+           ON CONFLICT (question_id, by) DO UPDATE SET helpful = excluded.helpful, reason = excluded.reason, updated_at = excluded.updated_at`,
+        )
+        .bind(id, by, helpful ? 1 : 0, helpful ? null : (reason ?? null), iso(c.get("deps").now())),
+      db
+        .prepare(
+          `INSERT INTO ask_opinion_version (question_id, kind, by, note_id, version) VALUES (?1, 'vote', ?2, 0, ?3)
+           ON CONFLICT (question_id, kind, by, note_id) DO UPDATE SET version = excluded.version`,
+        )
+        .bind(id, by, seen),
+    ]);
   }
   const votes = await db
     .prepare(

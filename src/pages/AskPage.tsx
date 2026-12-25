@@ -204,6 +204,7 @@ export default function AskPage() {
                 <p className="ask-preview">{q.bodyPreview}</p>
                 <p className="ask-row-state">
                   <span className="badge">{STATUS_LABEL[q.status]}</span>
+                  {q.note && <span className="meta ask-bodyfont">{q.note}</span>}
                   {q.level !== undefined && <LevelBadge level={q.level} compact />}
                   {q.redFlag && <span className="badge">{COPY.redBadge}</span>}
                 </p>

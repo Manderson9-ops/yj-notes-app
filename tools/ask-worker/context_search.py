@@ -38,14 +38,19 @@ def starts_word(phrases: list[str], words: list[str], skip: tuple[str, ...]) -> 
 
 def without_skipped(phrases: list[str], words: list[str], skip: list[str]) -> str:
     """`skip` 의 말을 어절 시작에서만 지우고 이어 붙인 글. 「낮잠 시간」을 「잠시」로 읽어 지우지 않게 어절마다 본다.
-    더 긴 주제 낱말로 시작하는 어절(「잠시간」)은 그대로 둔다."""
-    out = []
-    for token in re.split(r"[^0-9a-z가-힣]+", " ".join(phrases).lower()):
-        cut = next((s for s in skip if token.startswith(s)), "")
-        if any(len(w) > len(cut) and token.startswith(w) for w in words):
-            cut = ""
-        out.append(token[len(cut) :])
-    return "".join(out)
+    더 긴 주제 낱말로 시작하는 어절(「잠시간」)은 그대로 둔다.
+    문장부호와 낱말 목록의 경계는 잇지 않는다(「선물, 기뻐」를 「물기」로 읽지 않게)."""
+    parts = []
+    for phrase in phrases:
+        for part in re.split(r"[^0-9a-z가-힣\s]+", phrase.lower()):
+            out = []
+            for token in part.split():
+                cut = next((s for s in skip if token.startswith(s)), "")
+                if any(len(w) > len(cut) and token.startswith(w) for w in words):
+                    cut = ""
+                out.append(token[len(cut) :])
+            parts.append("".join(out))
+    return "\n".join(parts)
 
 
 def mentions(name: str, phrases: list[str]) -> bool:

@@ -247,8 +247,15 @@ export async function answerFollowup(
     const kinds = modelKinds(e);
     if (kinds.length > 0) return crisisResult(kinds);
   }
-  pq = { ...pq, isBehavior: e?.isBehaviorQuestion, topic: e?.topic };
+  pq = { ...pq, isBehavior: e?.isBehaviorQuestion, topic: e?.topic, scope: e?.scope, short: true };
   const packed = await stage("pack", () => deps.buildPack(text, signal, e));
+  if (e) {
+    try {
+      hooks.onPlanned?.({ expansion: e, pack: packed.pack });
+    } catch {
+      // 찾기 준비가 답을 막지 않는다
+    }
+  }
   let info: PackInfo & { tokens: number } = {
     ...packed,
     isBehavior: pq.isBehavior,

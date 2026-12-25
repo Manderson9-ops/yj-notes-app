@@ -15,6 +15,7 @@ import {
   sameMethod,
   selectRelated,
 } from "./family.ts";
+import type { HistoryItem } from "../../shared/ask-schema.ts";
 import { hist } from "./hist-fixture.ts";
 
 const NOW = Date.parse("2020-03-06T00:00:00Z");
@@ -251,5 +252,41 @@ describe("createHistoryCache", () => {
   it("처음부터 실패하면 빈 목록", async () => {
     const cache = createHistoryCache(() => Promise.reject(new Error("x")));
     expect(await cache.get()).toEqual([]);
+  });
+});
+
+describe("의견은 남길 때 보던 판의 할 일과 견준다(T-K4, A17)", () => {
+  const item = (over: Partial<HistoryItem>): HistoryItem => ({
+    id: 1,
+    body: "합성 질문",
+    askedBy: "엄마",
+    createdAt: "2030-01-01T00:00:00.000Z",
+    level: 5,
+    tryNowActions: ["먼저 꼭 안아 주기"],
+    votes: [],
+    notes: [],
+    ...over,
+  });
+  const note = (version?: number) => ({
+    by: "엄마",
+    note: "꼭 안아 주기는 효과 없었어요",
+    createdAt: "2030-01-01T00:00:00.000Z",
+    ...(version === undefined ? {} : { version }),
+  });
+  const past = { version: 2, versions: [{ version: 1, actions: ["타이머 소리 들려주기"] }] };
+
+  it("1판의 메모는 2판의 할 일을 안 된 방법으로 만들지 않는다", () => {
+    expect(readOutcomes(item({ ...past, notes: [note(1)] })).failed).toEqual([]);
+    expect(
+      readOutcomes(item({ ...past, notes: [{ ...note(1), note: "타이머 소리는 효과 없었어요" }] }))
+        .failed,
+    ).toEqual(["타이머 소리 들려주기"]);
+  });
+
+  it("판이 없거나 지금 판이면 지금 답과 견주고, 옛 판을 못 찾으면 견주지 않는다", () => {
+    for (const n of [note(), note(2)]) {
+      expect(readOutcomes(item({ ...past, notes: [n] })).failed).toEqual(["먼저 꼭 안아 주기"]);
+    }
+    expect(readOutcomes(item({ version: 3, notes: [note(1)] })).failed).toEqual([]);
   });
 });

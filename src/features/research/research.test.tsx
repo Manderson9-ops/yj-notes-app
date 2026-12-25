@@ -101,6 +101,23 @@ function renderAsk() {
 }
 
 describe("답 카드의 자료 구역", () => {
+  it("같은 주소가 두 번 와도 React key 가 겹치지 않는다", async () => {
+    const error = vi.spyOn(console, "error");
+    const found = [1, 2].map((id) => ({
+      id,
+      title: "합성 안내",
+      org: "합성 기관",
+      url: "https://www.cdc.gov/synthetic/x",
+      host: "www.cdc.gov",
+      state: "unconfirmed",
+      tag: "확인 전",
+    }));
+    routes["GET /ask/7"] = () => json(200, detail(block({ found })));
+    renderAsk();
+    expect(await screen.findAllByRole("link", { name: "합성 안내 열기" })).toHaveLength(2);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("꺼짐(research null)이면 구역이 없다", async () => {
     routes["GET /ask/7"] = () => json(200, detail(null));
     renderAsk();

@@ -14,6 +14,7 @@ import {
   lockKind,
   threadItems,
   turnLimitReached,
+  versionSeen,
 } from "./thread";
 
 type Turn = AskDetail["turns"][number];
@@ -280,6 +281,12 @@ describe("문구 만들기", () => {
   });
   it("새 질문 초안에는 원 질문 링크가 들어간다", () => {
     expect(continueDraft(7, "https://example.test")).toContain("https://example.test/ask/7");
+  });
+});
+
+describe("의견에 싣는 판", () => {
+  it("다시 답하기 전 화면(1판)도 번호를 싣는다", () => {
+    expect(versionSeen({ history: [], turns: [] })).toEqual({ version: 1 });
   });
 });
 

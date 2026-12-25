@@ -33,6 +33,9 @@ CREATE TABLE ask_research (id INTEGER PRIMARY KEY, source TEXT, status TEXT);
 CREATE TABLE evidence_found (id INTEGER PRIMARY KEY, research_id INTEGER, url TEXT);
 CREATE TABLE ask_need (question_id INTEGER, domain TEXT, gap_kind TEXT, status TEXT, PRIMARY KEY (question_id, domain, gap_kind));
 CREATE TABLE research_audit (id INTEGER PRIMARY KEY, action TEXT, target_id INTEGER);
+CREATE TABLE ask_find (id INTEGER PRIMARY KEY, question_id INTEGER, status TEXT);
+CREATE TABLE ask_find_link (find_id INTEGER, seq INTEGER, url TEXT, PRIMARY KEY (find_id, seq));
+CREATE TABLE ask_opinion_version (question_id INTEGER, kind TEXT, by TEXT, note_id INTEGER, version INTEGER);
 CREATE TABLE worker_auth_fail (at TEXT);
 CREATE TABLE sync_run (id INTEGER PRIMARY KEY, started_at TEXT, status TEXT);
 INSERT INTO ask_question VALUES (1, 'synthetic q');
@@ -47,6 +50,9 @@ INSERT INTO ask_research VALUES (1, 'family', 'done');
 INSERT INTO evidence_found VALUES (1, 1, 'https://example.test/a');
 INSERT INTO ask_need VALUES (1, 'feeding', '이 나이에 흔한가', 'secured');
 INSERT INTO research_audit VALUES (1, 'confirm', 1);
+INSERT INTO ask_find VALUES (1, 1, 'found');
+INSERT INTO ask_find_link VALUES (1, 1, 'https://example.test/a');
+INSERT INTO ask_opinion_version VALUES (1, 'vote', 'a', 0, 1);
 INSERT INTO worker_auth_fail VALUES ('2030-01-01T00:00:00.000Z');
 INSERT INTO sync_run VALUES (1, '2030-01-01T11:00:00.000Z', 'failed');
 """
@@ -87,6 +93,9 @@ def test_includes_ask_tables_but_not_worker_auth_fail(tmp_path, capsys):
         "evidence_found",
         "ask_need",
         "research_audit",
+        "ask_find",
+        "ask_find_link",
+        "ask_opinion_version",
     ):
         assert f"INSERT OR REPLACE INTO {t} " in sql
     assert sql.index("INTO ask_question") < sql.index("INTO ask_answer")

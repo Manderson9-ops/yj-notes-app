@@ -81,6 +81,10 @@ export interface WorkerConfig {
   /** 근거 빈칸 조사(T-G1, docs/12 §9-1). 두 켬 값은 정확히 "1" 일 때만 참. */
   research: boolean;
   researchUse: boolean;
+  /** 동시에 찾기(T-K4). 정확히 "1" 일 때만 참. */
+  researchParallel?: boolean;
+  /** 미룬 빈칸을 다시 찾기 시작하는 집 PC 현지 시각(0~23). */
+  researchDeferHour?: number;
   researchDailyMax: number;
   /** 빈칸 판정 하루 상한(첫 답·후속 답 합산, ASK_RESEARCH_JUDGE_DAILY_MAX). */
   researchJudgeDailyMax: number;
@@ -179,6 +183,8 @@ export function loadConfig(opts: LoadOptions = {}): WorkerConfig {
     logKeepDays: num(f.ASK_LOG_KEEP_DAYS, 14, 1, 3650),
     research: (f.ASK_RESEARCH ?? "").trim() === "1",
     researchUse: (f.ASK_RESEARCH_USE ?? "").trim() === "1",
+    researchParallel: (f.ASK_RESEARCH_PARALLEL ?? "").trim() === "1",
+    researchDeferHour: Math.floor(num(f.ASK_RESEARCH_DEFER_HOUR, 22, 0, 23)),
     researchDailyMax: Math.floor(num(f.ASK_RESEARCH_DAILY_MAX, 5, 0, 20)),
     researchJudgeDailyMax: Math.floor(num(f.ASK_RESEARCH_JUDGE_DAILY_MAX, 20, 0, 100)),
     researchTimeoutMs: num(f.ASK_RESEARCH_TIMEOUT_MS, 180_000, 60_000, 300_000),

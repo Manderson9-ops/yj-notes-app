@@ -14,7 +14,7 @@ import { useAskReask, useAskVote, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
 import { reaskLeftLine } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
-import { currentVotes, turnLimitReached } from "../../lib/ask/thread";
+import { currentVotes, turnLimitReached, versionSeen } from "../../lib/ask/thread";
 import { getDefaultRecorder } from "../../lib/logs/ids";
 import { Chip } from "../Chip";
 import { ChipRadioGroup } from "../ChipRadioGroup";
@@ -87,7 +87,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
     }
     setOpen(!helpful);
     vote.mutate(
-      { by, helpful },
+      { by, helpful, ...versionSeen(detail) },
       {
         onSuccess: () => {
           setNotice(helpful ? "saved" : "down");
@@ -109,7 +109,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
     if (reason === undefined) return;
     setPressed("save");
     vote.mutate(
-      { by, helpful: false, reason },
+      { by, helpful: false, reason, ...versionSeen(detail) },
       {
         onSuccess: () => {
           setNotice("saved");
@@ -126,7 +126,7 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
     const t = text.trim();
     // 표의 이유를 먼저 남기고(끝난 질문에만 표를 받는다) 다시 답변을 요청한다.
     vote.mutate(
-      { by, helpful: false, ...(reason === undefined ? {} : { reason }) },
+      { by, helpful: false, ...(reason === undefined ? {} : { reason }), ...versionSeen(detail) },
       {
         onSuccess: () => {
           reask.mutate(
