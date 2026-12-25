@@ -169,6 +169,22 @@ export function registerWorkerFindRoutes(workerRoutes: Hono<AppEnv>): void {
           )
           .bind(...gateArgs, i + 1, l.kind, l.url, l.title, l.org, l.gapKind),
       ),
+      // 찾은 자료로 답 고치기(T-K5): 찾기 하나에 하나. 쓸 출처가 없다고 하면 바로 「그대로」로 적는다
+      ...(report.revise !== undefined && status === "found"
+        ? [
+            db
+              .prepare(
+                `INSERT INTO ask_revise (find_id, question_id, turn_id, status, code, created_at, updated_at)
+                 SELECT f.id, ?1, ?2, ?5, ?6, ?4, ?4 FROM ask_find f WHERE ${gate}
+                 ON CONFLICT (find_id) DO NOTHING`,
+              )
+              .bind(
+                ...gateArgs,
+                report.revise === "yes" ? "waiting" : "kept",
+                report.revise === "yes" ? null : "not_usable",
+              ),
+          ]
+        : []),
     ];
     await db.batch(statements);
     const row = await db

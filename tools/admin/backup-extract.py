@@ -20,6 +20,7 @@ import sys
 # app_feedback_context(짚은 곳·화면 상태, T-FB2)는 app_feedback 을 가리키는 외래키라 바로 뒤에 둔다.
 # ask_research·evidence_found·ask_need·research_audit(앱 안 자료 찾기, T-G2)는 앱에서만 생기고 외래키가 없어 순서 제약이 없다.
 # ask_find·ask_find_link·ask_opinion_version(동시에 찾기, T-K4)도 앱에만 있고 외래키가 없다.
+# ask_revise·evidence_hold(찾은 자료로 답 고치기, T-K5)도 앱에만 있고 외래키가 없다.
 # sync_run(알림장 자동 업데이트 실행 기록, T-S1)도 넣지 않는다: 다시 만들 수 있는 로그이고, 복원하면 지난 실행이 오늘 상태를 오도한다.
 APP_TABLES = (
     "family_log",
@@ -39,6 +40,8 @@ APP_TABLES = (
     "ask_find",
     "ask_find_link",
     "ask_opinion_version",
+    "ask_revise",
+    "evidence_hold",
     "app_setting",
 )
 MAX_STMT = 90_000  # D1 문장 한도(100KB)보다 작게

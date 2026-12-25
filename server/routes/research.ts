@@ -6,7 +6,13 @@ import { z } from "zod";
 import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { deviceInfo, deviceTagOf } from "../research/admin";
-import { domainChoices, foundTag, needLabel, requestLine } from "../research/labels";
+import {
+  domainChoices,
+  foundTag,
+  needLabel,
+  requestLine,
+  REVISE_COPY,
+} from "../research/labels";
 import { checkUrl, hostOf } from "../research/sanitize";
 import { researchEnabled, showUnconfirmed } from "../research/settings";
 import { ASK_REASK_MAX } from "../../shared/ask-schema";
@@ -291,6 +297,7 @@ interface FoundRow {
   fetched_at: string;
   decided_at: string | null;
   moved_at: string | null;
+  hold: "earlier_consult" | "conflict" | null;
 }
 
 function parseQuotes(json: string): string[] {
@@ -308,7 +315,8 @@ researchRoutes.get("/api/research/found", async (c) => {
   const status = z.enum(EVIDENCE_STATES).safeParse(c.req.query("status"));
   if (!status.success) return invalid();
   const rows = await c.env.DB.prepare(
-    `SELECT id, research_id, url, title, org, domain, gap_kind, quotes, summary, status, fetched_at, decided_at, moved_at
+    `SELECT id, research_id, url, title, org, domain, gap_kind, quotes, summary, status, fetched_at, decided_at, moved_at,
+       (SELECT h.code FROM evidence_hold h WHERE h.evidence_id = evidence_found.id) AS hold
      FROM evidence_found WHERE status = ?1 ORDER BY id DESC LIMIT ?2`,
   )
     .bind(status.data, RESEARCH_FOUND_LIST_LIMIT)
@@ -331,6 +339,7 @@ researchRoutes.get("/api/research/found", async (c) => {
       fetchedAt: r.fetched_at,
       decidedAt: r.decided_at,
       movedAt: r.moved_at,
+      ...(r.hold === null ? {} : { hold: REVISE_COPY.held[r.hold] }),
     })),
   });
 });
@@ -353,7 +362,12 @@ researchRoutes.post("/api/evidence-found/:id/decision", async (c) => {
   if (cur.moved_at !== null) return errorResponse(409, "moved", "이미 정식 근거로 옮긴 자료예요.");
   if (target === "confirmed" && (linkOnly(cur.url) || parseQuotes(cur.quotes).length === 0))
     return errorResponse(409, "no_quote", "글을 저장하지 않는 자료라 근거로 넣을 수 없어요.");
-  if (cur.status === target) return jsonResponse(200, { id, status: target });
+  // 관리자가 정하면 보류는 끝난다(T-K5)
+  const unhold = () => db.prepare("DELETE FROM evidence_hold WHERE evidence_id = ?1").bind(id);
+  if (cur.status === target) {
+    await unhold().run();
+    return jsonResponse(200, { id, status: target });
+  }
 
   const nowIso = iso(c.get("deps").now());
   const [upd] = await db.batch([
@@ -371,6 +385,12 @@ researchRoutes.post("/api/evidence-found/:id/decision", async (c) => {
            AND NOT EXISTS (SELECT 1 FROM research_audit a WHERE a.at = ?1 AND a.target_id = ?4 AND a.action = ?3)`,
       )
       .bind(nowIso, gate, parsed.data.decision, id, `${cur.status}>${target}`, target),
+    db
+      .prepare(
+        `DELETE FROM evidence_hold WHERE evidence_id = ?1
+         AND EXISTS (SELECT 1 FROM evidence_found WHERE id = ?1 AND status = ?2 AND decided_at = ?3)`,
+      )
+      .bind(id, target, nowIso),
   ]);
   if (upd?.meta.changes === 1) return jsonResponse(200, { id, status: target });
 

@@ -21,6 +21,20 @@ export function needLabel(domain: TopicDomain, gapKind: GapKind, status: NeedSta
   return `확보할 자료: ${DOMAIN_LABELS[domain]} · ${gapKind} — ${NEED_LABELS[status]}`;
 }
 
+/** 찾은 자료로 고친 답(T-K5)의 정해진 문구. */
+export const REVISE_COPY = {
+  action: "할 일이 바뀌었어요",
+  fill: "빈 부분을 채웠어요",
+  card: "카드를 고쳤어요",
+  note: "답을 고쳤어요",
+  confirmed: "관리자 확인",
+  unconfirmed: "확인 전",
+  held: {
+    earlier_consult: "보류: 더 이른 상담 신호예요",
+    conflict: "보류: 정식 자료와 달라요",
+  },
+} as const;
+
 export function foundTag(state: "unconfirmed" | "confirmed"): string {
   return state === "confirmed" ? RESEARCH_COPY.confirmed : RESEARCH_COPY.unconfirmed;
 }
@@ -32,6 +46,7 @@ export function domainChoices(): [string, string][] {
 /** 동시에 찾기(T-K4)의 정해진 문구. 화면 코드에 넣지 않고 서버가 만들어 보낸다. */
 export const FIND_COPY = {
   searching: "아는 것부터 답하고, 없는 자료는 찾고 있어요",
+  revising: "자료를 찾아 답을 고치고 있어요",
   found: "자료를 찾았어요",
   none: "이 기관들에서 찾았지만 바로 쓸 자료가 없었어요",
   deferred: "오늘은 더 찾지 못해요. 적어 두었다가 찾으면 알려 드릴게요",

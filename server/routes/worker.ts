@@ -16,6 +16,7 @@ import {
 import { registerWorkerFeedbackRoutes } from "./worker-feedback";
 import { registerWorkerFindRoutes } from "./worker-find";
 import { registerWorkerResearchRoutes } from "./worker-research";
+import { registerWorkerReviseRoutes } from "./worker-revise";
 import { SYNC_RETENTION_MS } from "../lib/sync-state";
 import { hasForbiddenWord } from "../../shared/ask-forbidden";
 import {
@@ -54,6 +55,7 @@ registerWorkerTurnRoutes(workerRoutes);
 registerWorkerFeedbackRoutes(workerRoutes);
 registerWorkerResearchRoutes(workerRoutes);
 registerWorkerFindRoutes(workerRoutes);
+registerWorkerReviseRoutes(workerRoutes);
 
 async function readJson(req: Request): Promise<unknown> {
   try {

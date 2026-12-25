@@ -81,6 +81,8 @@ export const FindReportSchema = z
     missing: z.array(gapKindSchema).max(6),
     places: z.array(oneLine(253)).max(FIND_PLACES_MAX),
     sources: z.array(FindSourceSchema).max(FIND_SOURCES_MAX),
+    /** 찾은 자료로 답을 고칠 수 있는가(T-K5, `found` 에만). 없으면 고쳐 쓰기를 만들지 않는다. */
+    revise: z.enum(["yes", "no"]).optional(),
   })
   .superRefine((v, ctx) => {
     const kinds = v.sources.map((s) => s.kind);
@@ -92,8 +94,59 @@ export const FindReportSchema = z
           ? usable === 0
           : kinds.length === 0;
     if (!ok) ctx.addIssue({ code: "custom", message: "sources" });
+    if (v.revise !== undefined && v.status !== "found")
+      ctx.addIssue({ code: "custom", message: "revise" });
   });
 export type FindReport = z.infer<typeof FindReportSchema>;
+
+// ── 찾은 자료로 답 고치기(T-K5): /api/worker/ask/revise ─────
+
+export const REVISE_MAX_ATTEMPTS = 3;
+export const HOLD_CODES = ["earlier_consult", "conflict"] as const;
+export type HoldCode = (typeof HOLD_CODES)[number];
+
+export const ReviseProgressSchema = z.strictObject({
+  attempts: z.number().int().min(1).max(REVISE_MAX_ATTEMPTS),
+});
+
+export const ReviseSourceSchema = z.strictObject({
+  ref: oneLine(120),
+  org: oneLine(200),
+  url: oneLine(RESEARCH_URL_MAX),
+  grade: z.enum(USE_CLASSES),
+  /** brief = 글을 저장하지 않는 자료(근거 줄에만). */
+  use: z.enum(["basis", "brief"]),
+  quote: z.string().max(1000).nullable(),
+});
+export type ReviseSource = z.infer<typeof ReviseSourceSchema>;
+
+export const ReviseFinishSchema = z.strictObject({
+  attempts: z.number().int().min(1).max(REVISE_MAX_ATTEMPTS),
+  result: z.enum(["revised", "kept", "failed", "release"]),
+  code: z.string().regex(/^[a-z0-9_]{1,40}$/),
+  /** 모양은 서버가 AnswerSchema 로 따로 본다(틀리면 failed 규칙). */
+  answer: z.unknown().optional(),
+  model: z.string().min(1).max(80).optional(),
+  workMs: z.number().int().min(0).max(3_600_000).optional(),
+  sources: z.array(ReviseSourceSchema).max(2).optional(),
+  holds: z
+    .array(z.strictObject({ url: oneLine(RESEARCH_URL_MAX), code: z.enum(HOLD_CODES) }))
+    .max(2),
+});
+export type ReviseFinish = z.infer<typeof ReviseFinishSchema>;
+
+/** claim 응답. 본문이 들어 있으니 로그에 쓰지 않는다. */
+export const reviseClaimSchema = z.object({
+  id: z.number().int(),
+  attempts: z.number().int(),
+  questionId: z.number().int(),
+  turnId: z.number().int(),
+  baseVersion: z.number().int(),
+  question: z.object({ body: z.string(), askedBy: z.string() }),
+  turnBody: z.string().nullable(),
+  answer: z.unknown(),
+});
+export type ReviseClaim = z.infer<typeof reviseClaimSchema>;
 
 export const ResearchProgressSchema = z.strictObject({ attempts: attemptsSchema.optional() });
 
