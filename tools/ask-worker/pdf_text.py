@@ -9,7 +9,7 @@ MAX_STREAM = 20 * 1024 * 1024
 MAX_TOTAL = 80 * 1024 * 1024
 MAX_PARENTS = 16
 MAX_ARGS = 400_000  # 연산자 하나 앞에 쌓이는 인자. 넘으면 그 쪽을 버린다(잘라 읽으면 글이 바뀐다)
-MAX_CMAP = 200_000  # 글자표의 bfrange 가 펼치는 칸 수
+MAX_CMAP = 200_000  # 글자표(bfchar·bfrange)의 칸 수
 _used = 0
 
 # 본문은 앞에서부터 한 번만 훑는다. 괄호 문자열은 literal_end 가 이어 읽는다(정규식으로 짝을 찾으면 제곱으로 느려진다).
@@ -94,6 +94,9 @@ def cmap(d):
     spread = 0
     for blk in blocks(d, b"bfchar"):
         for a, c in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk):
+            spread += 1
+            if spread > MAX_CMAP:
+                raise SystemExit(3)
             put(out, int(a, 16), c)
     pat = rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\[([^\[\]]*)\])"
     for blk in blocks(d, b"bfrange"):

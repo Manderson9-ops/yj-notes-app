@@ -253,7 +253,8 @@ export function buildResearchDigest(
     runs: done.length,
     sourcesPassed: done
       .flatMap((r) => r.sources)
-      .filter((s) => s.quotes.length > 0 && s.summaryReview === "pass").length,
+      .filter((s) => s.quotes.length > 0 && (s.summaryReview === "pass" || s.useClass === "나"))
+      .length,
     dropped,
     stepMs,
     usableWithin60s: done.filter((r) => r.firstQuoteMs !== null && r.firstQuoteMs <= 60_000).length,
