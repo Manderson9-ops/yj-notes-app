@@ -7,7 +7,7 @@ import {
   cleanTitle,
   cleanWeb,
 } from "../../shared/research-clean";
-import { hostAllowed } from "../../shared/research-hosts";
+import { hostAllowed, hostClass, stricter } from "../../shared/research-hosts";
 import {
   RESEARCH_QUOTES_JSON_MAX,
   RESEARCH_URL_MAX,
@@ -62,12 +62,16 @@ export function cleanSource(src: ResearchSource, n: number): CleanSource | null 
   if (url === null) return null;
   const host = hostOf(url);
   if (host === "" || !hostAllowed(host)) return null;
-  const quotes = src.quotes.map((q) => cleanWeb(q, QUOTE_MAX_CHARS)).filter((q) => q !== "");
-  if (quotes.length === 0) return null;
+  // 등급을 서버가 다시 정한다: 호스트 등급과 워커가 보낸 값 가운데 엄격한 쪽(docs/04 §3-4)
+  const fixed = hostClass(host);
+  const cls = fixed === "page" ? (src.useClass ?? "다") : stricter(fixed, src.useClass ?? fixed);
+  const quotes =
+    cls === "다" ? [] : src.quotes.map((q) => cleanWeb(q, QUOTE_MAX_CHARS)).filter((q) => q !== "");
+  if (cls !== "다" && quotes.length === 0) return null;
   if (JSON.stringify(quotes).length > RESEARCH_QUOTES_JSON_MAX) return null;
   const fetchedMs = Date.parse(src.fetchedAt);
   if (!Number.isFinite(fetchedMs)) return null;
-  const summary = src.summary === null ? "" : cleanWeb(src.summary, SUMMARY_MAX);
+  const summary = cls !== "가" || src.summary === null ? "" : cleanWeb(src.summary, SUMMARY_MAX);
   return {
     url,
     host,

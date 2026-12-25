@@ -115,6 +115,26 @@ describe("cleanSource", () => {
     expect(cleanSource(src({ url: "http://www.cdc.gov/a/b/c" }), 1)).toBeNull();
   });
 
+  it("등급(T-K3): 「다」 호스트는 빈 인용으로 남고, 「나」는 요약이 없고, 표시 모르는 글은 링크다", () => {
+    const hc = "https://www.healthychildren.org/English/synthetic/example.aspx";
+    expect(cleanSource(src({ url: hc, quotes: [], summary: null }), 1)).toMatchObject({
+      quotes: [],
+      summary: null,
+    });
+    expect(cleanSource(src({ url: hc, summary: "합성 요약", useClass: "가" }), 1)).toMatchObject({
+      quotes: [],
+      summary: null,
+    });
+    const kr = "https://health.kdca.go.kr/synthetic/view.do";
+    expect(cleanSource(src({ url: kr, summary: "합성 요약", useClass: "나" }), 1)).toMatchObject({
+      quotes: ["합성 인용이에요."],
+      summary: null,
+    });
+    expect(cleanSource(src({ url: kr }), 1)?.quotes).toEqual([]);
+    expect(cleanSource(src({ url: kr, quotes: [], useClass: "가" }), 1)).toBeNull();
+    expect(cleanSource(src({ summary: "합성 요약", useClass: "다" }), 1)?.quotes).toEqual([]);
+  });
+
   it("받은 날은 UTC ISO 로 바꿔 저장하고, 빈 요약은 null", () => {
     const c = cleanSource(src({ fetchedAt: "2030-06-01T09:00:00+09:00", summary: " \n " }), 1);
     expect(c?.fetchedAt).toBe("2030-06-01T00:00:00.000Z");

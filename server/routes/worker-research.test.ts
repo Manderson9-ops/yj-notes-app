@@ -518,7 +518,6 @@ describe("POST /worker/research/:id/finish", () => {
     expect((await finish(id, { code: "empty", sources: [], extra: 1 })).status).toBe(422);
     expect((await finish(id, foundBody([source(), source(), source()]))).status).toBe(422);
     expect((await finish(id, foundBody([source({ extra: 1 })]))).status).toBe(422);
-    expect((await finish(id, foundBody([source({ quotes: [] })]))).status).toBe(422);
     expect((await finish(id, foundBody([source({ domain: "nope" })]))).status).toBe(422);
     expect(research(id)?.status).toBe("working");
   });
@@ -611,6 +610,68 @@ describe("POST /worker/research/:id/finish", () => {
       ["https://www.cdc.gov/parents/guide.html", "confirmed"],
       ["https://www.cdc.gov/new/page.html", "unconfirmed"],
     ]);
+  });
+});
+
+describe("자료원 등급(T-K3): 서버가 다시 정한다", () => {
+  const HC = "https://www.healthychildren.org/English/synthetic/example.aspx";
+  const KR = "https://health.kdca.go.kr/synthetic/view.do";
+  async function working(): Promise<number> {
+    const id = insertRequest();
+    await w("POST", "/api/worker/research/claim");
+    return id;
+  }
+  const post = async (over: Record<string, unknown>) => {
+    const id = await working();
+    const res = await finish(id, foundBody([source(over)]));
+    expect(res.status).toBe(200);
+    return res.json<{ status: string; dropped: number }>();
+  };
+  const row = () => evidence().map((e) => [e.quotes, e.summary]);
+  const approved = async () => {
+    const res = await w("GET", "/api/worker/research/approved");
+    return approvedResponseSchema.parse(await res.json()).items;
+  };
+
+  it("「다」 호스트는 인용·요약을 실어 보내도 [] 과 NULL 이고 approved 에 없다", async () => {
+    on();
+    expect(await post({ url: HC, useClass: "가" })).toEqual({ status: "done", dropped: 0 });
+    expect(row()).toEqual([["[]", null]]);
+    sql("UPDATE evidence_found SET status = 'confirmed', quotes = '[\"합성 옛 인용\"]'");
+    expect(await approved()).toEqual([]);
+  });
+
+  it("「나」는 요약 NULL, useClass 없는 한국 호스트는 링크, CDC 는 그대로, 빈 인용 CDC 는 버림", async () => {
+    on();
+    await post({ url: KR, useClass: "나" });
+    expect(row()).toEqual([[JSON.stringify(["합성 인용 문장이에요."]), null]]);
+    sql("DELETE FROM evidence_found");
+    await post({ url: KR });
+    expect(row()).toEqual([["[]", null]]);
+    sql("DELETE FROM evidence_found");
+    await post({});
+    expect(row()).toEqual([[JSON.stringify(["합성 인용 문장이에요."]), "합성 요약이에요"]]);
+    sql("DELETE FROM evidence_found");
+    expect(await post({ quotes: [] })).toEqual({ status: "none", dropped: 1 });
+    expect(evidence()).toHaveLength(0);
+  });
+
+  it("링크 행은 같은 주소·종류의 인용이 오면 채워지고, 인용 행은 링크가 와도 그대로, 버린 행도 그대로", async () => {
+    on();
+    const link = { url: KR, useClass: "다", quotes: [], summary: null };
+    const full = { url: KR, useClass: "가", title: "합성 새 제목" };
+    await post(link);
+    await post(full);
+    expect(evidence()).toMatchObject([
+      { title: "합성 새 제목", quotes: JSON.stringify(["합성 인용 문장이에요."]) },
+    ]);
+    await post(link);
+    expect(row()).toEqual([[JSON.stringify(["합성 인용 문장이에요."]), "합성 요약이에요"]]);
+    sql("DELETE FROM evidence_found");
+    await post(link);
+    sql("UPDATE evidence_found SET status = 'discarded'");
+    await post(full);
+    expect(evidence()).toMatchObject([{ status: "discarded", quotes: "[]" }]);
   });
 });
 

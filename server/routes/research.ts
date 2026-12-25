@@ -10,7 +10,7 @@ import { domainChoices, foundTag, needLabel, requestLine } from "../research/lab
 import { checkUrl, hostOf } from "../research/sanitize";
 import { researchEnabled, showUnconfirmed } from "../research/settings";
 import { ASK_REASK_MAX } from "../../shared/ask-schema";
-import { hostAllowed } from "../../shared/research-hosts";
+import { hostAllowed, linkOnly } from "../../shared/research-hosts";
 import {
   ByUrlSchema,
   CreateResearchSchema,
@@ -324,8 +324,9 @@ researchRoutes.get("/api/research/found", async (c) => {
       domain: r.domain,
       domainLabel: DOMAIN_LABELS[r.domain],
       gapKind: r.gap_kind,
-      quotes: parseQuotes(r.quotes),
-      summary: r.summary,
+      // 글을 저장하지 않는 호스트의 옛 행은 싣지 않는다
+      quotes: linkOnly(r.url) ? [] : parseQuotes(r.quotes),
+      summary: linkOnly(r.url) ? null : r.summary,
       status: r.status,
       fetchedAt: r.fetched_at,
       decidedAt: r.decided_at,
@@ -345,11 +346,13 @@ researchRoutes.post("/api/evidence-found/:id/decision", async (c) => {
   const target: EvidenceState = parsed.data.decision === "confirm" ? "confirmed" : "discarded";
   const db = c.env.DB;
   const cur = await db
-    .prepare("SELECT status, moved_at FROM evidence_found WHERE id = ?1")
+    .prepare("SELECT status, moved_at, url, quotes FROM evidence_found WHERE id = ?1")
     .bind(id)
-    .first<{ status: EvidenceState; moved_at: string | null }>();
+    .first<{ status: EvidenceState; moved_at: string | null; url: string; quotes: string }>();
   if (!cur) return notFound();
   if (cur.moved_at !== null) return errorResponse(409, "moved", "이미 정식 근거로 옮긴 자료예요.");
+  if (target === "confirmed" && (linkOnly(cur.url) || parseQuotes(cur.quotes).length === 0))
+    return errorResponse(409, "no_quote", "글을 저장하지 않는 자료라 근거로 넣을 수 없어요.");
   if (cur.status === target) return jsonResponse(200, { id, status: target });
 
   const nowIso = iso(c.get("deps").now());
