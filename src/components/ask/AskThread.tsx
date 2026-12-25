@@ -22,7 +22,7 @@ import { useNow } from "../../lib/useNow";
 import { AlertIcon, ChevronIcon } from "../icons";
 import { Notice } from "../Notice";
 import { TurnBubble } from "./ChatBubble";
-import { CrisisCard } from "./CrisisCard";
+import { CallLine, CrisisCard } from "./CrisisCard";
 import { ParentingButton } from "./ParentingButton";
 import { ThreadAnswer } from "./ThreadAnswer";
 import { VoteNames } from "./VoteNames";
@@ -162,6 +162,8 @@ export function AskThread({
               checkedAt={checkedAt}
               headingRef={progressRef}
             />
+            {/* 첫 답이 오기 전(집 PC 가 꺼졌거나 실패한 때 포함)에는 낱말 판정과 상관없이 연락처를 보인다 */}
+            {!detail.answer && !detail.crisis && <CallLine />}
           </li>
         );
       case "noAnswer":

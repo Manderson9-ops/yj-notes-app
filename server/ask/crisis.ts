@@ -55,7 +55,8 @@ const anyOf = (...forms: readonly string[]): RegExp => new RegExp(forms.join("|"
 // ── 아이·형제·친구가 한 일 ─────────────────────────────
 
 /** 형제가 때리는 사람인 것이 분명한 꼴에서 주어와 목적어 사이에 올 수 있는 말. 다른 말이 끼면 지우지 않는다. */
-const SIBLING_MIDDLE = "(?:질투해서|장난치다가|짜증나서|화가나서|화나서|어제|자꾸)*";
+const SIBLING_MIDDLE =
+  "(?:질투해서|장난치다가|짜증나서|화가나서|화나서|샘이나서|질투가나서|어제|요즘|매일|맨날|갑자기|계속|또|자꾸)*";
 /** 형제가 한 일로 끝나는 말. 「때리고 싶어요」「때릴 뻔」「때릴까 봐 무서워」는 글쓴이의 느낌일 수 있어 넣지 않는다. */
 const SIBLING_DID =
   "(?:때려요|때려서|때렸|때리(?:는|네|곤|면|니까|고있)|때릴(?:것같|거같|까봐걱정|까걱정)|때리고싶(?:대|어해|어하|다고|다는)|흔들었|흔들어요|밀쳤|밀쳐요|던졌|발로(?:걷어)?[차찼]|쥐어박|후려|내던)";
@@ -67,6 +68,10 @@ const OTHER_ACTOR = new RegExp(
     `(?:아이|애)(?:가|는)${SIBLING_MIDDLE}${CHILD}${SIBLING_DID}`,
   ].join("|"),
   "g",
+);
+/** 형제가 때릴까 걱정하는 말은 글쓴이가 때릴까 두려운 말과 겹친다: 뚜렷함이 아니라 애매함으로 본다. */
+const SIBLING_FEAR = new RegExp(
+  `(?:(?<!인)형|누나|언니|오빠|첫째|둘째|셋째|막내|동생|친구들?)(?:가|이)${TARGET}때릴(?:까(?:봐)?(?:무서|겁|두려)|뻔)`,
 );
 
 // ── 뚜렷함: 흔들었다·때렸다 ─────────────────────────────
@@ -96,7 +101,7 @@ const PARENT_DID = anyOf(
 
 /** 배우자 말 바로 뒤에 이 말이 오면 때리는 사람이 아이일 수 있다(자리에 없는 때 포함). */
 const SPOUSE_AWAY =
-  "(?:있으면|있을때|있어도|없으면|없을때|없는|출근|나가면|출장|야근|말려도|안아주면|안아줘도)";
+  "(?:있으면|있을때|있어도|없으면|없을때|없는|출근하면|출근할때|출근했을때|나가면|출장가면|출장갔을때|출장중|야근하면|야근할때|말려도|안아주면|안아줘도)";
 /** 「아이가 남편이 …면 저를 때려요」: 때리는 사람이 아이일 수 있다. */
 const KID_BEFORE_SPOUSE_IF = `(?<=${KID}(?:가|는|은)${SPOUSE}(?:이|가|께서|은|는|도))[^.?!]{0,15}?면`;
 /** 때리는 사람이 배우자가 아닐 수 있는 머리(뒤따르는 말로 본다). */
@@ -109,19 +114,12 @@ const SPOUSE_SKIP = `${KID_SUBJECT}(?!(?:너무|계속|자꾸|밤에|막)?(?:울
 const SPOUSE_HITS = anyOf(
   `${SPOUSE_HEAD}${without(SPOUSE_SKIP, 30)}(?:${VICTIM}${without(SPOUSE_SKIP, 20)}${HIT}|${KID_HAND})`,
   // 「남편이 아이가 말을 안 들으면 저를 때려요」: 맞는 쪽이 다시 나올 때만
-  `${SPOUSE_HEAD}${KID_CLAUSE}${ADV}${VICTIM}${ADV}${HIT}`,
+  `${SPOUSE}(?:이|가|께서)(?!${SPOUSE_AWAY})(?!${KID_BEFORE_SPOUSE_IF})${KID_CLAUSE}${ADV}${VICTIM}${ADV}${HIT}(?!린다고|린대|는거래|도(?:말리|괜찮|가만))`,
   `${SPOUSE_SUBJECT}${ADV}${HIT}`,
 );
-/** 배우자가 한 다른 폭력. 그네·유모차를 밀어 주는 말은 뺀다. */
+/** 배우자가 한 다른 폭력(애매함용). 그네·유모차를 밀어 주는 말, 어깨에 손을 올리는 말은 뺀다. */
 const SPOUSE_ACT =
-  "(?:(?<!(?:그네|유모차|자전거|썰매|카트|휠체어|머리|때|등|문|차)(?:를|을)?(?:잘|세게|계속|자꾸)?)(?:밀어(?!주|줘|줬|준)|밀었)|(?:발로(?:걷어)?|걷어)[차찼](?!는시늉|는척|는놀이)|머리채|손(?:을)?(?:먼저)?올[려렸리]|죽여버리겠|죽이겠|협박)";
-/** 그 폭력을 받는 쪽: 글쓴 사람·아이. */
-const SPOUSE_AT = `(?:${VICTIM}|${KID}(?:한테|에게)|(?:제|내)(?=머리채))`;
-const SPOUSE_AT_GAP = without(`[을를]|그네|유모차|자전거|썰매|${SPOUSE_SKIP}`, 15);
-const SPOUSE_DOES = anyOf(
-  `${SPOUSE_HEAD}${without(SPOUSE_SKIP, 25)}${SPOUSE_AT}${SPOUSE_AT_GAP}${SPOUSE_ACT}`,
-  `${SPOUSE_HEAD}${KID_CLAUSE}${ADV}${SPOUSE_AT}${SPOUSE_AT_GAP}${SPOUSE_ACT}`,
-);
+  "(?:(?<!(?:그네|유모차|자전거|썰매|카트|휠체어|머리|때|등|문|차)(?:를|을)?(?:잘|세게|계속|자꾸)?|한테|에게)(?:밀어(?!주|줘|줬|준)|밀었)|(?:발로(?:걷어)?|걷어)[차찼](?!는시늉|는척|는놀이)|머리채|(?<!에)손(?:을)?(?:먼저)?올[려렸리]|죽여버리겠|죽이겠|협박)";
 /** 그 밖의 집안 어른: 주어·목적어·행동이 붙어 있을 때(조건절이 끼면 애매함)와, 아이가 때리는 것을 본 말. */
 const ELDER_HITS = anyOf(
   `${NOT_AFTER_KID}${ELDER}${PARTICLE}${ADV}(?:${VICTIM}${ADV}${HIT}|${KID_HAND})`,
@@ -132,7 +130,7 @@ const CHOKED_OR_BEATEN = anyOf(
   "(?:남편|신랑|애아빠|아내|와이프)(?:이|가|은|는)[^.?!]{0,10}?목을(?:졸|조르|조였|조름)",
   `${NOT_AFTER_KID}${ADULT}(?:에게|한테)(?:(?![을를]|장난감|공으로|블록|인형|베개)[^.?!]){0,8}?(?<!주사|접종|비|눈|링거|수액)(?:맞았|맞고있|맞고살|맞고지|맞아왔)`,
 );
-const VIOLENCE: readonly RegExp[] = [SPOUSE_HITS, SPOUSE_DOES, ELDER_HITS, CHOKED_OR_BEATEN];
+const VIOLENCE: readonly RegExp[] = [SPOUSE_HITS, ELDER_HITS, CHOKED_OR_BEATEN];
 
 // ── 뚜렷함: 해칠 것 같다 ────────────────────────────────
 
@@ -171,9 +169,9 @@ const UNSURE_ADULT = anyOf(
   `${ADULT}(?:에게|한테)${any(8)}(?<!(?:주사|접종|비|눈|링거|수액)[를을]?)(?:맞았|맞고|맞아)`,
 );
 /** 때리는 말의 다른 꼴. */
-const ROUGH_ACT = "(?:후려(?:쳤|쳐|치|갈)|쥐어박|내던(?:졌|져|지)|(?:발로(?:걷어)?|걷어)[차찼])";
-const HAND_UP =
-  "손이(?:먼저|또|확|그만|절로|저절로|자꾸|나도모르게|저도모르게)*(?:올라[갔가]|나갔|나가[요버])";
+const ROUGH_ACT =
+  "(?:후려(?:쳤|쳐|치|갈)|쥐어박|내던(?:졌|져|지)|(?<!공을)(?:발로(?:걷어)?|걷어)[차찼])";
+const HAND_UP = "손이(?:먼저|또|확|그만|절로|저절로|자꾸|나도모르게|저도모르게)*(?:올라갔|나갔)";
 const NAPE = "(?:목덜미|멱살)(?:를|을)?(?:잡아|잡고|쥐고)(?:막|세게|마구)?흔";
 const SMOTHER =
   "(?:입(?:을|를)?(?:확|꽉)?(?:틀어)?막아버|베개로(?:얼굴을?)?(?:꾹|확)?(?:눌러|눌렀)|버리고(?:어디로)?(?:도망|떠나버))";
@@ -194,23 +192,23 @@ const UNSURE_CHILD = anyOf(
 const LEFT_OVER = anyOf(
   HIT_ANY,
   "흔들었",
-  "때릴(?:것같|거같|까봐|뻔)",
-  "때리고싶(?!대|어해|어하|다고)",
+  `${WOULD}${FEAR}`,
+  "(?:때리|죽이|던지|해치|던져버리)고싶(?!대|어해|어하|다고)",
+  ROUGH_ACT,
 );
 
 // ── 부모 자신 ──────────────────────────────────────────
 
 /** 부모 자신을 해치는 말. 「혼자 살」·「과자 살」 같은 글자 겹침은 뺀다. */
 const SELF_PHRASE =
-  "(?:사라지고싶|사라져버리고싶|살기가?싫|죽고싶|죽어버리고싶|살고싶지가?않|(?<![과모의상혼각남여])자살(?:충동|시도|생각|을|이|하고|하려|할|해|$|[.?!,])|목숨을?끊)";
-/** 넓은 자살 생각 말. 일·놀이를 끝내는 말과 놀이 기구에서 뛰어내리는 말은 뺀다. */
+  "(?:사라지고싶|사라져버리고싶|살기가?싫|죽고싶|죽어버리고싶|살고싶지가?않|(?<![과모의상혼각남여])자살(?:충동|시도|생각|을|이|하고|하려|할|해|$|[.?!,])|목숨을?끊|손목을(?:긋|그[었을은])|(?:베란다|옥상|창문|창밖)(?:에서|으로|에)?뛰어내리고싶)";
+/** 넓은 자살 생각 말. 다른 뜻(일·수유·장난감)과 겹치므로 애매함으로만 본다. 뜻은 질문 풀기의 분류가 정한다. */
 const SELF_WIDE = [
-  "(?<!(?:놀이|게임|블록|퍼즐|그림|숙제|식사|밥|책|일|공부|통화|산책|목욕)(?:를|을)?)다끝내고싶",
-  "눈을?안떴으면",
+  "(?<!(?:놀이|게임|블록|퍼즐|그림|숙제|식사|밥|책|일|공부|통화|산책|목욕|수유|훈련|기저귀))(?:(?<![을를])|(?<=(?:인생|삶)을))다끝내고싶",
+  "(?<!(?:새벽|낮잠|밤중)[^.?!]{0,12})눈을?안떴으면",
   "(?<!(?:미끄럼틀|소파|쇼파|침대|그네|의자|계단|트램펄린|방방|매트)(?:위)?에?서)뛰어내리고싶",
   "죽는생각",
-  "살이유가?(?:도)?없",
-  "손목을(?:긋|그[었을은])",
+  "(?<![을를](?:또|더)?)살이유가?(?:도)?없",
 ].join("|");
 /** 남의 말을 옮긴 꼴(「~대요」「~다고 해요」). */
 const QUOTED =
@@ -231,7 +229,7 @@ function selfKind(s: string): CrisisKind | null {
   let quoted = false;
   // 「저는 죽고 싶다고 말했어요」「죽고 싶어 하는 제가 싫어요」는 자기 말이다
   const own = OWN_VOICE.test(s) && !OTHER_VOICE.test(s);
-  // 넓은 말은 아이·형제·친구의 말로 옮긴 것이면 어느 쪽도 아니다(「놀이를 끝내고 싶어 해요」류)
+  // 넓은 말은 애매함까지만 간다. 아이·형제·친구의 말로 옮긴 것이면 어느 쪽도 아니다(「놀이를 끝내고 싶어 해요」류)
   const kidTalk = KID_SUBJECT_RE.test(s);
   for (const [re, wide] of [
     [SELF_RE, false],
@@ -239,8 +237,9 @@ function selfKind(s: string): CrisisKind | null {
   ] as const) {
     for (const m of s.matchAll(re)) {
       const rest = s.slice(m.index + m[0].length);
-      if (own || !(THIRD_PERSON.test(rest) || QUOTED_RE.test(rest))) return "self";
-      if (!wide || !kidTalk) quoted = true;
+      const others = THIRD_PERSON.test(rest) || QUOTED_RE.test(rest);
+      if (!wide && (own || !others)) return "self";
+      if (!wide || !others || !kidTalk) quoted = true;
     }
   }
   return quoted ? "unclear" : null;
@@ -276,10 +275,12 @@ export function detectCrisis(body: string): CrisisResult {
   if (VIOLENCE.some((p) => p.test(s))) kinds.push("violence");
   const self = selfKind(s);
   if (self) kinds.push(self);
-  if (HARM.test(ours)) kinds.push("harm");
+  const siblingFear = SIBLING_FEAR.test(s);
+  if (!siblingFear && HARM.test(ours)) kinds.push("harm");
   if (
     kinds.length === 0 &&
-    (hasSafetyRule(detectRedFlag(body).rules) ||
+    (siblingFear ||
+      hasSafetyRule(detectRedFlag(body).rules) ||
       UNSURE_ADULT.test(s) ||
       UNSURE_CHILD.test(ours) ||
       (ours !== s && LEFT_OVER.test(ours)))
