@@ -254,6 +254,14 @@
 - 워커 경로는 토큰 하나(`ASK_WORKER_TOKEN`)로 열린다. 새 권한은 위 다섯 가지뿐이다: 요청 집기·끝내기, 질문별 확보할 자료 올리기, 확인된 인용 읽기. 토큰이 새면 더 열리는 것: 자료 행 삽입(글은 서버가 다시 정리·길이 제한), 존재하는 질문 번호에 대한 `ask_need` 행(고정 목록의 값만), 확인된 인용 읽기. 관리자 결정은 토큰으로 할 수 없다(`04` §3-4 ③).
 - Q-SEC 자동 수집(`tests/security/route-guard.test.ts`)에 새 라우트가 잡혀 무세션 `401` 이어야 한다.
 
+### 동시에 찾기 (T-K4, `11` §3-10, 표 `03` §2-g3, ADR-0016)
+
+- 워커 `POST /worker/ask/find`(Bearer). 본문(엄격) `{questionId, turnId, status:"searching"|"found"|"none"|"deferred"|"failed", code, domain, missing:[빈칸 종류], places:[호스트], sources:[{kind:"usable"|"seen", url, title, org, gapKind, quotes(0~3), summary, useClass?, fetchedAt}](0~4)}`. `found` 는 `usable` 1~2개, `none` 은 `seen` 만, 나머지는 빈 배열. 어기면 `422`. 켜는 값(`research_ui`·`research_show_unconfirmed`) 가운데 하나라도 꺼졌으면 `200 {enabled:false}`. 질문이 지워짐·위급 잠금·위기거나 턴이 살아 있지 않으면 `409` `code:"closed"`. 그 밖은 `200 {enabled:true, status}`(저장된 상태). 서버는 주소·등급을 다시 정하고, 「다」는 인용을 비운다. 쓸 링크가 모두 버려지면 `none` 으로 저장한다.
+- `GET /ask/:id` 에 `find` 를 더한다: `{status, line, missing, links:[{url,title,org,host,tag}], places, ask, updatedAt}` 또는 `null`(두 설정이 꺼짐·행 없음·잠금·위기·가장 새 행이 `closed`). `line` 등 문구는 서버가 만든다(`server/research/labels.ts`). `searching` 이 15분 넘게 안 바뀌면 `failed` 로 준다. 인용·요약·주제 문구는 싣지 않는다.
+- `GET /ask` 목록 항목에 선택 칸 `note`: 미뤘다가 찾은 자료(`code="later"`)가 7일 안이면 「자료를 찾았어요」.
+- `PUT /ask/:id/vote`·`POST /ask/:id/feedback` 에 선택 칸 `version`(1~999, 보고 있던 답 번호). 1 이상 지금 판 이하면 그 값, 아니면 지금 판으로 저장한다.
+- `GET /worker/ask/history`: 표·메모에 선택 칸 `version`, 항목에 선택 칸 `versions:[{version, actions}]`(의견이 가리키는 옛 판의 할 일, 최대 5).
+
 ## 관리
 
 관리 기능(적재·세션 무효화·**관리자 기기 등록·앱 안 자료 찾기의 켜고 끄기**)은 **웹 API 로 노출하지 않는다.** 관리자 PC 의 `tools/ingest`·`tools/admin` 이 wrangler 로 D1 에 직접 실행한다(공격 표면 축소).

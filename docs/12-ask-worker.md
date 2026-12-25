@@ -290,6 +290,8 @@ overview 에 7일 중앙값(`medianTotalMs7d`)을 낸다.
 | `ASK_RESEARCH_TIMEOUT_MS` | 180000 | 60000~300000 | 조사 한 건 전체 제한 시간 |
 | `ASK_RESEARCH_MODEL` | opus | 모델 이름 | 판정·찾기·고르기·검토 모델 |
 | `ASK_RESEARCH_ALLOWLIST` | `%USERPROFILE%\.yj-ask\research-allowlist.txt` | 저장소 밖 경로 | 허용 목록 파일 |
+| `ASK_RESEARCH_PARALLEL` | 끔 | 정확히 `1` 일 때만 켬 | 찾기를 답과 함께 시작한다(T-K4, `ASK_RESEARCH`·`ASK_RESEARCH_USE` 도 `1` 이어야 한다). 끄면 아래 §9-3 의 「쉬는 차례」 길이 그대로 돈다 |
+| `ASK_RESEARCH_DEFER_HOUR` | 22 | 0~23 | 미룬 빈칸을 다시 찾기 시작하는 집 PC 현지 시각 |
 
 ### 9-2. 허용 목록 파일
 
@@ -350,6 +352,15 @@ mogef.go.kr | 성평등가족부
 - **후속 짧은 답**: 짧은 답(`stage: "reply"`)을 올린 뒤 같은 대기줄에 넣는다(조건은 `11` §3-10. 위급 턴과 위급 잠금된 질문은 넣지 않는다). 판정 입력은 첫 답과 같은 모양이고 한계 줄이 없으면 「(없음)」이다.
 - **판정 입력의 찾아 둔 자료**(T-G1d): 판정 호출(`judgeGap`)에만 「찾아 둔 기관 자료:」 줄이 붙는다(`- [확인 전|관리자 확인] 기관 · 제목 (찾은 종류: …)` 최대 6줄, 없으면 「(없음)」, 인용·주소·요약·검색어 없음). 임시 근거는 `runQueued` 가 읽은 기록, 관리자 확인 사본은 `ResearchDeps.mirrorPath`(`worker.ts` 가 `makeResearcher` 로 넘기는 미러 파일 경로)를 `readMirror` 로 읽는다. 가족 요청의 종류 고르기(`pickKind`)에는 붙이지 않는다. 설정값·새 파일은 없다.
 - **30일 재조사 금지**: 열쇠는 「주제 영역 + 주제 문구(공백 정리·소문자, 검사에 걸렸으면 빈 값) + 빈칸 종류」(`topicKey`). T-G1d 부터 **자료를 찾은(`found`) 기록**만 넓은 열쇠 `repeatKey`(= `주제 영역|빈칸 종류`, `other` 영역이면 `topicKey` 와 같다)로 비교한다. 주제 문구가 빈 기록(관리자 주소 조사)은 넓은 비교에서 뺀다. 빈손·시간 초과 등은 위의 `topicKey` 비교 그대로다. `needKey`·대기줄 중복 거르기는 `topicKey` 를 쓴다(바꾸지 않는다). 종류는 판정해야 알 수 있으므로, 판정 전에 거르는 것은 「일반 권고」 건과 여섯 종류를 모두 조사한 주제뿐이다. 그 밖에는 판정 뒤에 걸러 찾기를 부르지 않는다. 빈손(`찾아봤지만 없음`)과 시간 초과도 넣는다. 로그인 만료·사용량 한도·과부하·네트워크(받아오기 연결 실패)로 못 돈 것은 넣지 않는다(워커 종료로 끊긴 것도). 그 밖의 `claude` 실패(턴 초과, 출력 모양 틀림 등)는 버린 이유 `claude` 와 함께 `empty` 로 적어 30일 규칙에 넣는다(매일 되풀이해 하루 상한을 쓰지 않게).
+
+**동시에 찾기(T-K4, `ASK_RESEARCH_PARALLEL=1`)** 는 위 대기줄 대신 다음처럼 돈다.
+
+- 줄은 하나다. 판정과 찾기를 차례로 하고, 답 쓰기와는 동시에 돈다. 가족 요청·관리자 주소 넣기(`runOne`)와는 겹치지 않는다.
+- 진행 파일 `%USERPROFILE%\.yj-ask\research-finds\{questionId}-{turnId}.json`(저장소·`DATA_DIR` 밖일 때만 켜진다. 아니면 `research_off` `bad_find_path`). 판정 횟수는 같은 폴더의 `_judge.json` 에 센다. 끝난 파일은 30일 뒤 지운다.
+- 상태: `queued` → `judging`/`searching` → `reporting` → `done`. 그 밖에 `covered`(정식 DB 로 충분)·`deferred`·`closed`. 서버에는 찾기 전에 `searching` 을 먼저 보고한다. 끝 보고가 연결 실패·5xx·401·403·408·429 면 파일을 `reporting` 으로 두고 다시 보낸다. 404·409·422 는 `closed`.
+- **다음 날로 넘긴다**: 하루 5건에 닿았거나 사용량 한도·과부하·로그인 만료면 `deferred` 로 적고(파일을 다시 읽어 확인한 뒤에만 서버에 알린다), 다음 날 `ASK_RESEARCH_DEFER_HOUR` 시 뒤 빈손일 때 한 건씩 다시 찾는다. 30일이 지나면 `failed`(`expired`). 켤 때 `judging`·`searching` 은 `queued` 로 되돌리고, 세 번 끊기면 `failed`.
+- 로그는 `research_step`(`step: "find"`·`code`)와 `research_off` 만. 질문 글·요지·주제 문구·주소는 남기지 않는다.
+- 답 쪽에서 사용량 한도·과부하가 나면 도는 찾기를 끊고 그날은 쉰다.
 
 ### 9-4. 호출 인자
 
@@ -450,6 +461,8 @@ mogef.go.kr | 성평등가족부
 | `too_short`·`fetch_failed` 가 대부분 | 그 사이트가 자동 접근을 막거나 본문을 스크립트로 그림. 목록에서 빼는 것을 검토 |
 | `quote_mismatch` 가 많음 | 본문 글 뽑기나 고르기 지시를 점검 |
 | 답이 「확인 전 자료」를 잘못 쓰는 것 같음 | `ASK_RESEARCH_USE=0` 으로 끄고 워커 재시작. 해당 기록은 `hidden` 또는 삭제 |
+
+- **동시에 찾기의 이어 확인(T-K4)**: 근거 묶음을 만든 뒤 `context.py --knowledge 영역,…` 이 지식 보기 줄을 읽기 전용으로 낸다(질문은 받지 않는다). 보기가 없으면 빈 목록이다. 로그·문제 해결은 위 §9-3 을 본다.
 
 ## 10. 앱 안 자료 찾기 — 워커 쪽 (T-G2, ADR-0015)
 
