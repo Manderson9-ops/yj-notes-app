@@ -29,8 +29,10 @@
 ### 부모 위기 갈래 (T-K1, `11` §3-12)
 
 - 낱말로 위기가 잡히고 위급 규칙이 없거나 17·18(자해·학대)뿐이면 claude 를 부르지 않고 코드가 만든 답(`tools/ask-worker/crisis.ts`, `model:"code"`)을 바로 올린다. 낱말은 없고 질문 확장의 `crisis` 분류만 있으면 확장 뒤에 같은 답을 올린다(묶음·작성·검토 없음). 다른 위급 규칙이 함께 있으면 위급 답을 만들고 `crisis` 를 붙인다. 확장이 실패하면 낱말만 쓴다.
-- 후속 짧은 답도 같다(고정 문구, 카드 갱신 없음). 위기 답 뒤에는 자료 찾기 대기줄에 넣지 않고, 로그에는 위기였다는 표시를 남기지 않는다(`answered`·`turn_answered` 에서 단계·점수·토큰 칸을 뺀다).
-- **배포 순서: 서버 먼저, 그다음 워커.** 옛 서버는 `kind:"crisis"` 와 `crisis` 칸을 422 로 거절한다. 워커만 되돌려도 새 서버는 옛 답을 그대로 받는다. 되돌릴 때 이미 저장된 위기 답은 옛 서버가 읽지 못해 답이 없는 것처럼 보인다.
+- 후속 짧은 답도 같다(고정 문구, 카드 갱신 없음). 위기 답 뒤(지금 카드에 `crisis` 가 있는 질문의 후속 포함)에는 자료 찾기 대기줄에 넣지 않는다.
+- **로그**: 완료 줄 `answered`·`turn_answered`·`card_done` 은 모든 답에서 번호와 `ms` 만 남긴다. 한계: 코드가 만든 위기 답은 `stage` 줄이 없고 `ms` 가 짧아, 로그를 읽는 사람은 그 차이로 짐작할 수 있다.
+- **「양육 질문」 기록의 한계**: 워커는 claim 이 주는 최근 10턴에서 그 이유를 찾는다. 뒤에 턴이 더 쌓여 밀려나면 질문 풀기의 분류를 다시 쓴다(지금 카드가 보통 답일 때).
+- **배포 순서: 서버 먼저, 그다음 워커.** 옛 서버는 `kind:"crisis"` 와 `crisis` 칸을 422 로 거절한다. 워커만 되돌려도 새 서버는 옛 답을 그대로 받는다. 되돌릴 때 이미 저장된 위기 답은 옛 서버가 읽지 못해 답이 없는 것처럼 보인다. 워커만 되돌리면 옛 워커는 `crisis` 가 실린 카드가 든 턴 claim 을 읽지 못하므로, 그런 질문의 후속은 새 워커를 다시 올려야 처리된다. 배포 전에 열어 둔 화면은 `crisis` 칸이 붙은 답의 상세를 읽지 못하니 새로 고침한다.
 
 ### 대화(턴) 흐름 (T-Q5)
 
@@ -135,8 +137,8 @@ npm run ask-worker:uninstall
   | `turn_claimed` | `turnId`·`stage`(`reply`·`card`)·`redFlag` | 턴 claim |
   | `turn_stage` | `turnId`·`stage`(파이프라인 단계 이름)·`ms` | 단계별 시간(질문의 `stage` 줄과 같은 이름: `expand`·`pack`·`generate`·`review`·`rewrite`·`review2`·`history`) |
   | `turn_check_issues` | `turnId`·`stage`·`cats`·`hard` | 결정적 검사 지적(범주 이름만) |
-  | `turn_answered` | `turnId`·`score`·`rewritten`·`cardWanted`·`cardSkip`·`cardStatus`·`ms`·`packTokens` | 짧은 답 확정 |
-  | `card_done` | `turnId`·`level`·`score`·`rewritten`·`ms`·`packTokens` | 갱신한 카드 게시 |
+  | `turn_answered` | `turnId`·`ms` | 짧은 답 확정 |
+  | `card_done` | `turnId`·`ms` | 갱신한 카드 게시 |
   | `turn_failed` | `turnId`·`stage`·`code`·`ms`·`exitKind`·`apiCode` | 실패 보고(`apiCode` = 업로드가 거절된 응답 본문의 `code`, 본문 내용은 남기지 않는다) |
   | `turn_abandoned` | `turnId`·`stage`·`code`(`409`·`404`·`redlock`·`limit`·`hb_409`·`hb_404`) | `/fail` 없이 버림 |
   | `fail_report_error` | `turnId` | `/fail` 자체가 실패(리스 만료가 정리한다) |
