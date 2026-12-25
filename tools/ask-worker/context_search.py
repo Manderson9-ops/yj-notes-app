@@ -23,22 +23,45 @@ EXCERPT_CHARS = 200
 TOPICS: dict[str, dict] = json.loads(Path(__file__).with_name("topics.json").read_text("utf-8"))
 
 
+def starts_word(phrases: list[str], words: list[str], skip: tuple[str, ...]) -> bool:
+    """낱말의 첫 글자가 어절 시작에 있는가. 여러 어절에 걸친 낱말(「말을못」)은 그 뒤 어절을 이어 붙여 맞춘다.
+    어절 가운데에서는 찾지 않는다(「위험한」 앞의 「가 위」를 「가위」로 읽지 않게).
+    그 자리가 `skip` 의 말로 시작하면 세지 않는다(「별거 아닌」)."""
+    for phrase in phrases:
+        tokens = [t for t in re.split(r"[^0-9a-z가-힣]+", phrase.lower()) if t]
+        for i in range(len(tokens)):
+            tail = "".join(tokens[i:])
+            if tail.startswith(tuple(words)) and not (skip and tail.startswith(skip)):
+                return True
+    return False
+
+
 def detect_topics(question: str, domains: list[str], keywords: list[str]) -> list[str]:
     """확장이 준 domains 를 먼저, 부족하면 질문·낱말에서 주제를 알아본다.
 
     기존 주제와 새 주제(strict)를 따로 최대 3개씩 골라, 새 주제가 기존 주제를 밀어내지 않게 한다.
-    `skip` 낱말은 그 주제를 알아볼 때만 지우고 본다(「목소리」가 「소리」로 읽히지 않게).
+    기존 주제는 띄어쓰기를 지운 글 어디에서나 낱말을 찾고, `skip` 낱말은 그 주제를 알아볼 때만 지우고 본다
+    (「목소리」가 「소리」로 읽히지 않게). 새 주제는 어절 시작에서만 찾는다(`starts_word`).
     """
-    blob = (question + " " + " ".join(keywords)).lower().replace(" ", "")
+    phrases = [question, *keywords]
+    blob = " ".join(phrases).lower().replace(" ", "")
 
     def pick(strict: bool) -> list[str]:
         names = [n for n, t in TOPICS.items() if bool(t.get("strict")) == strict]
         found = [d for d in domains if d in names]
         for name in names:
-            text = blob
-            for s in TOPICS[name].get("skip", []):
-                text = text.replace(s, "")
-            if name not in found and any(w.replace(" ", "") in text for w in TOPICS[name]["words"]):
+            if name in found:
+                continue
+            words = [w.replace(" ", "") for w in TOPICS[name]["words"]]
+            skip = TOPICS[name].get("skip", [])
+            if strict:
+                hit = starts_word(phrases, words, tuple(skip))
+            else:
+                text = blob
+                for s in skip:
+                    text = text.replace(s, "")
+                hit = any(w in text for w in words)
+            if hit:
                 found.append(name)
         return found[:3]
 

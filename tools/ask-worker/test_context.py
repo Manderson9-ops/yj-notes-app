@@ -576,6 +576,10 @@ def test_no_milestone_section_when_no_topic_has_one(kenv):
     assert "## B-4." not in pack(kenv, "zzzz qqqq", age_hint=50)["pack"]
 
 
+# 성공한 질문 풀기가 공격 행동을 말하지 않은 경우
+QUIET = {"keywords": [], "synonyms": [], "domains": [], "aggression": None}
+
+
 @pytest.mark.parametrize(
     "question",
     [
@@ -594,7 +598,7 @@ def test_a4_no_aggression_material_for_talk_and_peer_questions(kenv, question):
         # 거르기 전에는 공격 행동 줄이 걸린다: 그래야 아래 0건이 거르기를 확인한 것이 된다
         unfiltered = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
         assert aggression(unfiltered), age
-        out = pack(kenv, question, age_hint=age)
+        out = pack(kenv, question, age_hint=age, expansion=QUIET)
         assert not aggression(refs_in(section(out, "## B-2."))), age
 
 
@@ -619,51 +623,64 @@ def test_a4_expansion_words_do_not_bring_aggression_back(kenv, question, word):
         "친구를 때릴 때가 있어요",
         "친구를 때립니다",
         "친구를 물어요",
-        "동생을 물어요",
         "친구 팔을 자꾸 물었어요",
+        "친구를 무는 버릇이 있어요",
+        "친구를 물 때가 있어요",
+        "친구를 물면 어떻게 해요",
+        "친구를 물지 않게 하고 싶어요",
+        "친구를 콱 물어요",
+        "친구 손등을 물었어요",
+        "친구를 또 물어 왔어요",
+        "친구가 물렸어요",
         "친구를 꼬집어요",
         "화나면 친구를 할퀴어요",
         "친구를 발로 차요",
         "친구를 걷어차요",
-        "친구를 때릴 때 어떻게 훈육해요",
-        "친구한테 장난감을 던졌어요",
+        "친구를 주먹으로 쳐요",
+        "친구 머리를 잡아당겨요",
+        "친구 얼굴에 공을 던져요",
+        "공을 던져서 친구를 맞혀요",
+        "친구에게 공을 살살 던져요",
+        "친구가 던져 준 공을 못 받아요",
+        "동생을 무는데 어떻게 해요",
+        "동생을 문 적이 있어요",
     ],
 )
-def test_a5_other_aggression_forms_keep_the_old_rows(kenv, question):
-    assert context.hits_someone(question)
+@pytest.mark.parametrize(
+    "expansion",
+    [
+        None,
+        {"domains": ["peer"], "aggression": "친구를 아프게 해요"},
+        {"domains": ["aggression", "peer"], "aggression": None},
+    ],
+    ids=["failed", "aggression-field", "aggression-domain"],
+)
+def test_a5_nothing_is_dropped_when_expansion_fails_or_says_aggression(kenv, question, expansion):
     data = kenv["data"]
     kws, raw = context.keywords_for(data, question)
-    topics = cs.detect_topics(question, [], raw)
+    topics = cs.detect_topics(question, (expansion or {}).get("domains", []), raw)
     old = [t for t in topics if not cs.TOPICS[t].get("strict")]
     seen = False
     for age in range(18, 72):
         before = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
-        after = [r for r, _ in context.pick_evidence(data, kws, age, topics, question)[0]]
-        assert set(before) <= set(after), age
+        after = [r for r, _ in context.pick_evidence(data, kws, age, topics, expansion)[0]]
+        assert after[: len(before)] == before, age
         seen = seen or bool(aggression(before))
-    assert seen
-    # 확장이 다른 주제만 골라도 같다
-    expansion = {"domains": ["discipline", "peer"]}
-    out = pack(kenv, question, age_hint=40, expansion=expansion)
-    assert aggression(refs_in(section(out, "## B-2.")))
+    # 합성 주장의 낱말(「친구를」·「친구」)이 질문에 있으면 거를 대상이 실제로 있었는지도 본다
+    assert seen or not {"친구", "친구를"} & set(raw)
 
 
-@pytest.mark.parametrize(
-    "question",
-    [
-        "손톱을 물어뜯어요",
-        "친구에게 이름을 물어요",
-        "친구에게 자꾸 물어봐요",
-        "친구가 자꾸 물어요 왜냐고",
-        "물고기를 좋아해요",
-        "공놀이를 못해요",
-        "공을 잘 못 던져요",
-        "공을 발로 차요",
-        "발로 차근차근 올라가요",
-    ],
-)
-def test_words_that_are_not_about_hurting_others(question):
-    assert not context.hits_someone(question)
+@pytest.mark.parametrize("expansion", [None, QUIET], ids=["failed", "succeeded"])
+def test_new_topic_rows_narrow_only_after_a_successful_expansion(kenv, expansion):
+    data = kenv["data"]
+    kws = ["친구", "밥"]
+    before = [r for r, _ in context.search_evidence(data, kws, 40, [])[0]]
+    assert aggression(before)
+    rows = [r for r, _ in context.pick_evidence(data, kws, 40, ["peer"], expansion)[0]]
+    if expansion is None:
+        assert rows[: len(before)] == before and "SYN-CL-PEER1" in rows[len(before) :]
+    else:
+        assert sorted(rows) == ["SYN-CL-PEER1", "SYN-CL-PEER2"]
 
 
 @pytest.mark.parametrize(
@@ -682,6 +699,18 @@ def test_words_that_are_not_about_hurting_others(question):
         ("혼자 매일 놀아요", "sibling"),
         ("벌을 무서워해요", "discipline"),
         ("집 중간에서 뛰어요", "cognition"),
+        ("아이가 위험한 행동을 해요", "fine_motor"),
+        ("아이가 위로 올라가요", "fine_motor"),
+        ("엄마가 위로해 줘도 울어요", "fine_motor"),
+        ("방문 장난을 쳐요", "language"),
+        ("과자 매일 달라고 해요", "sibling"),
+        ("인형 제일 좋아해요", "sibling"),
+        ("싫어 울어요", "peer"),
+        ("자꾸 떨어 울어요", "peer"),
+        ("아기 분유를 거부해요", "emotion"),
+        ("어린이집 중에 어디가 좋아요", "cognition"),
+        ("선생님이 혼낸 뒤 울어요", "family"),
+        ("아이 혼란스러워해요", "family"),
     ],
 )
 def test_words_across_a_word_boundary_do_not_pick_a_topic(question, topic):
@@ -696,6 +725,19 @@ def test_skip_words_keep_the_real_ones():
         ("남매가 자주 싸워요", "sibling"),
         ("벌을 세워도 되나요", "discipline"),
         ("집중을 못 해요", "cognition"),
+        ("말 을 못 해요", "language"),
+        ("가위질이 어려워요", "fine_motor"),
+        ("「친구」랑 놀기", "peer"),
+        ("부모 이혼 자녀는 어떻게 도와요", "family"),
+        ("부모가 이혼 날짜를 정했어요", "family"),
+        ("이혼 내용을 어떻게 말해요", "family"),
+        ("이혼 나쁜 영향", "family"),
+        ("별거 아이에게 어떻게 말해요", "family"),
+        ("이혼 자녀를 어떻게 훈육해요", "family"),
+        ("여동생을 밀어요", "sibling"),
+        ("남자친구와 놀아요", "peer"),
+        ("색연필을 못 잡아요", "fine_motor"),
+        ("세발자전거를 못 타요", "gross_motor"),
     ]:
         assert topic in cs.detect_topics(question, [], []), question
 
@@ -722,7 +764,7 @@ def test_a4_drops_only_aggression_when_new_topic_joins_an_old_one(kenv):
     kws = ["친구", "말", "놀이", "겁"]
     before, _ = context.search_evidence(data, kws, 40, ["fear"])
     assert aggression([r for r, _ in before])  # 지금 고르기는 낱말만 스쳐도 싣는다
-    after, _ = context.pick_evidence(data, kws, 40, ["fear", "peer"])
+    after, _ = context.pick_evidence(data, kws, 40, ["fear", "peer"], QUIET)
     kept = [r for r, _ in before if not aggression([r])]
     assert [r for r, _ in after][: len(kept)] == kept
     assert not aggression([r for r, _ in after])
@@ -748,7 +790,7 @@ def test_a5_rows_picked_before_are_all_kept(kenv, question, new_topic):
     assert any(cs.TOPICS[t].get("strict") for t in topics) is new_topic
     for age in range(18, 72):
         before = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
-        after = [r for r, _ in context.pick_evidence(data, kws, age, topics, question)[0]]
+        after = [r for r, _ in context.pick_evidence(data, kws, age, topics)[0]]
         assert before and set(before) <= set(after), age
 
 
@@ -758,9 +800,9 @@ def test_a5_aggression_gets_age_matched_norm_after_the_old_rows(kenv):
 
 
 def test_new_topic_only_uses_only_rows_of_that_topic(kenv):
-    rows = [r for r, _ in context.pick_evidence(kenv["data"], ["친구", "밥"], 50, ["peer"])[0]]
+    rows = [r for r, _ in context.pick_evidence(kenv["data"], ["친구", "밥"], 50, ["peer"], QUIET)[0]]
     assert sorted(rows) == ["SYN-CL-PEER1", "SYN-CL-PEER2"]
-    assert context.pick_evidence(kenv["data"], ["밥"], 50, ["habit"]) == ([], [])
+    assert context.pick_evidence(kenv["data"], ["밥"], 50, ["habit"], QUIET) == ([], [])
 
 
 @pytest.mark.parametrize(

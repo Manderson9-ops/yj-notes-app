@@ -36,24 +36,6 @@ MAX_TOKENS = 16_000
 SUMMARY_TOKENS = 6_000
 NOTE_EXCERPTS = 8
 EVIDENCE_ROWS = 8
-# 주제 낱말(「때리·던지·물기·깨물·밀」)이 못 잡는 공격 행동 활용형. 확장 낱말이 아니라 질문 원문에서만 본다:
-# 모델이 동의어 하나를 낸 것만으로 공격 행동 줄이 되살아나지 않게 한다. 「물」은 남에게 향할 때만 본다(묻다·물·물어뜯다 제외).
-AGGRESSION_ACT = re.compile(
-    r"때(?:려|렸|린|릴|립|림)"
-    r"|던(?:져|졌|진|질|집|짐)"
-    r"|꼬집"
-    r"|할(?:퀴|퀸|퀼|큄|켜|켰)"
-    r"|발(?:로)?\s*(?:(?:자꾸|계속|세게|막|또)\s*)*(?:차(?!근|분|례)|찼|찬|찰|찹)"
-    r"|걷어\s*(?:차|찼|찬|찰|찹)"
-    r"|(?:친구|동생|언니|오빠|누나|형|엄마|아빠|선생님|사람|아이|애)(?:들)?(?:의)?"
-    r"\s*(?:(?:팔|손가락|손|어깨|볼|얼굴|귀)(?:뚝)?)?(?:을|를)?"
-    r"\s*(?:(?:자꾸|계속|세게|막|또)\s+)*물(?:어요|었|어서|려|고(?!기)|는)"
-)
-# 공을 던지고 차는 말은 몸 쓰기 질문이라 위 규칙을 보기 전에 지운다.
-BALL_PLAY = re.compile(
-    r"(?<![가-힣])(?:축구|농구)?공(?:을|은|도)?\s*(?:(?:발로|잘|못|안|멀리)\s*)*"
-    r"(?:던[져졌진질집짐]|걷어\s*차|차|찼|찬|찰|찹)"
-)
 EXTRA_ROWS = 4  # 기존 주제의 8행 뒤에 주제 표시로 더하는 줄
 CDC_MAX_AGE = 72  # 이 월령부터는 이정표 구역을 싣지 않는다
 FULL_TERM_WEEKS = 40
@@ -431,11 +413,6 @@ def knowledge_topics(conn: sqlite3.Connection) -> dict[str, str]:
     return {str(i).split("#")[0]: str(t) for i, t in rows}
 
 
-def hits_someone(question: str) -> bool:
-    """질문 원문에 남을 때리거나 무는 말이 있는가."""
-    return AGGRESSION_ACT.search(BALL_PLAY.sub(" ", question)) is not None
-
-
 def norm_bands(conn: sqlite3.Connection, age: int | None) -> dict[str, str]:
     """지금 월령에 쓰는 규준의 번호 → in·upcoming."""
     rows = _rows(conn, "SELECT norm_id, domain_ko, age_min_months, age_max_months FROM v_age_norms")
@@ -498,14 +475,22 @@ def strict_rows(
 
 
 def pick_evidence(
-    data_dir: Path, kws: list[str], age: int | None, topics: list[str], question: str = ""
+    data_dir: Path, kws: list[str], age: int | None, topics: list[str], expansion: dict | None = None
 ) -> tuple[list[tuple[str, str]], list[str]]:
-    """기존 주제는 지금 고르기(`search_evidence`)를 두고 주제 표시로 고른 줄을 뒤에 더한다.
-    새 주제만 있으면 주제가 같은 줄만 싣는다. 보기가 없는 DB 는 지금 고르기만 돈다."""
+    """지금 고르기(`search_evidence`)의 줄을 두고 주제 표시로 고른 줄을 뒤에 더한다. 보기가 없는 DB 는 지금 고르기만 돈다.
+
+    `expansion` 은 질문 풀기가 성공했을 때만 온다(실패하면 None). 덜어 내기는 그때만 한다: 새 주제가 있고
+    풀기가 공격 행동을 말하지 않았으면(domains 에도 aggression 칸에도 없음) 공격 행동 줄을 빼고,
+    새 주제만 있으면 주제가 같은 줄만 싣는다."""
     old = [t for t in topics if not cs.TOPICS[t].get("strict")]
     new = [t for t in topics if cs.TOPICS[t].get("strict")]
     db = data_dir / "evidence" / "ops_master_evidence.db"
-    hit = hits_someone(question)
+    narrow = (
+        expansion is not None
+        and bool(new)
+        and "aggression" not in expansion.get("domains", [])
+        and not str(expansion.get("aggression") or "").strip()
+    )
     topic_of: dict[str, str] = {}
     bands: dict[str, str] = {}
     extra: list[tuple[str, str]] = []
@@ -515,7 +500,7 @@ def pick_evidence(
             topic_of = knowledge_topics(conn)
             if topic_of:
                 bands = norm_bands(conn, age)
-            if topic_of and new and not old and not hit:
+            if topic_of and narrow and not old:
                 rows = strict_rows(conn, topic_of, kws, age, new, EVIDENCE_ROWS)
                 return rows, with_bracket_note(bands, rows, [])
             if topic_of:
@@ -526,10 +511,10 @@ def pick_evidence(
         finally:
             conn.close()
     ev, notes = search_evidence(data_dir, kws, age, old)
-    if new and not hit and "aggression" not in topics:
-        ev = [r for r in ev if topic_of.get(r[0]) != "aggression"]
     have = {r for r, _ in ev}
     rows = ev + [r for r in extra if r[0] not in have][:EXTRA_ROWS]
+    if narrow:
+        rows = [r for r in rows if topic_of.get(r[0]) != "aggression"]
     return rows, with_bracket_note(bands, rows, notes)
 
 
@@ -622,7 +607,7 @@ def build_pack(
     timing["notesMs"] = round((time.perf_counter() - t1) * 1000)
     t2 = time.perf_counter()
     all_kws = list(dict.fromkeys([*kws, *exp_kw, *exp_syn]))
-    ev, ev_notes = pick_evidence(data_dir, all_kws, age, topics, question)
+    ev, ev_notes = pick_evidence(data_dir, all_kws, age, topics, expansion)
     # 월령을 직접 받았으면 생년월일 대신 그 값에서 뺀다.
     ms_age = milestone_age(age, today or date.today(), birth if age_hint is None else None, gestation_weeks)
     ms_month, ms_items = milestone_lines(data_dir, ms_age, topics)
