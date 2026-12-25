@@ -21,7 +21,7 @@ import {
   TEST_WORKER_TOKEN,
   type Harness,
 } from "../server/test-utils/harness";
-import { GAP_KINDS, type GapKind } from "../shared/research-schema";
+import { GAP_KINDS } from "../shared/research-schema";
 import { ClaudeError, type ClaudeRunner } from "../tools/ask-worker/claude.ts";
 import { createClient, type FindClient } from "../tools/ask-worker/client.ts";
 import type { Expansion } from "../tools/ask-worker/expand.ts";
@@ -90,7 +90,7 @@ beforeEach(async () => {
   clock = new Date(2030, 0, 1, 12);
 });
 afterEach(async () => {
-  await Promise.all(made.splice(0).map((r) => r.close?.()));
+  for (const r of made.splice(0)) await r.close?.();
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -149,7 +149,7 @@ function start(world: World = {}) {
       calls.judge.push(req.prompt);
       events.push("judge");
       await through(world.judgeGate, signal);
-      const asks = (world.expansion?.asks ?? [COMMON]) as GapKind[];
+      const asks = world.expansion?.asks ?? [COMMON];
       return done({
         asks: asks.map((kind) => ({ kind, direct: world.direct ?? [] })),
         topic: "",

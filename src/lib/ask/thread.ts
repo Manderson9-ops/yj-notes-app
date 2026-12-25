@@ -117,6 +117,12 @@ export function continueDraft(questionId: number, origin: string): string {
   return `이어서 물어요 (이전 질문: ${origin}/ask/${String(questionId)})\n`;
 }
 
+/** 의견과 함께 보내는 「보고 있던 답의 판」. 다시 답한 적이 없으면 보내지 않는다(서버가 지금 판으로 적는다). */
+export function versionSeen(d: Pick<AskDetail, "history" | "turns">): { version?: number } {
+  const no = currentNo(d);
+  return no > 1 ? { version: no } : {};
+}
+
 /** 대화 줄기에 놓이는 답 카드 하나. no = 몇 번째 답(이력은 history[].version, 지금 답은 currentNo). */
 export interface ThreadCard {
   no: number;

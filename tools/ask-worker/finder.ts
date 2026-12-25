@@ -33,7 +33,6 @@ import {
   type FoundRow,
   type KnowledgeRow,
   type PlannedAsk,
-  type Verdict,
 } from "./find-plan.ts";
 import {
   findKeyOf,
@@ -165,6 +164,9 @@ export interface Finder {
   /** 가족 요청이 없을 때: 밀린 보고 하나, 없으면 미룬 건 하나. */
   idle: (signal: AbortSignal) => Promise<void>;
 }
+
+/** await 뒤에 다시 볼 때 쓴다(타입이 앞의 검사 결과를 들고 있지 않게). */
+const isCut = (signal: AbortSignal): boolean => signal.aborted;
 
 export function createFinder(host: FinderHost): Finder {
   const { options, log, now } = host;
@@ -392,7 +394,7 @@ export function createFinder(host: FinderHost): Finder {
       const last = record.result === "running" ? "error" : record.result;
       host.result(key, quoted ? "found" : last === "found" ? "empty" : last);
     }
-    if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+    if (isCut(ctrl.signal)) return aborted(job, ctrl.signal);
     if (stops(exitKind)) {
       host.stop(exitKind);
       return defer(job, exitKind === "auth" ? "auth" : "usage");
@@ -478,14 +480,14 @@ export function createFinder(host: FinderHost): Finder {
         const parsed = judgeOut.safeParse(r.output);
         if (parsed.success) verdict = parsed.data;
       } catch (e) {
-        if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+        if (isCut(ctrl.signal)) return aborted(job, ctrl.signal);
         const kind = e instanceof ClaudeError ? e.exitKind : undefined;
         if (stops(kind)) {
           host.stop(kind);
           return defer(job, kind === "auth" ? "auth" : "usage");
         }
       }
-      if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+      if (isCut(ctrl.signal)) return aborted(job, ctrl.signal);
     }
     note(verdict ? "judged" : "judge_off");
     if (job.topic === "" && verdict) job.topic = searchTopic(verdict.topic, host.denylist());
@@ -498,7 +500,7 @@ export function createFinder(host: FinderHost): Finder {
       ...base,
       topic: job.topic,
       ids,
-      verdict: verdict as Verdict | null,
+      verdict,
       records,
       now: now(),
     });

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { detectRedFlag } from "../../server/ask/redflags.ts";
-import { foundTag, needLabel, requestLine } from "../../server/research/labels.ts";
+import { FIND_COPY, foundTag, needLabel, requestLine } from "../../server/research/labels.ts";
 import type { MockContext, MockModule } from "./index.ts";
 import { researchMode } from "./research.ts";
 
@@ -388,6 +388,44 @@ function conversationSeeds(mk: Mk): Q[] {
   return [talk, full, redFail, off, busy];
 }
 
+/**
+ * 동시에 찾기(T-K4)의 다섯 상태 합성 질문(번호 101~105). 저장소·목록에는 넣지 않고 그 번호를 열 때만 만든다.
+ */
+const FIND_DEMO = ["searching", "found", "none", "deferred", "failed"] as const;
+const FIND_DEMO_BASE = 101;
+function findDemo(id: number): Q | undefined {
+  if (FIND_DEMO[id - FIND_DEMO_BASE] === undefined) return undefined;
+  return {
+    ...seedBlank(id, "점심을 반만 먹어요 (합성 예시)", "엄마"),
+    status: "done",
+    level: 5,
+    polls: 99,
+    listed: false,
+  };
+}
+
+/** 상세의 `find`. 자료 찾기가 켜졌고 시연 번호일 때만. */
+function findBlockFor(req: IncomingMessage, q: Q) {
+  const status = FIND_DEMO[q.id - FIND_DEMO_BASE];
+  if (status === undefined || researchMode(req) === "off") return null;
+  const link = (tag: string) => ({
+    url: "https://www.cdc.gov/synthetic-example-find",
+    title: "합성 안내문 제목",
+    org: "합성 기관",
+    host: "www.cdc.gov",
+    tag,
+  });
+  return {
+    status,
+    line: FIND_COPY[status],
+    missing: `${FIND_COPY.missing}이 나이에 흔한가`,
+    links: status === "found" ? [link("확인 전")] : status === "none" ? [link(FIND_COPY.seen)] : [],
+    places: null,
+    ask: status === "none" ? FIND_COPY.ask : null,
+    updatedAt: "2020-01-15T08:00:00.000Z",
+  };
+}
+
 function storeOf(req: IncomingMessage): { store: Q[]; setCookie?: string } {
   const m = new RegExp(`${COOKIE}=([\\w-]+)`).exec(req.headers.cookie ?? "");
   const known = m?.[1] !== undefined ? STORES.get(m[1]) : undefined;
@@ -581,7 +619,7 @@ async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
       return;
     }
   } else {
-    const q = live().find((x) => x.id === Number(idRaw));
+    const q = live().find((x) => x.id === Number(idRaw)) ?? findDemo(Number(idRaw));
     if (!q) {
       ctx.send(404, { error: "not_found", message: "찾을 수 없어요." }, h);
       return;
@@ -623,6 +661,7 @@ async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
           originQuestionId: q.origin,
           turns: [...q.turns].sort((a, b) => a.seq - b.seq).map(serializeTurn),
           research: researchBlockFor(req, q),
+          find: findBlockFor(req, q),
         },
         h,
       );
