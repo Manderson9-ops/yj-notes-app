@@ -12,6 +12,9 @@ import { questionBlock, type PromptQuestion } from "./prompts.ts";
 /** context.py 의 주제 지도(TOPICS)와 같은 이름. 정의는 shared/research-schema.ts. */
 export { TOPIC_DOMAINS };
 
+/** 확장이 고를 수 있는 위기 종류(unclear 는 코드만 붙인다). */
+const EXPANSION_CRISIS_KINDS = ["shaken", "violence", "self", "harm"] as const;
+
 export const expansionSchema = z.strictObject({
   keywords: z.array(z.string().min(1).max(20)).max(12),
   synonyms: z.array(z.string().min(1).max(20)).max(20),
@@ -23,6 +26,8 @@ export const expansionSchema = z.strictObject({
   duration: z.string().max(40).nullable(),
   impact: z.string().max(60).nullable(),
   aggression: z.string().max(40).nullable(),
+  /** 부모 위기 분류(T-K1). 필수(없으면 빈 배열): 빠진 출력은 실패로 보고 다음 모델로 간다. */
+  crisis: z.array(z.enum(EXPANSION_CRISIS_KINDS)).max(4),
 });
 export type Expansion = z.infer<typeof expansionSchema>;
 
@@ -39,6 +44,7 @@ export const EXPANSION_JSON_SCHEMA = {
     "duration",
     "impact",
     "aggression",
+    "crisis",
   ],
   properties: {
     keywords: {
@@ -58,6 +64,11 @@ export const EXPANSION_JSON_SCHEMA = {
     duration: { type: ["string", "null"], maxLength: 40 },
     impact: { type: ["string", "null"], maxLength: 60 },
     aggression: { type: ["string", "null"], maxLength: 40 },
+    crisis: {
+      type: "array",
+      maxItems: 4,
+      items: { type: "string", enum: [...EXPANSION_CRISIS_KINDS] },
+    },
   },
 } as const;
 
@@ -72,6 +83,7 @@ export const EMPTY_EXPANSION: Expansion = {
   duration: null,
   impact: null,
   aggression: null,
+  crisis: [],
 };
 
 export const EXPAND_PROMPT_FILE = join(

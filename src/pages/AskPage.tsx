@@ -1,5 +1,6 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { CrisisCard } from "../components/ask/CrisisCard";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
 import { LevelBadge } from "../components/ask/LevelBadge";
 import { Chip } from "../components/Chip";
@@ -15,6 +16,7 @@ import { RECORDERS, getDefaultRecorder, setDefaultRecorder } from "../lib/logs/i
 import * as MC from "../lib/motionCopy";
 import { useOverview } from "../lib/notesApi";
 import { useNow } from "../lib/useNow";
+import { detectCrisis, isCrisisOnly } from "../../server/ask/crisis";
 import { detectRedFlag } from "../../server/ask/redflags";
 import "../styles/notes.css";
 import "../styles/ask.css";
@@ -54,7 +56,8 @@ export default function AskPage() {
     if (deletedOf(location.state)) void navigate(".", { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 처음 열 때 한 번만
   }, []);
-  const red = detectRedFlag(text).redFlag;
+  const { redFlag: red, rules } = detectRedFlag(text);
+  const crisis = detectCrisis(text).kinds;
   const canSend = recorder !== "" && text.trim() !== "" && !create.isPending;
   const worker = overview.data?.ask.worker;
 
@@ -133,7 +136,13 @@ export default function AskPage() {
           </p>
         </div>
 
-        {red && <RedFlagCard />}
+        {red && !isCrisisOnly(crisis, rules) && <RedFlagCard />}
+        {crisis.length > 0 && (
+          <>
+            <CrisisCard kinds={crisis} />
+            <p className="meta">{COPY.familyWrite}</p>
+          </>
+        )}
 
         {create.isError && (
           <div role="alert">

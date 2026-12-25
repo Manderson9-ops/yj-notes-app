@@ -212,7 +212,8 @@ test("입력 잠금: 활성 턴이 있으면 보내기가 막히고 글은 미�
   await field(page).fill("이어서 묻고 싶은 것");
   await expect(field(page)).toHaveValue("이어서 묻고 싶은 것");
   await expect(send(page)).toBeDisabled();
-  await expect(page.getByText(/119/)).toHaveCount(0);
+  // 답 카드 아래의 연락처 줄(T-K1)에도 119 가 있어 입력 줄 안에서만 본다
+  await expect(page.getByTestId("ask-dock").getByText(/119/)).toHaveCount(0);
 });
 
 test("후속 10번 한도: 「새 질문으로 이어가기」는 원 질문 링크가 든 초안으로 /ask 를 연다", async ({

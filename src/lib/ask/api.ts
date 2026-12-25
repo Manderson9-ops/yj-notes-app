@@ -10,6 +10,7 @@ import {
   FollowupSchema,
   type ReaskChoice,
 } from "../../../shared/ask-schema";
+import { CRISIS_KINDS, type REASK_AS_PARENTING } from "../../../shared/crisis";
 import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
 import type { ResearchBlock } from "../../../shared/research-view.ts";
 import { ApiError, api } from "../api";
@@ -80,6 +81,9 @@ const historyItemSchema = z.object({
 });
 export type AskHistoryItem = z.infer<typeof historyItemSchema>;
 
+/** 부모 위기 종류(T-K1). 옛 서버 응답에는 없고, 모양이 어긋나면 null. */
+const crisisSchema = z.array(z.enum(CRISIS_KINDS)).nullable().catch(null).optional();
+
 const turnSchema = z.object({
   id: z.number().int(),
   seq: z.number().int(),
@@ -88,6 +92,7 @@ const turnSchema = z.object({
   body: z.string(),
   reaskReason: z.string().nullable().default(null),
   redFlag: z.boolean(),
+  crisis: crisisSchema,
   /** 짧은 답 단계(질문과 같은 6종). */
   status: statusSchema,
   /** reply_json 을 못 읽으면 null(서버가 그렇게 내린다). 화면은 못 읽은 답을 만들어 내지 않는다. */
@@ -110,6 +115,9 @@ const detailBase = z.object({
   }),
   status: statusSchema,
   redFlag: z.boolean(),
+  crisis: crisisSchema,
+  /** 위급 신호가 자해·학대뿐이라 붉은 줄 대신 위기 안내를 보인다. */
+  crisisOnly: z.boolean().optional(),
   answer: z
     .object({
       /** not_behavior 답은 null(단계를 보이지 않는다) */
@@ -273,7 +281,7 @@ export function useAskReask(id: number) {
   return useMutation({
     mutationFn: (v: {
       by: string;
-      choice: ReaskChoice | typeof REASK_NEW_MATERIAL;
+      choice: ReaskChoice | typeof REASK_NEW_MATERIAL | typeof REASK_AS_PARENTING;
       text?: string;
     }) => api("POST", `/ask/${String(id)}/reask`, { body: v }),
     onSuccess: refresh,

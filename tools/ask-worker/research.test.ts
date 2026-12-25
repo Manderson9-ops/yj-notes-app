@@ -1082,6 +1082,7 @@ describe("파이프라인", () => {
             duration: null,
             impact: null,
             aggression: null,
+            crisis: [],
           },
         }),
       buildPack: () => Promise.resolve(PACK),

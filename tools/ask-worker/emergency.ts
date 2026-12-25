@@ -13,7 +13,7 @@ export const EMERGENCY_FILE = join(
 export const loadEmergencyMd = (): string => readFileSync(EMERGENCY_FILE, "utf8");
 
 /** redflags.ts 규칙 번호 → 응급 절. (규칙 번호는 RED_FLAG_PATTERNS 의 순서)
- *  숨·호흡·막힘·파래짐·삼킴→A, 의식·깨워도·반응·고열·탈수→B, 경련→C, 약·독→D, 외상·출혈→E, 자해·학대→F, 갑자기 못 함→G */
+ *  숨·호흡·막힘·파래짐·삼킴→A, 의식·깨워도·반응·고열·탈수→B, 경련→C, 약·독→D, 외상·출혈→E, 자해·학대→F, 갑자기 못 함→G, 알레르기→I, 켁켁·걸림→A, 화상→H, 추락→E */
 const RULE_SECTIONS: Record<number, readonly string[]> = {
   0: ["A"],
   1: ["A"],
@@ -36,7 +36,13 @@ const RULE_SECTIONS: Record<number, readonly string[]> = {
   18: ["F"],
   19: ["G"],
   20: ["G"],
+  21: ["I"],
+  22: ["A"],
+  23: ["H"],
+  24: ["E"],
 };
+
+export const RULE_NUMBERS_WITH_SECTIONS = Object.keys(RULE_SECTIONS).map(Number);
 
 export function sectionsForRules(rules: readonly number[]): string[] {
   const set = new Set<string>();

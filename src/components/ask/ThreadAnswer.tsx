@@ -1,4 +1,5 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts). 제목·버튼 글자는 본문 글꼴(.ask-bodyfont)로 그린다.
+import type { ReactNode } from "react";
 import { COPY } from "../../lib/ask/copy";
 import { answerHeadLine, answerName, changeLine } from "../../lib/ask/format";
 import type { ThreadCard } from "../../lib/ask/thread";
@@ -10,6 +11,7 @@ import {
   TryNowList,
   UpIfList,
 } from "./AnswerCard";
+import { CallLine } from "./CrisisCard";
 import { LevelBadge } from "./LevelBadge";
 
 /**
@@ -25,6 +27,7 @@ export function ThreadAnswer({
   urgent,
   onDetail,
   onCompare,
+  crisisAction,
 }: {
   card: ThreadCard;
   prev: ThreadCard | null;
@@ -33,14 +36,18 @@ export function ThreadAnswer({
   urgent: boolean;
   onDetail: () => void;
   onCompare: () => void;
+  /** 위기 안내 답의 「양육 질문으로 답 받기」(받을 수 있을 때만). */
+  crisisAction?: ReactNode;
 }) {
   const { answer } = card;
   const name = answerName(card.no);
   const behavior = answer.kind === "behavior";
+  // 앞 답이 위기 안내면 바뀐 점·비교를 하지 않는다
+  const comparable = behavior && prev?.answer.kind === "behavior" ? prev : null;
   const head = (
     <div className="ask-ans-head">
       <p className="meta">{answerHeadLine(card.no, card.createdAt)}</p>
-      {behavior && prev && <p className="ask-change">{changeLine(prev, card)}</p>}
+      {comparable && <p className="ask-change">{changeLine(comparable, card)}</p>}
       {redo && (
         <p className="meta" data-testid="ask-card-redo-top">
           {COPY.cardRedoTop}
@@ -51,17 +58,25 @@ export function ThreadAnswer({
       )}
     </div>
   );
-  const compare =
-    behavior && prev ? (
-      <button
-        type="button"
-        className="btn ask-bodyfont"
-        data-fb="ask-detail.compare"
-        onClick={onCompare}
-      >
-        {COPY.compareBtn}
-      </button>
-    ) : null;
+  const compare = comparable ? (
+    <button
+      type="button"
+      className="btn ask-bodyfont"
+      data-fb="ask-detail.compare"
+      onClick={onCompare}
+    >
+      {COPY.compareBtn}
+    </button>
+  ) : null;
+  if (answer.kind === "crisis") {
+    // 안내 카드는 대화 맨 위에 있다: 머리줄과 단추만(T-K1)
+    return (
+      <article className="ask-ans" aria-label={name} data-kind="crisis" data-fb="common.answer">
+        {head}
+        {crisisAction}
+      </article>
+    );
+  }
   if (urgent || !behavior) {
     return (
       <AnswerCard
@@ -97,6 +112,7 @@ export function ThreadAnswer({
         <h3>{SECTION_TITLES.upIf}</h3>
         <UpIfList answer={answer} />
       </section>
+      <CallLine />
       <div className="ask-ans-actions">
         {compare}
         <button

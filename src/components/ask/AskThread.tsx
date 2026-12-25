@@ -8,6 +8,7 @@ import { COPY } from "../../lib/ask/copy";
 import { lastSeenLine, turnCountLine, whenKo } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
 import {
+  canAskAsParenting,
   continueDraft,
   currentVotes,
   hasRedCardFailed,
@@ -21,6 +22,8 @@ import { useNow } from "../../lib/useNow";
 import { AlertIcon, ChevronIcon } from "../icons";
 import { Notice } from "../Notice";
 import { TurnBubble } from "./ChatBubble";
+import { CallLine, CrisisCard } from "./CrisisCard";
+import { ParentingButton } from "./ParentingButton";
 import { ThreadAnswer } from "./ThreadAnswer";
 import { VoteNames } from "./VoteNames";
 import { WaitingBubble } from "./Waiting";
@@ -90,6 +93,9 @@ export function AskThread({
 }) {
   const items = threadItems(detail);
   const urgent = isUrgent(detail);
+  // 자해·학대 신호뿐인 위기 글은 붉은 줄 대신 위기 안내가 맨 위다(T-K1).
+  // 맨 위에 안내 카드가 없으면(지금 답은 보통 답이고 후속 글만 위기) 붉은 줄을 남긴다.
+  const redBar = urgent && !(detail.crisisOnly && detail.crisis);
   const lastBody = items.findLastIndex(isBodyItem);
   const { question } = detail;
   const draw = (item: ThreadItem, i: number) => {
@@ -129,6 +135,11 @@ export function AskThread({
               onCompare={() => {
                 onSheet("compare", item.card.no);
               }}
+              crisisAction={
+                item.card.current && canAskAsParenting(detail) ? (
+                  <ParentingButton detail={detail} onDone={onReasked} />
+                ) : null
+              }
             />
           </li>
         );
@@ -151,12 +162,15 @@ export function AskThread({
               checkedAt={checkedAt}
               headingRef={progressRef}
             />
+            {/* 첫 답이 오기 전(집 PC 가 꺼졌거나 실패한 때 포함)에는 낱말 판정과 상관없이 연락처를 보인다 */}
+            {!detail.answer && detail.history.length === 0 && !detail.crisis && <CallLine />}
           </li>
         );
       case "noAnswer":
         return (
           <li key="noanswer" className="ask-item">
             <Notice tone="warn">{COPY.noAnswer}</Notice>
+            {!detail.crisis && <CallLine />}
           </li>
         );
       case "votes":
@@ -227,13 +241,21 @@ export function AskThread({
       <h2 id="ask-chat" ref={headingRef} tabIndex={-1} className="sr-only">
         {LABELS.chatTitle}
       </h2>
-      {urgent && (
+      {redBar && (
         <div className="ask-red-top" data-tone="serious" data-testid="ask-red-top">
           <AlertIcon />
           <strong>{COPY.redTop}</strong>
         </div>
       )}
-      {urgent && <p className="ask-red-after">{COPY.redAfter}</p>}
+      {redBar && <p className="ask-red-after">{COPY.redAfter}</p>}
+      {detail.crisis && (
+        <div data-testid="ask-crisis-top">
+          <CrisisCard kinds={detail.crisis} />
+          <p className="meta">
+            <span>{COPY.familyRead1}</span> <span>{COPY.familyRead2}</span>
+          </p>
+        </div>
+      )}
       {hasRedCardFailed(detail) && (
         <div role="alert" data-testid="ask-red-failed">
           <Notice tone="alert">{COPY.redFailed}</Notice>

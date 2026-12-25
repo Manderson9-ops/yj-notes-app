@@ -232,12 +232,8 @@ describe("짧은 답 단계: claim 한 번에 한 단계", () => {
     expect(events(rec)).toEqual(["turn_claimed", "turn_stage", "turn_answered"]);
     expect(logOf(rec, "turn_claimed")).toEqual({ turnId: 11, stage: "reply", redFlag: false });
     expect(logOf(rec, "turn_stage")).toEqual({ turnId: 11, stage: "generate", ms: 5 });
-    expect(logOf(rec, "turn_answered")).toMatchObject({
-      turnId: 11,
-      score: 9.7,
-      cardWanted: true,
-      cardStatus: "pending",
-    });
+    // 완료 줄은 번호와 시간만(T-K1)
+    expect(logOf(rec, "turn_answered")).toEqual({ turnId: 11, ms: expect.any(Number) as number });
     // 질문 쪽 이벤트 이름·번호 필드는 쓰지 않는다
     expect(rec.logs.every((l) => l.fields?.id === undefined)).toBe(true);
     expect(events(rec)).not.toContain("claimed");
@@ -353,6 +349,18 @@ describe("짧은 답 뒤의 빈칸 판정 대기줄(T-G1c)", () => {
     await handleOne({ ...b.deps, research }, b.ac.signal);
     expect(offered).toEqual([]);
   });
+  it.each([["crisis" as const], ["behavior" as const]])(
+    "지금 카드(%s)에 위기 안내가 있으면 이어진 보통 후속도 넘기지 않는다(T-K1)",
+    async (kind) => {
+      const { deps, ac } = make({
+        claims: [reply({ thread: { card: { ...goodAnswer(), kind, crisis: ["violence"] } } })],
+        turn: { reply: () => Promise.resolve(withResult()) },
+      });
+      const { offered, research } = spy();
+      await handleOne({ ...deps, research }, ac.signal);
+      expect(offered).toEqual([]);
+    },
+  );
   it("대기줄에 넣다 던져도 이미 올린 답을 실패로 만들지 않는다", async () => {
     const { deps, rec, ac } = make({
       claims: [reply()],
@@ -383,7 +391,7 @@ describe("카드 단계", () => {
     expect(rec.cards[0]).toMatchObject({ level: 4, reviewScore: 9.6, model: "opus" });
     expect(events(rec)).toEqual(["turn_claimed", "card_done"]);
     expect(logOf(rec, "turn_claimed")).toMatchObject({ stage: "card" });
-    expect(logOf(rec, "card_done")).toMatchObject({ turnId: 11, level: 4, score: 9.6 });
+    expect(logOf(rec, "card_done")).toEqual({ turnId: 11, ms: expect.any(Number) as number });
   });
 
   it("하트비트 progress 는 claim 의 stage 로 고정된다(카드 claim 은 늘 {stage:card})", async () => {

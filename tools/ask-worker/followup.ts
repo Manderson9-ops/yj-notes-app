@@ -11,6 +11,8 @@ import {
   type IssueCategory,
   type ReviewIssue,
 } from "./answer-schema.ts";
+import { CRISIS_MODEL, CRISIS_SCORE, crisisReply, modelKinds, wordKinds } from "./crisis.ts";
+import { REASK_AS_PARENTING, type CrisisKind } from "../../shared/crisis.ts";
 import { evidenceRows } from "./research-text.ts";
 import { checkFollowup, softToReviewIssues, type CheckIssue, type PackInfo } from "./checks.ts";
 import type { ClaimedTurn } from "./client.ts";
@@ -71,16 +73,25 @@ export function expansionText(turnBody: string, originBody: string): string {
   return joined.slice(0, 2 * QUESTION_TEXT_MAX);
 }
 
+/** 「양육 질문으로 답 받기」를 누른 질문인가(그 턴과 뒤 턴은 원 질문의 위기 판정을 건너뛴다). */
+export function parentingAsked(c: ClaimedTurn): boolean {
+  return (
+    c.turn.reaskReason === REASK_AS_PARENTING ||
+    c.thread.turns.some((t) => t.reaskReason === REASK_AS_PARENTING)
+  );
+}
+
 /** claim 의 thread 를 프롬프트 구역 입력으로 바꾼다. 카드 단계면 이 턴이 확정한 짧은 답·갱신 이유를 함께 싣는다. */
 export function threadContext(c: ClaimedTurn): ThreadContext {
   const { thread, turn } = c;
   return {
     question: { by: thread.question.askedBy, body: thread.question.body },
-    card: thread.card,
+    // 위기 답·위기 짧은 답은 프롬프트에 넣지 않는다(T-K1)
+    card: thread.card?.kind === "crisis" ? null : thread.card,
     turns: thread.turns.map((t) => ({
       by: t.by,
       body: t.body,
-      reply: t.reply,
+      reply: t.reply?.crisis ? null : t.reply,
       kind: t.kind,
       reaskReason: t.reaskReason,
     })),
@@ -113,6 +124,9 @@ export function cardQuestion(c: ClaimedTurn): PromptQuestion {
     reask: turn.reask,
     thread: threadContext(c),
     emergencyText: turn.redFlag ? turn.body : thread.question.body,
+    // 낱말은 이 턴의 글만 본다(원 질문 것은 이미 안내했다). 모델 분류는 위급 턴일 때만,
+    // 「양육 질문」을 누른 질문에서는 원 질문이 분류에 섞이므로 쓰지 않는다.
+    crisis: { text: turn.body, useModel: turn.redFlag && !parentingAsked(c) },
   };
 }
 
@@ -200,7 +214,25 @@ export async function answerFollowup(
     return { reply, issues, reviewer, score: computeScore(issues) };
   };
 
+  const crisisResult = (kinds: CrisisKind[]): FollowupResult => {
+    timings.total = Math.round(now() - t0);
+    return {
+      reply: crisisReply(kinds),
+      reviewScore: CRISIS_SCORE,
+      deductions: deductionsByCategory([]),
+      issues: [],
+      model: CRISIS_MODEL,
+      workMs: timings.total,
+      rewrites: 0,
+      rewritten: false,
+      timings,
+      packTokens: 0,
+    };
+  };
+
   await hooks.onAnswering?.();
+  const words = wordKinds(c.turn.body);
+  if (words.length > 0) return crisisResult(words);
   const text = expansionText(c.turn.body, c.thread.question.body);
   let exp: ExpandResult | null = null;
   if (deps.expand) {
@@ -210,6 +242,11 @@ export async function answerFollowup(
     );
   }
   const e = exp?.ok ? exp.expansion : undefined;
+  // 지금 카드에 위기 안내가 이미 있으면(위기 답·위급+위기 답) 원 질문을 다시 분류하지 않는다
+  if (c.thread.card?.crisis === undefined && !parentingAsked(c)) {
+    const kinds = modelKinds(e);
+    if (kinds.length > 0) return crisisResult(kinds);
+  }
   pq = { ...pq, isBehavior: e?.isBehaviorQuestion, topic: e?.topic };
   const packed = await stage("pack", () => deps.buildPack(text, signal, e));
   let info: PackInfo & { tokens: number } = {

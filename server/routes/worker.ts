@@ -222,6 +222,7 @@ workerRoutes.get("/api/worker/ask/history", async (c) => {
   const base = `SELECT q.id FROM ask_question q JOIN ask_answer a ON a.question_id = q.id
     WHERE q.deleted_at IS NULL AND q.status = 'done'
       AND json_valid(a.answer_json) AND json_extract(a.answer_json, '$.kind') = 'behavior'
+      AND json_extract(a.answer_json, '$.crisis') IS NULL
     ORDER BY q.id DESC LIMIT ?1`;
   const qs = await db
     .prepare(

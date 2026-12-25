@@ -9,6 +9,7 @@ import {
   type ReaskChoice,
 } from "../../../shared/ask-schema";
 import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
+import { REASK_AS_PARENTING } from "../../../shared/crisis";
 import { useAskReask, useAskVote, type AskDetail } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
 import { reaskLeftLine } from "../../lib/ask/format";
@@ -55,7 +56,13 @@ export function VoteBar({ detail, onReasked }: { detail: AskDetail; onReasked: (
   const openPanel = () => {
     const prev = mine?.reason ? splitReaskReason(mine.reason) : null;
     const prevChoice = prev?.choice;
-    setChoice(prevChoice === undefined || prevChoice === REASK_NEW_MATERIAL ? null : prevChoice);
+    setChoice(
+      prevChoice === undefined ||
+        prevChoice === REASK_NEW_MATERIAL ||
+        prevChoice === REASK_AS_PARENTING
+        ? null
+        : prevChoice,
+    );
     setText(prev?.text ?? "");
     setOpen(true);
   };

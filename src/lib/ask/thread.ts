@@ -44,6 +44,16 @@ export const hasRedCardFailed = (d: Pick<AskDetail, "turns">): boolean =>
 export const isUrgent = (d: Pick<AskDetail, "redFlag" | "redLock" | "turns">): boolean =>
   d.redFlag || d.redLock || hasRedCardFailed(d);
 
+/** 지금 답이 위기 안내뿐인가(표·공유·자료 캡슐이 없다). */
+export const isCrisisAnswer = (d: Pick<AskDetail, "answer">): boolean =>
+  d.answer?.answer.kind === "crisis";
+
+/** 「양육 질문으로 답 받기」를 보일 수 있는가: 위기 안내 답, 위급 잠금 없음, 카드 갱신·이어 묻기 횟수가 남음. */
+export const canAskAsParenting = (
+  d: Pick<AskDetail, "answer" | "redFlag" | "redLock" | "cardUpdates" | "turnsUsed">,
+): boolean =>
+  isCrisisAnswer(d) && !d.redFlag && !d.redLock && !cardLimitReached(d) && !turnLimitReached(d);
+
 /** 지금 답에 대한 표만(다시 답변 전의 표는 이전 답에 대한 것이라 뺀다). */
 export function currentVotes(
   detail: Pick<AskDetail, "answer" | "history" | "votes">,
@@ -84,15 +94,18 @@ export function cardChange(
   if (turn.cardStatus !== "done") return null;
   const levelOfHistory = (version: number): number | null => {
     const h = d.history.find((x) => x.version === version);
-    return h ? (h.level ?? h.answer.level) : null;
+    return h && h.answer.kind !== "crisis" ? (h.level ?? h.answer.level) : null;
   };
-  const now = d.answer ? (d.answer.level ?? d.answer.answer.level) : null;
+  const now =
+    d.answer && d.answer.answer.kind !== "crisis"
+      ? (d.answer.level ?? d.answer.answer.level)
+      : null;
   const last = d.history.at(-1);
   const v = turn.cardVersion;
   if (v === null) {
     const latestDone = [...d.turns].reverse().find((t) => t.cardStatus === "done");
     if (latestDone?.id !== turn.id || last === undefined) return null;
-    return { from: last.level ?? last.answer.level, to: now };
+    return { from: levelOfHistory(last.version), to: now };
   }
   const from = levelOfHistory(v - 1);
   const to = v >= currentNo(d) ? now : levelOfHistory(v);
@@ -206,8 +219,8 @@ export function threadItems(d: AskDetail): ThreadItem[] {
   if (d.status === "failed") items.push({ kind: "failed" });
   else if (d.status !== "done") items.push({ kind: "waiting" });
   else {
-    if (d.answer) items.push({ kind: "votes" });
-    else items.push({ kind: "noAnswer" });
+    if (!d.answer) items.push({ kind: "noAnswer" });
+    else if (!isCrisisAnswer(d)) items.push({ kind: "votes" });
     if (d.research && !isUrgent(d)) items.push({ kind: "research" });
     if (!d.workerOnline) items.push({ kind: "offline" });
     if (turnLimitReached(d)) items.push({ kind: "limit" });

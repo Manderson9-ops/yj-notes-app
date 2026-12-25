@@ -92,6 +92,11 @@ export const COPY = {
   homeRedGo: "물어보기에서 보기",
   reaskAsked: "다시 답변 요청",
   askerSays: "집 PC",
+  // 부모 위기 안내(T-K1)
+  familyWrite: "보내면 가족이 함께 봐요.",
+  familyRead1: "이 질문은 가족이 함께 봐요.",
+  familyRead2: "메뉴에서 지울 수 있어요.",
+  parentingBtn: "양육 질문으로 답 받기",
   // 질문 상세 대화 화면(T-CX1): 한 문장씩 짧게 둔다. 제목·버튼은 본문 글꼴(.ask-bodyfont)로 그린다.
   redTop: "지금 바로 119 또는 응급실·소아과에 연락하세요.",
   menuBtn: "메뉴",

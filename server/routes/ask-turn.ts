@@ -4,8 +4,9 @@
 // 위급 후속은 한도·동시 1건·잠금에서 제외한다. 질문·턴 본문은 로그·오류에 쓰지 않는다.
 import { Hono } from "hono";
 import type { AppEnv } from "../app";
+import { isClearCrisis } from "../ask/crisis";
 import { detectRedFlag } from "../ask/redflags";
-import { TURN_ACTIVE, isUniqueViolation } from "../ask/turns";
+import { TURN_ACTIVE, isUniqueViolation, parseCard } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
 import {
   ASK_REASK_MAX,
@@ -15,6 +16,7 @@ import {
   joinReaskReason,
   type AskReaskChoice,
 } from "../../shared/ask-schema";
+import { REASK_AS_PARENTING } from "../../shared/crisis";
 import { REASK_NEW_MATERIAL } from "../../shared/research-schema";
 import { researchEnabled } from "../research/settings";
 import {
@@ -212,6 +214,15 @@ async function hasNewMaterial(db: D1Database, qid: number): Promise<boolean> {
   return row !== null;
 }
 
+/** 「양육 질문으로 답 받기」는 지금 답이 위기 안내일 때만 받는다(T-K1). */
+async function currentIsCrisis(db: D1Database, qid: number): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT answer_json FROM ask_answer WHERE question_id = ?1")
+    .bind(qid)
+    .first<{ answer_json: string }>();
+  return parseCard(row?.answer_json ?? null)?.kind === "crisis";
+}
+
 /** /turn 과 /reask 가 같이 쓰는 생성 흐름. */
 async function createTurn(
   db: D1Database,
@@ -233,7 +244,20 @@ async function createTurn(
   ) {
     return errorResponse(409, "no_new_material", "새로 확보한 자료가 아직 없어요.");
   }
-  if (redText === null && (await rateLimited(db, spec.askedBy, nowMs))) return tooMany();
+  // 위급 잠금 질문은 아래 refusal 이 지금처럼 422 로 거절한다
+  if (
+    spec.kind === "reask" &&
+    spec.choice === REASK_AS_PARENTING &&
+    state.red_lock === 0 &&
+    state.red_flag === 0 &&
+    !(await currentIsCrisis(db, qid))
+  ) {
+    return errorResponse(409, "not_crisis", "지금 답에는 할 수 없어요.");
+  }
+  const crisis = freeText !== undefined && isClearCrisis(freeText);
+  if (redText === null && !crisis && (await rateLimited(db, spec.askedBy, nowMs))) {
+    return tooMany();
+  }
 
   if (redText !== null) {
     if (state.status !== "done") {

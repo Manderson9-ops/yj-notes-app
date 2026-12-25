@@ -7,7 +7,7 @@ import { COPY } from "../../lib/ask/copy";
 import { answerName, oldAnswerLine } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
 import type { ShareMode } from "../../lib/ask/share";
-import { cardsOf, compareCards } from "../../lib/ask/thread";
+import { cardsOf, compareCards, isCrisisAnswer } from "../../lib/ask/thread";
 import { AnswerCard } from "./AnswerCard";
 import { AskMemo } from "./AskMemo";
 import { AskMenu } from "./AskMenu";
@@ -138,7 +138,7 @@ export default function AskSheets({
         <AskMemo detail={detail} />
       </div>
       <div hidden={view !== "vote"}>
-        {detail.answer && (
+        {detail.answer && !isCrisisAnswer(detail) && (
           <>
             <VoteBar detail={detail} onReasked={onReasked} />
             <ShareBar detail={detail} mode={mode} onMode={onMode} />

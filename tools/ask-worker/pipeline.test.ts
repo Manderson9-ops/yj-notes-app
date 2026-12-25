@@ -376,6 +376,7 @@ describe("가족 의견·다시 답변 (T-Q3)", () => {
         duration: null,
         impact: null,
         aggression: null,
+        crisis: [],
       },
       ms: 1,
       model: "m",

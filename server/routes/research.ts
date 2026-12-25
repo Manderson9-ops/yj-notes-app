@@ -138,6 +138,19 @@ researchRoutes.post("/api/ask/:id/research", async (c) => {
   }
   const since = iso(nowMs - DAY_MS);
 
+  // 위기 안내가 붙은 답에는 자료를 찾지 않는다(T-K1)
+  const crisis = await db
+    .prepare(
+      `SELECT 1 AS x FROM ask_answer a JOIN ask_question q ON q.id = a.question_id
+       WHERE a.question_id = ?1 AND q.deleted_at IS NULL AND json_valid(a.answer_json)
+         AND json_extract(a.answer_json, '$.crisis') IS NOT NULL`,
+    )
+    .bind(qid)
+    .first<{ x: number }>();
+  if (crisis) {
+    return errorResponse(422, "validation_error", "입력을 확인해 주세요.", { code: "crisis" });
+  }
+
   const [ins] = await db.batch([
     db
       .prepare(

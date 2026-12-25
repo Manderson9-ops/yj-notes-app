@@ -7,6 +7,7 @@ import { DockForm } from "../components/ask/AskDock";
 import { AskSheet } from "../components/ask/AskSheet";
 import { ThreadAnswer } from "../components/ask/ThreadAnswer";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
+import { CrisisCard } from "../components/ask/CrisisCard";
 import { WorkerStatus } from "../components/ask/WorkerStatus";
 import { ChangeNum, NewDot, ResultLine, Skeleton, Stepper } from "../components/motion";
 import { Chip } from "../components/Chip";
@@ -183,6 +184,7 @@ export function DesignPreview() {
             ))}
           </div>
           <RedFlagCard />
+          <CrisisCard kinds={["self"]} />
           <AnswerCard level={1} answer={previewAnswer(1, "아주 흔한 모습이에요 (예시)")} />
           <AnswerCard
             level={5}

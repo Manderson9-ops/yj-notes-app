@@ -50,6 +50,8 @@ export interface PromptQuestion {
   thread?: ThreadContext | undefined;
   /** 응급 절을 고를 글(위급 턴이면 턴 본문). 없으면 body. */
   emergencyText?: string | undefined;
+  /** T-K1: 위기 낱말을 볼 글(없으면 body)과 확장의 위기 분류를 쓸지(없으면 쓴다). */
+  crisis?: { text: string; useModel: boolean } | undefined;
 }
 
 /** 글 한 덩어리의 상한(후속 질문과 원 질문을 이은 확장 입력은 2000자까지 본다). */
