@@ -1,6 +1,7 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
 import type { ReactNode } from "react";
 import { GENERAL_BASIS, type Answer } from "../../../shared/ask-schema";
+import type { Revision } from "../../../shared/research-view";
 import { CallLine, CrisisCard } from "./CrisisCard";
 import { LevelBadge } from "./LevelBadge";
 
@@ -19,22 +20,50 @@ export const SECTION_TITLES = {
   upIf: "단계가 올라가는 신호",
 } as const;
 
-/** 「지금 해 볼 것」 목록(할 말 예시 강조). */
-export function TryNowList({ answer }: { answer: Answer }) {
+/** 찾은 자료로 고친 답의 출처(T-K5). */
+export type CardSources = Revision["sources"];
+
+/** 「지금 해 볼 것」 목록(할 말 예시 강조). 찾은 자료에 기댄 할 일에는 꼬리표·열기·발췌가 붙는다. */
+export function TryNowList({
+  answer,
+  sources = [],
+}: {
+  answer: Answer;
+  sources?: CardSources | undefined;
+}) {
   return (
     <ol className="ask-list ask-steps-list">
-      {answer.tryNow.map((t, i) => (
-        <li key={String(i)}>
-          {t.action}
-          {t.basis === GENERAL_BASIS ? (
-            <span className="meta ask-general" data-testid="ask-general">
-              {" "}
-              일반 권고
-            </span>
-          ) : null}
-          {t.say ? <q className="ask-say">{t.say}</q> : null}
-        </li>
-      ))}
+      {answer.tryNow.map((t, i) => {
+        const source = sources.find((s) => s.ref === t.basis);
+        return (
+          <li key={String(i)}>
+            {t.action}
+            {t.basis === GENERAL_BASIS ? (
+              <span className="meta ask-general" data-testid="ask-general">
+                {" "}
+                일반 권고
+              </span>
+            ) : null}
+            {source ? (
+              <span className="meta" data-testid="ask-source">
+                {" "}
+                {source.tag} ·{" "}
+                <a
+                  href={source.url}
+                  className="ask-open"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-fb="ask-detail.revise.open"
+                >
+                  열기
+                </a>
+              </span>
+            ) : null}
+            {source?.quote ? <blockquote className="ask-quote">{source.quote}</blockquote> : null}
+            {t.say ? <q className="ask-say">{t.say}</q> : null}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -77,6 +106,7 @@ export function AnswerCard({
   label = "답변",
   lead,
   actionFirst = false,
+  sources = [],
 }: {
   level: number;
   answer: Answer;
@@ -87,6 +117,7 @@ export function AnswerCard({
   lead?: ReactNode;
   /** 위급: 배지·이유 다음에 행동 세 구획을 먼저 두고 나머지는 뒤에 둔다(항목은 모두 남는다). */
   actionFirst?: boolean;
+  sources?: CardSources | undefined;
 }) {
   if (answer.kind === "not_behavior") {
     // 행동 질문이 아닌 글: 단계 배지·기록·근거 없이 요약과 안내 한 줄만 보인다.
@@ -159,7 +190,7 @@ export function AnswerCard({
             {e.point}
             <br />
             <span className="meta">
-              {e.ref}
+              {sources.find((s) => s.ref === e.ref)?.tag ?? e.ref}
               {e.grade ? ` · 등급 ${e.grade}` : ""}
             </span>
           </li>
@@ -170,7 +201,7 @@ export function AnswerCard({
   const tryNow = (
     <>
       <h3>{SECTION_TITLES.tryNow}</h3>
-      <TryNowList answer={answer} />
+      <TryNowList answer={answer} sources={sources} />
     </>
   );
   const avoid = (

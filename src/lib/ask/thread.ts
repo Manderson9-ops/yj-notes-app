@@ -1,6 +1,7 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
 // 대화(T-Q5·T-CX1) 화면이 쓰는 순수 계산: 대화 줄기 순서·입력 잠금 종류·한도·위급 여부·카드 갱신 전후 단계·새 질문 초안. 화면과 시험이 같이 쓴다.
 import { ASK_TURN_MAX, type Answer } from "../../../shared/ask-schema";
+import type { Revision } from "../../../shared/research-view.ts";
 import type { AskDetail, AskTurn, AskVoteItem } from "./api";
 
 /** 집 PC가 일하는 중인 짧은 답 단계(턴 status). */
@@ -130,10 +131,14 @@ export interface ThreadCard {
   createdAt: string;
   current: boolean;
   reviewScore: number | null;
+  /** 찾은 자료로 고친 답이면(T-K5) 머리줄·바뀐 줄·출처. */
+  revision?: Revision | undefined;
 }
 
 /** 모든 카드(이력 + 지금 답)를 번호 순서로. */
-export function cardsOf(d: Pick<AskDetail, "history" | "answer" | "turns">): ThreadCard[] {
+export function cardsOf(
+  d: Pick<AskDetail, "history" | "answer" | "turns" | "revisions">,
+): ThreadCard[] {
   const cards: ThreadCard[] = d.history.map((h) => ({
     no: h.version,
     level: h.level ?? h.answer.level,
@@ -151,7 +156,10 @@ export function cardsOf(d: Pick<AskDetail, "history" | "answer" | "turns">): Thr
       current: true,
       reviewScore: d.answer.reviewScore ?? null,
     });
-  return cards.sort((a, b) => a.no - b.no);
+  const revised = new Map((d.revisions ?? []).map((r) => [r.version, r]));
+  return cards
+    .map((c) => (revised.has(c.no) ? { ...c, revision: revised.get(c.no) } : c))
+    .sort((a, b) => a.no - b.no);
 }
 
 export type ThreadItem =
@@ -195,12 +203,20 @@ export function threadItems(d: AskDetail): ThreadItem[] {
   const turns = [...d.turns].sort((a, b) => a.seq - b.seq);
   const latestDone = [...turns].reverse().find((t) => t.cardStatus === "done");
   const owner = new Map<number, number>(); // 카드 번호 -> 만든 턴 id
+  // 고친 카드는 서버가 정한 턴 아래에 둔다(없으면 턴보다 앞). 턴의 갱신 카드로 다시 잡지 않는다
+  const revisedNos = new Set<number>();
+  for (const c of cards) {
+    const after = c.revision?.afterTurnId;
+    if (c.revision) revisedNos.add(c.no);
+    if (after !== undefined && after !== null && turns.some((t) => t.id === after))
+      owner.set(c.no, after);
+  }
   for (const t of turns) {
     if (t.cardStatus !== "done") continue;
     const no =
       t.cardVersion ??
       (t.id === latestDone?.id && d.history.length > 0 && d.answer ? currentNo(d) : null);
-    if (no !== null && byNo.has(no) && !owner.has(no)) owner.set(no, t.id);
+    if (no !== null && byNo.has(no) && !owner.has(no) && !revisedNos.has(no)) owner.set(no, t.id);
   }
   const redo = d.turns.some(isCardActive);
   const cardItem = (c: ThreadCard): ThreadItem => ({
@@ -216,7 +232,7 @@ export function threadItems(d: AskDetail): ThreadItem[] {
   for (const c of cards) if (!owner.has(c.no)) items.push(cardItem(c));
   for (const t of turns) {
     items.push({ kind: "turn", turn: t, change: cardChange(d, t) });
-    for (const [no, id] of owner) {
+    for (const [no, id] of [...owner].sort(([a], [b]) => a - b)) {
       const c = byNo.get(no);
       if (id === t.id && c) items.push(cardItem(c));
     }

@@ -60,7 +60,9 @@ export function ResearchSection({
         : req
           ? req.line
           : COPY.resAsk;
-  const find = !pending && auto?.status !== "searching" && auto?.status !== "deferred" && (
+  // 찾는 중·답을 고치는 중·미룬 때에는 단추를 숨긴다
+  const busy = auto !== null && ["searching", "revising", "deferred"].includes(auto.status);
+  const find = !pending && !busy && (
     <button
       type="button"
       className="btn ask-bodyfont"
@@ -120,7 +122,7 @@ export function ResearchSection({
       )}
       {auto?.places && <p className="meta">{auto.places}</p>}
       {auto?.ask && <p>{auto.ask}</p>}
-      {(found || block.canReask) && (
+      {(found || block.canReask) && auto?.status !== "revising" && (
         <div className="ask-cap-actions">
           {block.canReask && (
             <button

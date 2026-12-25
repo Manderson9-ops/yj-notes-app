@@ -1,9 +1,12 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts)
-// S91 디자인 미리보기: 동시에 찾기(T-K4)의 다섯 상태 자료 캡슐. 합성 예시만.
+// S91 디자인 미리보기: 동시에 찾기(T-K4)의 상태별 자료 캡슐과 찾은 자료로 고친 답 카드(T-K5). 합성 예시만.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThreadAnswer } from "../components/ask/ThreadAnswer";
 import { ResearchSection } from "../features/research/ResearchSection";
 import type { AskDetail } from "../lib/ask/api";
+import type { ThreadCard } from "../lib/ask/thread";
 import type { FindBlock } from "../../shared/research-view";
+import { previewAnswer } from "./previewAnswer";
 
 const noop = () => undefined;
 
@@ -20,7 +23,32 @@ const STATES: [FindBlock["status"], string][] = [
   ["none", "이 기관들에서 찾았지만 바로 쓸 자료가 없었어요"],
   ["deferred", "오늘은 더 찾지 못해요. 적어 두었다가 찾으면 알려 드릴게요"],
   ["failed", "자료를 찾다가 멈췄어요"],
+  ["revising", "자료를 찾아 답을 고치고 있어요"],
 ];
+
+const base = previewAnswer(5, "방법을 바꿔 보며 적어 봐요 (예시)");
+const revised: ThreadCard = {
+  no: 3,
+  level: 5,
+  answer: { ...base, tryNow: [{ action: "그날은 그대로 두어요 (예시)", basis: "합성 안내문" }] },
+  createdAt: "2020-01-15T08:00:00.000Z",
+  current: true,
+  reviewScore: null,
+  revision: {
+    version: 3,
+    afterTurnId: null,
+    lines: ["할 일이 바뀌었어요"],
+    changed: ["그날은 그대로 두어요 (예시)"],
+    sources: [
+      {
+        ref: "합성 안내문",
+        tag: "확인 전 · 합성 기관",
+        url: "https://www.cdc.gov/synthetic-example-revise",
+        quote: "Children may eat less on some days (synthetic).",
+      },
+    ],
+  },
+};
 
 const detailOf = (status: FindBlock["status"], line: string, i: number): AskDetail =>
   ({
@@ -59,6 +87,15 @@ export function PreviewFind() {
           onReasked={noop}
         />
       ))}
+      <ThreadAnswer
+        card={revised}
+        prev={null}
+        redo={false}
+        newer={false}
+        urgent={false}
+        onDetail={noop}
+        onCompare={noop}
+      />
     </QueryClientProvider>
   );
 }

@@ -252,6 +252,13 @@
   font-weight: 700;
 }
 
+/* 찾은 자료 발췌(T-K5) */
+.ask-quote {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-3);
+  border-left: 4px solid var(--c-accent);
+}
+
 /* 표 · 다시 답변 · 공유 (T-Q3). 선택 모양은 공용 .chip[aria-pressed] 규칙을 그대로 쓴다. */
 .ask-vote-live,
 .ask-share-live {

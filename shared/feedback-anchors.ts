@@ -59,6 +59,10 @@ export const FEEDBACK_ANCHORS = {
     label: "새 자료 다시 답 버튼",
     src: "src/features/research/ResearchSection.tsx",
   },
+  "ask-detail.revise.open": {
+    label: "고친 답의 자료 열기 링크",
+    src: "src/components/ask/AnswerCard.tsx",
+  },
   "ask-detail.research.review": {
     label: "바로 검토하기 버튼",
     src: "src/features/research/ResearchSection.tsx",

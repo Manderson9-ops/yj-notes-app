@@ -279,6 +279,17 @@ describe("설정 「찾은 자료」", () => {
   });
 });
 
+describe("보류한 자료(T-K5 A8)", () => {
+  it("관리자 목록에 보류 까닭이 보이고 버리기로 결정할 수 있다", async () => {
+    const hold = "보류: 더 이른 상담 신호예요";
+    routes["GET /research/me"] = () => json(200, ME);
+    routes["GET /research/found"] = () => json(200, { items: [{ ...ITEM, hold }] });
+    renderSettings();
+    expect(await screen.findByText(hold)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "버리기" })).toBeInTheDocument();
+  });
+});
+
 describe("인용이 없는 자료(T-K3 링크만)", () => {
   it("「근거로 넣기」 단추를 그리지 않고 「버리기」는 그린다", async () => {
     routes["GET /research/me"] = () => json(200, ME);
@@ -358,5 +369,84 @@ describe("질문 상세: 찾은 자료 검토 시트(관리자 기기)", () => {
     renderAsk();
     await openMenu("찾은 자료 검토하기");
     expect(await screen.findByTestId("found-review")).toBeInTheDocument();
+  });
+});
+
+describe("찾은 자료로 고친 답(T-K5, A14·A15)", () => {
+  const NHS = "NHS 내용을 우리말로 옮김 (Open Government Licence v3.0)";
+  const revisedAnswer = {
+    ...ANSWER,
+    evidence: [{ ref: "합성 안내 둘", point: "합성 요약 근거" }],
+    tryNow: [
+      { action: "반만 먹어도 두어요", basis: "합성 안내 하나" },
+      { action: "천천히 먹게 두어요", basis: "합성 안내 둘" },
+    ],
+  };
+  const revised = (find: unknown) => ({
+    ...detail(block({ needs: [] })),
+    answer: { level: 5, answer: revisedAnswer, createdAt: "2020-01-15T03:20:00.000Z", totalMs: 1 },
+    history: [{ version: 1, level: 5, createdAt: "2020-01-15T03:10:00.000Z", answer: ANSWER }],
+    revisions: [
+      {
+        version: 2,
+        afterTurnId: null,
+        lines: ["할 일이 바뀌었어요"],
+        changed: ["반만 먹어도 두어요"],
+        sources: [
+          {
+            ref: "합성 안내 하나",
+            tag: "확인 전 · 합성 기관",
+            url: "https://www.cdc.gov/synthetic/one",
+            quote: "A synthetic <b>quote</b> sentence.",
+          },
+          {
+            ref: "합성 안내 둘",
+            tag: `관리자 확인 · ${NHS}`,
+            url: "https://www.nhs.uk/synthetic/two",
+            quote: null,
+          },
+        ],
+      },
+    ],
+    find,
+  });
+  const find = (status: string, line: string) => ({
+    status,
+    line,
+    missing: null,
+    links: [],
+    places: null,
+    ask: null,
+    updatedAt: "2020-01-15T03:15:00.000Z",
+  });
+
+  it("할 일 옆 꼬리표·열기, 「나」 발췌는 글자로만, NHS 는 라이선스 문구, 근거 줄은 꼬리표", async () => {
+    routes["GET /ask/7"] = () => json(200, revised(find("found", "자료를 찾았어요")));
+    renderAsk();
+    const card = await screen.findByRole("article", { name: "2번째 답" });
+    expect(within(card).getByText("할 일이 바뀌었어요")).toBeInTheDocument();
+    const sources = within(card).getAllByTestId("ask-source");
+    expect(sources.map((s) => s.textContent)).toEqual([
+      " 확인 전 · 합성 기관 · 열기",
+      ` 관리자 확인 · ${NHS} · 열기`,
+    ]);
+    expect(within(card).getAllByRole("link", { name: "열기" })[0]).toHaveAttribute(
+      "href",
+      "https://www.cdc.gov/synthetic/one",
+    );
+    expect(card.querySelectorAll("blockquote")).toHaveLength(1);
+    expect(card.querySelector("blockquote")?.textContent).toBe(
+      "A synthetic <b>quote</b> sentence.",
+    );
+    expect(card.querySelector("blockquote b")).toBeNull();
+  });
+
+  it("고치는 중이면 서버의 줄만 보이고 자료 캡슐의 단추가 없다", async () => {
+    routes["GET /ask/7"] = () =>
+      json(200, revised(find("revising", "자료를 찾아 답을 고치고 있어요")));
+    renderAsk();
+    const capsule = await screen.findByTestId("ask-research");
+    expect(capsule).toHaveTextContent("자료를 찾아 답을 고치고 있어요");
+    expect(within(capsule).queryByRole("button")).toBeNull();
   });
 });
