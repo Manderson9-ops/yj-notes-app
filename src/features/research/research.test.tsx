@@ -262,6 +262,17 @@ describe("설정 「찾은 자료」", () => {
   });
 });
 
+describe("인용이 없는 자료(T-K3 링크만)", () => {
+  it("「근거로 넣기」 단추를 그리지 않고 「버리기」는 그린다", async () => {
+    routes["GET /research/me"] = () => json(200, ME);
+    routes["GET /research/found"] = () =>
+      json(200, { items: [{ ...ITEM, quotes: [], summary: null }] });
+    renderSettings();
+    expect(await screen.findByRole("button", { name: "버리기" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "근거로 넣기" })).toBeNull();
+  });
+});
+
 describe("질문 상세: 찾은 자료 검토 시트(관리자 기기)", () => {
   const found = (id: number) => ({
     id,
