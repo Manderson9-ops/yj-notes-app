@@ -766,7 +766,7 @@ def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict]:
         marks = ",".join("?" for _ in topics)
         cols = ", ".join(KNOWLEDGE_COLUMNS)
         sql = f"SELECT {cols} FROM v_knowledge WHERE topic IN ({marks}) ORDER BY item_id"
-        rows = [dict(zip(KNOWLEDGE_COLUMNS, r)) for r in _rows(conn, sql, tuple(topics))]
+        rows = [dict(zip(KNOWLEDGE_COLUMNS, r, strict=True)) for r in _rows(conn, sql, tuple(topics))]
         terms = dict(_rows(conn, "SELECT source_id, use_class FROM source_terms"))
         for r in rows:
             r["use_class"] = terms.get(r["source_id"])

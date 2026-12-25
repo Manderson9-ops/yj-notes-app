@@ -158,6 +158,8 @@ export function makeResearcher(
     runClaude?: ClaudeRunner;
     /** 동시에 찾기(T-K4)의 서버 보고. 있고 `ASK_RESEARCH_PARALLEL=1` 일 때만 켠다. */
     find?: FindClient;
+    /** 찾는 중 생존 신호 간격(시험용). */
+    pingMs?: number;
     /** 시험용 지식 보기 읽기. */
     knowledge?: FindOptions["knowledge"];
     now?: () => Date;
@@ -230,6 +232,7 @@ export function makeResearcher(
   return createResearcher({
     ...(find ? { find } : {}),
     ...(o.now ? { now: o.now } : {}),
+    ...(o.pingMs !== undefined ? { pingMs: o.pingMs } : {}),
     dir,
     digestPath: join(cfg.home, RESEARCH_DIGEST_FILE),
     allow,

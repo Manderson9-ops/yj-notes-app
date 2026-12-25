@@ -15,6 +15,7 @@ import {
   sameMethod,
   selectRelated,
 } from "./family.ts";
+import type { HistoryItem } from "../../shared/ask-schema.ts";
 import { hist } from "./hist-fixture.ts";
 
 const NOW = Date.parse("2020-03-06T00:00:00Z");

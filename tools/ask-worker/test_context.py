@@ -912,3 +912,27 @@ def test_a11_cli_reads_weeks_from_the_environment(kenv):
             env={**os.environ, "YJ_GESTATION_WEEKS": value},
         )
         assert f"## B-4. 이정표({month}개월 점검표)" in json.loads(done.stdout)["pack"]
+
+
+def _knowledge(data: Path, topics: str) -> list[dict]:
+    r = subprocess.run(
+        [sys.executable, str(HERE / "context.py"), "--data-dir", str(data), "--knowledge", topics],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+        check=True,
+    )
+    return json.loads(r.stdout)["rows"]
+
+
+def test_knowledge_rows_by_topic_without_a_question(tmp_path: Path):
+    data = Path(fixture_builder.build(tmp_path, knowledge=True)["dataDir"])
+    rows = _knowledge(data, "feeding")
+    assert rows and {r["topic"] for r in rows} == {"feeding"}
+    assert set(rows[0]) == {*context.KNOWLEDGE_COLUMNS, "use_class"}
+    assert _knowledge(data, "") == []
+
+
+def test_knowledge_is_empty_without_the_view(env):
+    assert _knowledge(env["data"], "feeding") == []
