@@ -37,6 +37,8 @@ const findSchema = z.object({
   notDirect: z.array(z.string()),
   missing: z.array(gapKindSchema),
   gapKinds: z.array(gapKindSchema),
+  /** 확보 목록에 이미 적은 종류(두 번 세지 않는다). */
+  noted: z.array(gapKindSchema).default([]),
   general: z.boolean(),
   reason: z.string().nullable(),
   tries: z.number().int(),

@@ -8,12 +8,23 @@ import {
   adaptRow,
   countRows,
   gistOf,
+  judgeLines,
   milestoneRefsOf,
   sameTopicDone,
   searchTopic,
 } from "./find-plan.ts";
 import { loadConfig } from "./config.ts";
-import type { ResearchRecord } from "./research-store.ts";
+import { questionBlock } from "./prompts.ts";
+import { searchInput, searchMaterial } from "./research.ts";
+import {
+  needKey,
+  recordNeed,
+  researchedRecently,
+  scrubNeedResults,
+  setNeedResult,
+  writeRecord,
+  type ResearchRecord,
+} from "./research-store.ts";
 import { makeResearcher } from "./worker.ts";
 
 const DENY = ["테스트아이"];
@@ -95,12 +106,117 @@ describe("A15: 주제 문구와 요지", () => {
     expect(searchTopic("친구와 장난감", DENY)).toBe("또래와 장난감");
     expect(searchTopic("테스트아이 장난감", DENY)).toBe("");
     expect(searchTopic("친구와 장난감", null)).toBe("");
+    expect(searchTopic("새 선생님 낯가림", DENY)).toBe("새 교사 낯가림");
+    expect(searchTopic("어린이집 친구와 다툼", DENY)).toBe("등원 또래와 다툼");
+    expect(searchTopic("동생 생긴 뒤 떼쓰기", DENY)).toBe("형제 생긴 뒤 떼쓰기");
+  });
+  // 모두 지어낸 이름이다
+  it.each([
+    ["햇살어린이집 적응", ["햇살어린이집"]],
+    ["박지우 친구와 다툼", DENY],
+    ["지우누나와 다툼", DENY],
+    ["김선생님 낯가림", DENY],
+    ["햇살 어린이집 적응", DENY],
+    ["지우 형과 다툼", DENY],
+  ])("이름일 수 있는 것이 붙은 「%s」는 빈 글", (text, deny) => {
+    expect(searchTopic(text, deny)).toBe("");
+    expect(gistOf(`${text} 때문에 울어요.`, deny)).toBe("");
   });
   it("요지에는 이름이 든 문장이 없고, 목록이 없으면 빈 글", () => {
     const body = "테스트아이가 울어요. 장난감을 자주 던져요.";
     expect(gistOf(body, DENY)).toBe("장난감을 자주 던져요.");
     expect(gistOf(body, null)).toBe("");
     expect(gistOf(body, [])).toBe("");
+  });
+});
+
+describe("판정 입력과 찾기 입력", () => {
+  it("자료 줄은 묻는 것마다 번갈아 40줄을 채운다", () => {
+    const row = (kind: GapKind, i: number) => ({
+      itemId: `SYN-${kind}-${String(i)}`,
+      kind,
+      topic: "feeding",
+      ageMin: null,
+      ageMax: null,
+      say: `합성 줄 ${String(i)}`,
+      status: "sealed" as const,
+      usable: true,
+    });
+    const { lines } = judgeLines(
+      {
+        [GAP_KINDS[0]]: Array.from({ length: 45 }, (_, i) => row(GAP_KINDS[0], i)),
+        [COMMON]: [row(COMMON, 0)],
+      },
+      [],
+    );
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain(COMMON);
+  });
+
+  it("A14: 이미 본 주소는 20개까지, 없으면 입력이 글자까지 같다", () => {
+    const job = { domain: "feeding", topic: "점심", kind: COMMON };
+    const urls = Array.from({ length: 21 }, (_, i) => `https://www.cdc.gov/s/${String(i)}x`);
+    const text = searchInput({ ...job, exclude: urls });
+    expect(text.match(/https:/g)).toHaveLength(20);
+    expect(text).not.toContain(urls[20]);
+    expect(searchInput({ ...job, exclude: [] })).toBe(searchMaterial(job));
+    expect(searchInput(job)).toBe(searchMaterial(job));
+  });
+
+  it("짧은 답의 병명·약 줄은 그 답에 있는 칸만 말한다", () => {
+    const q = { body: "합성", askedBy: "엄마", redFlag: false, scope: "all" as const };
+    expect(questionBlock({ ...q, short: true })).toContain("`reply`");
+    expect(questionBlock({ ...q, short: true })).not.toContain("tryNow");
+    expect(questionBlock(q)).toContain("tryNow");
+  });
+});
+
+describe("여러 종류를 한 번에 찾은 기록", () => {
+  it("인용이 있는 출처의 종류로 센다", () => {
+    const home = mkdtempSync(join(tmpdir(), "yj-find-gap-"));
+    try {
+      const dir = join(home, "research");
+      const needsDir = join(home, "needs");
+      const now = new Date("2030-01-10T00:00:00.000Z");
+      const record: ResearchRecord = {
+        id: "r1",
+        createdAt: "2030-01-09T00:00:00.000Z",
+        domain: "feeding",
+        gap: GAP_KINDS[0],
+        gaps: [GAP_KINDS[0], COMMON],
+        topic: "점심",
+        queries: [],
+        sources: [
+          {
+            url: "https://www.cdc.gov/synthetic/a",
+            title: "합성",
+            org: "합성 기관",
+            fetchedAt: "2030-01-09T00:00:00.000Z",
+            bodySha256: "0",
+            quotes: ["Synthetic quote."],
+            summary: null,
+            summaryReview: "skipped",
+            dropped: [],
+            useClass: "가",
+            gap: COMMON,
+          },
+        ],
+        result: "found",
+        dropped: [],
+        ms: {},
+        firstQuoteMs: 1,
+      };
+      writeRecord(dir, record);
+      const entry = { domain: "feeding", gap: COMMON, topic: "점심", search: true };
+      recordNeed(needsDir, entry, now);
+      setNeedResult(needsDir, needKey("feeding", "점심", COMMON), "found");
+      expect(scrubNeedResults(dir, needsDir)).toEqual({ changed: 0, failed: 0 });
+      const q = { domain: "feeding", topic: "다른 문구" };
+      expect(researchedRecently([record], { ...q, gap: COMMON }, now, true)).toBe(true);
+      expect(researchedRecently([record], { ...q, gap: GAP_KINDS[0] }, now, true)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

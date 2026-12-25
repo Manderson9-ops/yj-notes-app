@@ -28,11 +28,15 @@ import { readMirror } from "./research-mirror.ts";
 import type { PromptQuestion } from "./prompts.ts";
 import { allowedUrl, fetchPage, type Allowlist, type HttpFetch } from "./research-fetch.ts";
 import type { PlannedAsk } from "./find-plan.ts";
+import { findKeyOf } from "./find-store.ts";
 import { createFinder, type FindOptions } from "./finder.ts";
 import { attachedPdf, pageClass } from "./research-grade.ts";
 import {
   buildResearchDigest,
   countNeeds,
+  forgetFindRecords,
+  forgetNeedTopic,
+  needKey,
   GAP_KIND,
   GAP_KINDS,
   localDay,
@@ -184,6 +188,7 @@ export function judgeMaterial(job: QueuedJob): string {
 }
 
 export const EXCLUDE_MAX = 20;
+export const AUTH_BLOCK_MS = 10 * 60_000;
 export const OPENED_MAX = 4;
 
 /** 찾기·고르기의 재료. 셋뿐이다(찾기 호출에는 이미 본 주소가 더해진다). */
@@ -535,6 +540,7 @@ export async function runResearch(
     } else if (job.url) {
       found = { candidates: [{ title: "", url: job.url }] }; // 관리자가 넣은 주소: 찾기를 건너뛴다
     } else {
+      broken = false; // 옛 글을 다시 받다 난 연결 오류는 새 찾기의 결과를 가리지 않는다
       try {
         found = searchOut.parse(
           await step("search", () =>
@@ -703,6 +709,8 @@ export interface Researcher {
   halt?: () => void;
   resume?: () => void;
   close?: () => Promise<void>;
+  /** 로그인 확인이 끝났다: 막아 둔 찾기 줄을 다시 연다. */
+  authResumed?: () => void;
   /** 찾기 줄이 빌 때까지(시험용). */
   settled?: () => Promise<void>;
 }
@@ -803,7 +811,8 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       deps.log("research_off", { code: "need_error" });
     }
   }
-  let authPending = false;
+  /** 찾기 쪽 로그인 만료. told = runOne 이 루프에 한 번 알렸다. */
+  let auth: { at: number; told: boolean } | null = null;
   const finder = deps.find
     ? createFinder({
         options: deps.find,
@@ -822,8 +831,24 @@ export function createResearcher(deps: ResearchDeps): Researcher {
         run: (job, signal) => runResearch(deps, job, signal),
         paused: () => pausedDay === localDay(now()),
         stop: (kind) => {
-          if (kind === "auth") authPending = true;
+          if (kind === "auth") auth = { at: now().getTime(), told: false };
           else pausedDay = localDay(now());
+        },
+        // 시험 호출이 없는 워커(ASK_AUTH_PAUSE 끔)는 시간이 지나면 한 건으로 다시 본다
+        blocked: () => auth !== null && now().getTime() - auth.at < AUTH_BLOCK_MS,
+        forget: (job) => {
+          try {
+            forgetFindRecords(deps.dir, findKeyOf(job));
+            if (deps.needsDir)
+              for (const kind of new Set([...job.noted, ...job.gapKinds]))
+                forgetNeedTopic(
+                  deps.needsDir,
+                  needKey(job.domain, job.topic, kind),
+                  job.questionId,
+                );
+          } catch {
+            deps.log("research_off", { code: "find_store" });
+          }
         },
         note: (job, kind, search) => note(job, kind, now(), search),
         result,
@@ -847,6 +872,10 @@ export function createResearcher(deps: ResearchDeps): Researcher {
             finder.resume();
           },
           close: () => finder.close(),
+          authResumed: () => {
+            auth = null;
+            finder.wake();
+          },
           settled: () => finder.settled(),
         }
       : {}),
@@ -859,8 +888,8 @@ export function createResearcher(deps: ResearchDeps): Researcher {
     async runOne(signal) {
       let out: { ran: boolean; authFailed: boolean } = { ran: false, authFailed: false };
       if (finder) {
-        if (authPending) {
-          authPending = false;
+        if (auth && !auth.told) {
+          auth.told = true;
           return { ran: false, authFailed: true };
         }
         if (finder.busy()) return out;

@@ -237,24 +237,84 @@ export function sameTopicDone(
     const had: readonly string[] = r.gaps ?? [r.gap];
     return q.kinds.every((k) => had.includes(k));
   });
-  return hits.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  // 숨기지 않은 기록을 앞세운다(숨긴 기록만 있으면 30일 규칙에는 세고 링크는 보내지 않는다)
+  const shown = (r: ResearchRecord): number => (r.hidden ? 0 : 1);
+  return (
+    hits.sort((a, b) => shown(b) - shown(a) || b.createdAt.localeCompare(a.createdAt))[0] ?? null
+  );
 }
 
 // ── 주제 문구와 요지 ─────────────────────────────────────────
 
-/** 사람·기관 낱말을 역할 낱말로 바꾼다(긴 것부터). */
-const SWAPS: readonly (readonly [RegExp, string])[] = [
-  [/남동생|여동생/g, "형제"],
-  [/선생님|선생/g, "교사"],
-  [/어린이집|유치원/g, "등원"],
-  [/동생|누나|언니|오빠/g, "형제"],
-  [/친구/g, "또래"],
-  [/(?<![가-힣])형(?![가-힣])|(?<=[가-힣]{2})형(?![가-힣])/g, "형제"],
-];
-const swapWords = (s: string): string => SWAPS.reduce((t, [re, to]) => t.replace(re, to), s);
+/** 홀로 선 사람·기관 낱말을 역할 낱말로 바꾼다(긴 것부터). */
+const SWAPS: Readonly<Record<string, string>> = {
+  남동생: "형제",
+  여동생: "형제",
+  선생님: "교사",
+  선생: "교사",
+  어린이집: "등원",
+  유치원: "등원",
+  동생: "형제",
+  누나: "형제",
+  언니: "형제",
+  오빠: "형제",
+  친구: "또래",
+};
+// 낱말 맨 앞(앞에 글자가 붙지 않은 것)만. 「형」은 바꾸지 않던 조사 꼴도 앞 낱말은 본다
+const SWAP_HEAD =
+  /^([^가-힣A-Za-z0-9]*)(남동생|여동생|선생님|선생|어린이집|유치원|동생|누나|언니|오빠|친구|형(?=$|[^가-힣]|과|이|은|을|도|의|한테|하고|이랑))/;
+/** 바로 앞에 와도 이름이 아닌 낱말(조사를 뗀 꼴 포함). 여기 없으면 이름일 수 있다고 본다. */
+const SAFE_BEFORE: ReadonlySet<string> = new Set(
+  (
+    "같은 다른 새 새로 새로운 우리 낯선 또래 동네 모든 어린 큰 작은 온 바뀐 자꾸 자주 계속 갑자기 " +
+    "혼자 서로 늘 처음 요즘 오늘 어제 아침 저녁 안 잘 못 아이 아기 엄마 아빠 교사 형제 등원"
+  ).split(" "),
+);
+const PARTICLE = /(?:이랑|하고|과|와|랑|의|이|가|은|는|도|을|를)$/;
+/** 때·곳이나 풀이를 잇는 끝. 사람 이름에 붙지 않는다. */
+const SAFE_END = /(?:에|에서|에게|때|할|던|면서|하는|는데|다가|지만)$/;
 
-export const searchTopic = (topic: string, denylist: readonly string[] | null): string =>
-  checkTopic(swapWords(topic.normalize("NFKC")), denylist);
+function safeBefore(word: string): boolean {
+  const w = word.replace(/[^가-힣A-Za-z0-9]/g, "");
+  return (
+    w === "" || SAFE_BEFORE.has(w) || SAFE_BEFORE.has(w.replace(PARTICLE, "")) || SAFE_END.test(w)
+  );
+}
+
+/** 바로 앞 낱말이 이름일 수 있는 호칭이 있으면 null. 앞에 글자가 붙은 낱말은 그대로 두어 뒤 검사에 걸린다. */
+function swapWords(s: string): string | null {
+  let before = "";
+  const out: string[] = [];
+  for (const token of s.split(/(\s+)/)) {
+    if (token.trim() === "") {
+      out.push(token);
+      continue;
+    }
+    const m = SWAP_HEAD.exec(token);
+    let next = token;
+    if (m) {
+      if (!safeBefore(before)) return null;
+      const [head, lead = "", word = ""] = m;
+      next = lead + (SWAPS[word] ?? word) + token.slice(head.length);
+    }
+    out.push(next);
+    before = next;
+  }
+  return out.join("");
+}
+
+const named = (s: string, denylist: readonly string[]): boolean => {
+  const packed = s.toLowerCase().replace(/\s+/g, "");
+  return denylist.some((w) => packed.includes(w));
+};
+
+export function searchTopic(topic: string, denylist: readonly string[] | null): string {
+  const t = topic.normalize("NFKC");
+  // 바꾸기 전 글로 먼저 본다(목록의 낱말에 바꿀 낱말이 들어 있을 수 있다). 바꾼 뒤에는 checkTopic 이 다시 본다
+  if (denylist && named(t, denylist)) return "";
+  const swapped = swapWords(t);
+  return swapped === null ? "" : checkTopic(swapped, denylist);
+}
 
 // research-text.ts 의 주제 문구 검사와 같은 갈래(날짜·긴 숫자·기관·사람)
 const DATE = /\d{4}\s*[-./년]\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}\/\d{1,2}/;
@@ -269,13 +329,14 @@ export function gistOf(body: string, denylist: readonly string[] | null): string
   const kept = body
     .normalize("NFKC")
     .split(/(?<=[.?!。\n])/)
-    .map((s) => swapWords(s).replace(/\s+/g, " ").trim())
-    .filter((s) => {
-      if (s === "") return false;
-      const packed = s.toLowerCase().replace(/\s+/g, "");
-      if (denylist.some((w) => packed.includes(w))) return false;
-      return ![DATE, LONG_NUMBER, ORG, PERSON].some((re) => re.test(s));
-    });
+    .flatMap((s) => (named(s, denylist) ? [] : (swapWords(s) ?? [])))
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter(
+      (s) =>
+        s !== "" &&
+        !named(s, denylist) &&
+        ![DATE, LONG_NUMBER, ORG, PERSON].some((re) => re.test(s)),
+    );
   return kept.join(" ").slice(0, GIST_MAX);
 }
 
@@ -309,7 +370,10 @@ export function judgeLines(
 ): { lines: string[]; ids: Map<string, KnowledgeRow> } {
   const ids = new Map<string, KnowledgeRow>();
   const lines: string[] = [];
-  const all = Object.values(rows).flat();
+  // 묻는 것마다 번갈아 뽑는다(첫 물음의 줄이 상한을 다 쓰지 않게)
+  const queues = Object.values(rows);
+  const longest = Math.max(0, ...queues.map((q) => q.length));
+  const all = Array.from({ length: longest }, (_, i) => queues.flatMap((q) => q[i] ?? [])).flat();
   for (const r of all.slice(0, JUDGE_LINES_MAX - found.length)) {
     const id = `K${String(ids.size + 1)}`;
     ids.set(id, r);

@@ -22,12 +22,12 @@ import {
   type Harness,
 } from "../server/test-utils/harness";
 import { GAP_KINDS } from "../shared/research-schema";
-import { ClaudeError, type ClaudeRunner } from "../tools/ask-worker/claude.ts";
+import { ClaudeError, type ClaudeRunner, type Probe } from "../tools/ask-worker/claude.ts";
 import { createClient, type FindClient } from "../tools/ask-worker/client.ts";
 import type { Expansion } from "../tools/ask-worker/expand.ts";
 import { goodAnswer, goodFollowup, PACK, review } from "../tools/ask-worker/fixtures.ts";
 import { answerFollowup, cardQuestion } from "../tools/ask-worker/followup.ts";
-import { handleOne, type LoopDeps } from "../tools/ask-worker/loop.ts";
+import { handleOne, runLoop, type LoopDeps } from "../tools/ask-worker/loop.ts";
 import { answerQuestion, type PipelineDeps } from "../tools/ask-worker/pipeline.ts";
 import {
   FIND_JUDGE_PROMPT_FILE,
@@ -47,6 +47,10 @@ const QUOTE =
 const CDC = "https://www.cdc.gov/synthetic/eating";
 const AAP = "https://www.healthychildren.org/synthetic/eating";
 const HTML = `<html><head><title>Synthetic eating page</title></head><body><h1>Eating</h1><p>${QUOTE}</p><p>${"Filler sentence about meals and rest. ".repeat(50)}</p></body></html>`;
+const KDCA = "https://health.kdca.go.kr/synthetic/eating";
+const KO_QUOTE =
+  "어린이는 날마다 먹는 양이 다를 수 있으며 이는 자라는 동안 흔히 보이는 모습입니다.";
+const KO_HTML = `<html><head><title>합성 식사 안내</title></head><body><h1>식사</h1><p>${KO_QUOTE}</p><p>${"식사와 휴식에 대한 합성 안내 문장이에요. ".repeat(80)}</p><p>공공누리 제4유형</p></body></html>`;
 const UNMATCHED = "this sentence is not on the page at all, synthetic";
 const BODY = "테스트아이가 점심을 잘 안 먹고 친구와 장난감 때문에 자주 울어요";
 
@@ -137,6 +141,10 @@ interface World {
   dailyMax?: number;
   find?: Partial<FindClient>;
   pingMs?: number;
+  /** 판정이 요지를 보고 돌려주는 주제 문구. */
+  judgeTopic?: string;
+  /** 받기가 연결 오류인 주소. */
+  down?: string[];
 }
 
 function start(world: World = {}) {
@@ -152,7 +160,7 @@ function start(world: World = {}) {
       const asks = world.expansion?.asks ?? [COMMON];
       return done({
         asks: asks.map((kind) => ({ kind, direct: world.direct ?? [] })),
-        topic: "",
+        topic: world.judgeTopic ?? "",
       });
     }
     if (req.systemPromptFile === RESEARCH_PICK_PROMPT_FILE) {
@@ -200,7 +208,7 @@ function start(world: World = {}) {
   const research = createResearcher({
     dir: join(home, "research"),
     digestPath: join(home, "digest.json"),
-    allow: parseAllowlist("cdc.gov | CDC\nhealthychildren.org | AAP\n"),
+    allow: parseAllowlist("cdc.gov | CDC\nhealthychildren.org | AAP\nhealth.kdca.go.kr | KDCA\n"),
     runClaude: researchClaude,
     model: "opus",
     prompts: {
@@ -209,12 +217,15 @@ function start(world: World = {}) {
       pick: RESEARCH_PICK_PROMPT_FILE,
       review: RESEARCH_REVIEW_PROMPT_FILE,
     },
-    fetch: (url) =>
-      Promise.resolve(
-        url === CDC || url === AAP
-          ? new Response(HTML, { status: 200, headers: { "content-type": "text/html" } })
-          : new Response("", { status: 404 }),
-      ),
+    fetch: (url) => {
+      if (world.down?.includes(url)) return Promise.reject(new TypeError("synthetic network"));
+      const html = url === CDC || url === AAP ? HTML : url === KDCA ? KO_HTML : null;
+      return Promise.resolve(
+        html === null
+          ? new Response("", { status: 404 })
+          : new Response(html, { status: 200, headers: { "content-type": "text/html" } }),
+      );
+    },
     timeoutMs: 20_000,
     dailyMax: world.dailyMax ?? 5,
     judgeDailyMax: 20,
@@ -278,6 +289,16 @@ function start(world: World = {}) {
     home,
     one: () => handleOne(deps, signal),
     idle: () => research.runOne(signal),
+    /** 실제 루프(쉬는 틈만 짧게). */
+    loop: (stop: AbortSignal, probe?: Probe) =>
+      runLoop(
+        {
+          ...deps,
+          sleep: () => new Promise((r) => setTimeout(r, 5)),
+          ...(probe ? { probe } : {}),
+        },
+        stop,
+      ),
     settled: () => research.settled?.() ?? Promise.resolve(),
   };
 }
@@ -327,6 +348,15 @@ const records = (home: string) => {
         .map((n) => readFileSync(join(dir, n), "utf8"))
     : [];
 };
+const needs = (home: string) => {
+  const dir = join(home, "needs");
+  return existsSync(dir)
+    ? readdirSync(dir)
+        .filter((n) => n.endsWith(".json"))
+        .map((n) => readFileSync(join(dir, n), "utf8"))
+    : [];
+};
+const TOPIC = "점심을 적게 먹기";
 const until = (check: () => unknown) =>
   vi.waitFor(
     () => {
@@ -521,13 +551,14 @@ describe("미룸·재시작·중단", () => {
 
   it("A9: 찾는 중에 온 위급 질문은 찾기가 끝나기 전에 답을 받는다", async () => {
     const searchGate = gate();
-    const w = start({ searchGate, answer: { level: 4 } });
+    const world: World = { searchGate, answer: { level: 4 } };
+    const w = start(world);
     await ask();
     await w.one();
     await until(() => w.calls.search.length === 1);
     const red = await ask("자다가 경련을 했어요");
-    const urgent = start({ answer: { level: 10 } });
-    await urgent.one();
+    world.answer = { level: 10 };
+    await w.one();
     expect((await detail(red)).status).toBe("done");
     expect(serverRows()[0]?.status).toBe("searching");
     searchGate.open();
@@ -542,9 +573,18 @@ describe("미룸·재시작·중단", () => {
     const id = await ask();
     await w.one();
     await until(() => w.calls.search.length === 1);
+    expect([...records(w.home), ...needs(w.home)].join("")).toContain(TOPIC);
     h.fake.sqlite.exec(change);
     await w.settled();
     expect(job(w.home, id)).toMatchObject({ state: "closed", topic: "" });
+    const left = [
+      readFileSync(jobFile(w.home, id), "utf8"),
+      ...records(w.home),
+      ...needs(w.home),
+    ].join("");
+    expect(left).not.toContain(TOPIC);
+    expect(left).not.toContain(CDC);
+    expect(records(w.home)).toHaveLength(1); // 하루 몫 셈용 파일은 남는다
   });
 
   it("A10: 지운 질문의 미룬 파일은 다시 켜면 닫히고, 30일 지난 것은 failed(expired). _judge.json 은 그대로", async () => {
@@ -774,5 +814,326 @@ describe("한 번만, 다시 쓰기", () => {
       JSON.stringify(h.fake.sqlite.prepare("SELECT quotes FROM evidence_found").all()),
     ].join("\n");
     expect(stored).not.toContain(QUOTE.slice(0, 30));
+  });
+});
+
+describe("꺼 둔 설정·재시작·지름길(검토 지적)", () => {
+  const OTHER_BODY = "새 장난감을 자꾸 던져요";
+  const findOff = () => Promise.resolve({ enabled: false });
+
+  it("enabled:false 는 미룬 건을 닫지 않는다. 찾기를 시작할 때만 닫는다", async () => {
+    const first = start({ dailyMax: 0 });
+    const id = await ask();
+    await first.one();
+    await first.settled();
+    await first.research.close?.();
+    const before = readFileSync(jobFile(first.home, id), "utf8");
+
+    const next = start({ find: { findReport: findOff } });
+    next.research.resume?.();
+    await next.settled();
+    await next.idle();
+    expect(readFileSync(jobFile(next.home, id), "utf8")).toBe(before);
+
+    const off = start({ find: { findReport: findOff }, expansion: { topic: "저녁 식사" } });
+    const other = await ask();
+    await off.one();
+    await off.settled();
+    expect(job(off.home, other).state).toBe("closed");
+    expect(off.calls.search).toHaveLength(0);
+  });
+
+  it("판정 중에 답이 먼저 끝난 건은 다시 켜도 판정이 고른 빈칸을 찾는다", async () => {
+    const judgeGate = gate();
+    const first = start({ rows: [knowledgeRow()], judgeGate, searchGate: gate() });
+    const id = await ask();
+    await first.one();
+    judgeGate.open();
+    await until(() => first.calls.search.length === 1);
+    const next = start();
+    next.research.resume?.();
+    await next.settled();
+    expect(next.calls.search).toHaveLength(1);
+    expect(next.calls.search[0]).toContain(COMMON);
+    expect(next.calls.search[0]).not.toContain(HANDLE);
+    expect(job(next.home, id).state).toBe("done");
+  });
+
+  it.each(["판정이 먼저", "답이 먼저"])(
+    "영역이 other 이고 주제가 비면 일반 권고여도 찾지 않는다(%s)",
+    async (order) => {
+      const judgeGate = gate();
+      const w = start({
+        expansion: { domains: ["other"], topic: "" },
+        ...(order === "답이 먼저" ? { judgeGate } : {}),
+      });
+      const id = await ask(OTHER_BODY);
+      await w.one();
+      judgeGate.open();
+      await w.settled();
+      expect(w.calls.search).toHaveLength(0);
+      expect(job(w.home, id).state).toBe("covered");
+      expect(serverRows()).toEqual([]);
+    },
+  );
+
+  it("A15: 요지는 판정 입력에만 있고 진행 파일·로그·검색 입력에는 질문 글과 요지가 없다", async () => {
+    const w = start({
+      expansion: { domains: ["other"], topic: "" },
+      judgeTopic: "장난감 던지기",
+    });
+    const id = await ask(OTHER_BODY);
+    await w.one();
+    await w.settled();
+    expect(w.calls.judge[0]).toContain(`질문 요지: ${OTHER_BODY}`);
+    expect(w.calls.search).toHaveLength(1);
+    const kept = [readFileSync(jobFile(w.home, id), "utf8"), ...w.calls.search, ...logs].join("\n");
+    expect(kept).not.toContain("자꾸 던져요");
+  });
+
+  it("A16: 한국 기관의 「나」 인용이 useClass 와 함께 서버에 저장된다", async () => {
+    const sent: string[] = [];
+    const client = createClient({
+      origin: ORIGIN,
+      token: TEST_WORKER_TOKEN,
+      fetchFn: ((url: string, init: RequestInit) =>
+        h.handle(new Request(url, init))) as unknown as typeof fetch,
+    });
+    const w = start({
+      urls: [KDCA],
+      quotes: [KO_QUOTE],
+      find: {
+        findReport: (b) => {
+          sent.push(JSON.stringify(b));
+          return client.findReport(b);
+        },
+      },
+    });
+    await ask();
+    await w.one();
+    await w.settled();
+    expect(sent.join("")).toContain('"useClass":"나"');
+    expect(h.fake.sqlite.prepare("SELECT url, quotes FROM evidence_found").all()).toEqual([
+      { url: KDCA, quotes: JSON.stringify([KO_QUOTE]) },
+    ]);
+  });
+
+  it("숨긴 조사 기록은 30일 규칙에 세되 링크를 보이지 않는다", async () => {
+    const w = start({ quotes: [UNMATCHED], rows: [knowledgeRow()] });
+    await ask();
+    await w.one();
+    await w.settled();
+    const dir = join(w.home, "research");
+    for (const n of readdirSync(dir)) {
+      const r = JSON.parse(readFileSync(join(dir, n), "utf8")) as object;
+      writeFileSync(join(dir, n), JSON.stringify({ ...r, hidden: true }));
+    }
+    const id = await ask();
+    await w.one();
+    await w.settled();
+    expect(w.calls.search).toHaveLength(1);
+    expect((await detail(id)).find).toMatchObject({ status: "none", links: [] });
+  });
+
+  it("옛 글을 다시 받다 난 연결 오류는 새 찾기의 「못 찾음」을 멈춤으로 바꾸지 않는다", async () => {
+    const world: World = { quotes: [UNMATCHED] };
+    const w = start(world);
+    await ask();
+    await w.one();
+    await w.settled();
+    world.down = [CDC];
+    world.urls = [AAP];
+    world.expansion = { topic: "저녁을 적게 먹기" };
+    const id = await ask();
+    await w.one();
+    await w.settled();
+    expect(w.calls.search).toHaveLength(2);
+    expect((await detail(id)).find?.status).toBe("none");
+  });
+
+  it("판정 전에 미룬 건은 알리지 않아, 다음 날 covered 로 끝나도 화면에 약속이 남지 않는다", async () => {
+    const world: World = {
+      rows: [knowledgeRow()],
+      direct: ["K1"],
+      answer: {
+        tryNow: [{ action: "식사 시간을 정해 두어요", say: "밥 먹자", basis: "SYN-IV-01" }],
+      },
+    };
+    const w = start(world);
+    w.research.halt?.();
+    const id = await ask();
+    await w.one();
+    await w.settled();
+    expect(job(w.home, id).state).toBe("deferred");
+    expect(serverRows()).toEqual([]);
+    clock = new Date(2030, 0, 2, 23);
+    await w.idle();
+    await w.settled();
+    expect(job(w.home, id).state).toBe("covered");
+    expect(serverRows()).toEqual([]);
+  });
+
+  it("판정 전에 미룬 건에도 일반 권고를 적어 두었다가 판정 뒤에 찾는다", async () => {
+    const w = start({ rows: [knowledgeRow()], direct: ["K1"] });
+    w.research.halt?.();
+    const id = await ask();
+    await w.one();
+    await w.settled();
+    clock = new Date(2030, 0, 2, 23);
+    await w.idle();
+    await w.settled();
+    expect(w.calls.search).toHaveLength(1);
+    expect(w.calls.search[0]).toContain(HANDLE);
+    expect(job(w.home, id).state).toBe("done");
+  });
+
+  it("찾지 않고 미뤄도 확보 목록에 적고, 뒤에 찾을 때 두 번 세지 않는다", async () => {
+    const first = start({ dailyMax: 0, expansion: { asks: [COMMON, HANDLE] } });
+    await ask();
+    await first.one();
+    await first.settled();
+    const read = () =>
+      needs(first.home).map((n) => JSON.parse(n) as { count: number; lastResult: string });
+    expect(read()).toMatchObject([
+      { count: 1, lastResult: "skipped" },
+      { count: 1, lastResult: "skipped" },
+    ]);
+    await first.research.close?.();
+    const next = start();
+    next.research.resume?.();
+    clock = new Date(2030, 0, 2, 23);
+    await next.idle();
+    await next.settled();
+    expect(next.calls.search).toHaveLength(1);
+    expect(read().map((n) => n.count)).toEqual([1, 1]);
+    expect(
+      read()
+        .map((n) => n.lastResult)
+        .sort(),
+    ).toEqual(["empty", "found"]);
+  });
+
+  it("받지 않는 보고 하나가 뒤의 보고를 막지 않고, 30일이 지나면 닫는다", async () => {
+    let failing = 0;
+    const w = start({
+      find: {
+        findReport: (b) => {
+          if (b.status === "searching") return Promise.resolve({ enabled: true });
+          if (failing === 0 || b.questionId === failing)
+            return Promise.reject(Object.assign(new Error("x"), { status: 500 }));
+          return Promise.resolve({ enabled: true, status: b.status });
+        },
+      },
+    });
+    const bad = await ask();
+    await w.one();
+    await w.settled();
+    const good = await ask();
+    await w.one();
+    await w.settled();
+    failing = bad;
+    await w.idle();
+    expect([job(w.home, bad).state, job(w.home, good).state]).toEqual(["reporting", "done"]);
+    patchJob(w.home, bad, { createdAt: new Date(2029, 10, 1).toISOString() });
+    await w.idle();
+    expect(job(w.home, bad)).toMatchObject({ state: "closed", topic: "" });
+  });
+
+  it("가는 중인 60초 신호가 끝난 뒤에 deferred 를 알린다", async () => {
+    const searchGate = gate();
+    const beat = gate();
+    const sent: string[] = [];
+    const w = start({
+      searchGate,
+      pingMs: 10,
+      searchError: () => new ClaudeError("claude_error", "usage_limit"),
+      find: {
+        findReport: async (b) => {
+          sent.push(b.status);
+          if (sent.length === 2) await beat.wait;
+          return { enabled: true, status: b.status };
+        },
+      },
+    });
+    const id = await ask();
+    await w.one();
+    await until(() => sent.length === 2);
+    searchGate.open();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent).not.toContain("deferred");
+    beat.open();
+    await w.settled();
+    expect(sent.at(-1)).toBe("deferred");
+    expect(job(w.home, id).state).toBe("deferred");
+  });
+});
+
+describe("로그인 만료와 루프", () => {
+  const authError = () => new ClaudeError("claude_error", "auth");
+
+  it("찾기 쪽 로그인 만료 뒤에는 줄에 선 건을 시작하지 않고, 풀리면 이어 간다", async () => {
+    const searchGate = gate();
+    let expired = true;
+    const w = start({ searchGate, searchError: () => (expired ? authError() : undefined) });
+    const first = await ask();
+    await w.one();
+    await until(() => w.calls.search.length === 1);
+    const rest: number[] = [];
+    for (let i = 0; i < 2; i++) {
+      rest.push(await ask());
+      await w.one();
+    }
+    searchGate.open();
+    await w.settled();
+    expect(w.calls.search).toHaveLength(1);
+    expect(job(w.home, first)).toMatchObject({ state: "deferred", reason: "auth" });
+    expect(rest.map((id) => job(w.home, id).state)).toEqual(["queued", "queued"]);
+    expect(await w.idle()).toEqual({ ran: false, authFailed: true });
+    expect(await w.idle()).toEqual({ ran: false, authFailed: false });
+    expect(w.calls.search).toHaveLength(1);
+    expired = false;
+    w.research.authResumed?.();
+    await w.settled();
+    expect(rest.map((id) => job(w.home, id).state)).toEqual(["done", "done"]);
+  });
+
+  it("답과 찾기가 함께 만료돼도 일시정지는 한 번이다", async () => {
+    const answerGate = gate();
+    let expired = true;
+    const w = start({
+      answerGate,
+      answerError: () => (expired ? authError() : undefined),
+      searchError: () => (expired ? authError() : undefined),
+    });
+    await ask();
+    let probes = 0;
+    const probe: Probe = () => {
+      probes += 1;
+      if (probes > 1) expired = false; // 첫 시험은 시작 시험
+      return Promise.resolve({ ok: true });
+    };
+    const stop = new AbortController();
+    const loop = w.loop(stop.signal, probe);
+    await until(() => w.calls.search.length === 1);
+    answerGate.open();
+    await until(() => logs.some((l) => l.includes("auth_resumed")));
+    await new Promise((r) => setTimeout(r, 100));
+    stop.abort();
+    await loop;
+    expect(logs.filter((l) => l.includes('"auth_paused"'))).toHaveLength(1);
+  });
+
+  it("루프: 찾는 중에도 claim 을 이어 가고, 끝낼 때 파일을 queued 로 되돌린다", async () => {
+    const w = start({ searchGate: gate() });
+    const id = await ask();
+    const stop = new AbortController();
+    const loop = w.loop(stop.signal);
+    await until(() => w.calls.search.length === 1);
+    const second = await ask();
+    await until(() => w.answerPrompts.length >= 2);
+    expect((await detail(second)).status).toBeDefined();
+    stop.abort();
+    await loop;
+    expect(job(w.home, id)).toMatchObject({ state: "queued", tries: 0 });
   });
 });

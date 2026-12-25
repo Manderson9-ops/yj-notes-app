@@ -281,6 +281,25 @@ describe("상세의 find(A4·A5·A16)", () => {
 });
 
 describe("의견의 판(A17)", () => {
+  it("1판 화면에서 보낸 의견은 2판이 게시된 뒤에 와도 1판으로 적는다", async () => {
+    const id = await question();
+    sql(
+      `INSERT INTO ask_answer_history (question_id, version, level, answer_json, review_score, model, total_ms, created_at)
+       SELECT question_id, 1, level, answer_json, review_score, model, total_ms, created_at FROM ask_answer`,
+    );
+    const path = `/api/ask/${String(id)}`;
+    await sessionCall(h, cookie, "POST", `${path}/feedback`, {
+      by: "엄마",
+      note: "효과 없었어요",
+      version: 1,
+    });
+    await sessionCall(h, cookie, "PUT", `${path}/vote`, { by: "아빠", helpful: false, version: 1 });
+    expect(rows(h, "SELECT version FROM ask_opinion_version")).toEqual([
+      { version: 1 },
+      { version: 1 },
+    ]);
+  });
+
   const history = async () =>
     (
       await (

@@ -247,7 +247,7 @@ export async function answerFollowup(
     const kinds = modelKinds(e);
     if (kinds.length > 0) return crisisResult(kinds);
   }
-  pq = { ...pq, isBehavior: e?.isBehaviorQuestion, topic: e?.topic, scope: e?.scope };
+  pq = { ...pq, isBehavior: e?.isBehaviorQuestion, topic: e?.topic, scope: e?.scope, short: true };
   const packed = await stage("pack", () => deps.buildPack(text, signal, e));
   if (e) {
     try {

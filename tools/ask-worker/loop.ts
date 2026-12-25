@@ -499,6 +499,7 @@ async function authPause(deps: LoopDeps, probe: Probe, signal: AbortSignal): Pro
     if (aborted(signal)) return;
     if ((await probe(signal)).ok) {
       deps.log("auth_resumed");
+      deps.research?.authResumed?.();
       return;
     }
   }

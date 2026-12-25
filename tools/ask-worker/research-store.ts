@@ -156,10 +156,12 @@ export function researchedRecently(
   return records.some((r) => {
     if (!(Date.parse(r.createdAt) >= since)) return false; // 날짜로 못 읽으면 세지 않는다
     if (
-      r.result === "found" &&
-      r.sources.some((s) => s.quotes.length > 0) && // 링크만 찾은 기록은 넓게 세지 않는다
+      r.result === "found" && // 링크만 찾은 기록은 넓게 세지 않는다
       r.topic.trim() !== "" &&
-      repeatKey(r.domain, r.topic, r.gap) === wide
+      // 여러 종류를 한 번에 찾은 기록은 인용이 있는 출처의 종류로 센다
+      r.sources.some(
+        (s) => s.quotes.length > 0 && repeatKey(r.domain, r.topic, s.gap ?? r.gap) === wide,
+      )
     )
       return true;
     return (
@@ -405,6 +407,7 @@ export function recordNeed(
   const lastResult = e.search ? null : (parsed.lastResult ?? "skipped");
   writeNeed(path, {
     ...parsed,
+    topic: parsed.topic === "" ? e.topic : parsed.topic, // 비웠던 글은 다시 걸리면 채운다
     lastSeenAt: at,
     count: parsed.count + 1,
     lastResult,
@@ -573,8 +576,12 @@ export function scrubNeedResults(dir: string, needsDir: string): Scrubbed {
   }
   const quoted = new Set(
     readRecords(dir)
-      .filter((r) => r.result === "found" && r.sources.some((s) => s.quotes.length > 0))
-      .map((r) => topicKey(r.domain, r.topic, r.gap)),
+      .filter((r) => r.result === "found")
+      .flatMap((r) =>
+        r.sources
+          .filter((s) => s.quotes.length > 0)
+          .map((s) => topicKey(r.domain, r.topic, s.gap ?? r.gap)),
+      ),
   );
   for (const n of names) {
     try {
@@ -588,6 +595,35 @@ export function scrubNeedResults(dir: string, needsDir: string): Scrubbed {
     }
   }
   return out;
+}
+
+// ── 지워지거나 잠긴 질문의 글 버리기(동시에 찾기, docs/12 §9-3) ──
+
+/** 이 진행 파일의 조사 기록에서 받은 글과 주제 문구를 비운다. 파일과 시각은 남긴다(하루 몫). */
+export function forgetFindRecords(dir: string, findKey: string): void {
+  for (const r of readRecords(dir).filter((r) => r.findKey === findKey))
+    writeRecord(dir, {
+      ...r,
+      topic: "",
+      queries: [],
+      sources: [],
+      opened: [],
+      result: "error",
+    });
+}
+
+/** 이 질문만 걸린 확보 목록 항목의 주제 문구를 비운다. */
+export function forgetNeedTopic(dir: string, key: string, questionId: number): void {
+  const path = join(dir, `${key}.json`);
+  let need: z.infer<typeof needSchema>;
+  try {
+    need = needSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    return;
+  }
+  const questions = questionsOf(need.questions) ?? [];
+  if (questions.length === 1 && questions[0] === questionId)
+    writeNeed(path, { ...need, topic: "", questions });
 }
 
 // ── 근거 묶음 구역 ──────────────────────────────────────────

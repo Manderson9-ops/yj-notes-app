@@ -44,6 +44,8 @@ export interface PromptQuestion {
   topic?: string | undefined;
   /** 병명 판단·약·결과지 해석을 묻는가(T-K4). 위급이면 쓰지 않는다. */
   scope?: "none" | "part" | "all" | undefined;
+  /** 짧은 답(후속) 프롬프트. */
+  short?: boolean | undefined;
   /** 질문 글에서 결정적으로 계산한 권장 단계(위급이면 없음). */
   suggested?: LevelSuggestion | undefined;
   /** 질문 번호(가족 결과에서 자기 자신을 빼는 데 쓴다). */
@@ -69,6 +71,11 @@ const SCOPE_LINES = {
   all: "이 질문은 병명·약·결과지 해석을 물어요. 그 답은 쓰지 않아요. `levelReason`에 앱에서 정할 수 없는 까닭을, `tryNow` 첫 항목의 `action`에 물어볼 곳을, `say`에 그대로 읽을 물어볼 문장을 써요.",
   part: "병명·약·결과지 해석을 묻는 부분은 답하지 않고 `limits`에 한 줄로 알려요. 나머지는 평소대로 답해요.",
 } as const;
+/** 짧은 답에는 levelReason·tryNow 칸이 없다. */
+const SHORT_SCOPE_LINES = {
+  all: "이 질문은 병명·약·결과지 해석을 물어요. 그 답은 쓰지 않아요. `reply`에 앱에서 정할 수 없는 까닭과 물어볼 곳을, `say`에 그대로 읽을 물어볼 문장을 써요.",
+  part: SCOPE_LINES.part,
+} as const;
 
 export function questionBlock(q: PromptQuestion): string {
   const by = q.askedBy.replace(/[\r\n]+/g, " ").slice(0, 20);
@@ -77,7 +84,9 @@ export function questionBlock(q: PromptQuestion): string {
     `질문자: ${by}`,
     `redFlag: ${q.redFlag ? "예" : "아니오"}`,
     `행동 질문 여부(사전 분류): ${q.isBehavior === undefined ? "알 수 없음" : q.isBehavior ? "예" : "아니오"}`,
-    ...(!q.redFlag && (q.scope === "all" || q.scope === "part") ? [SCOPE_LINES[q.scope]] : []),
+    ...(!q.redFlag && (q.scope === "all" || q.scope === "part")
+      ? [(q.short ? SHORT_SCOPE_LINES : SCOPE_LINES)[q.scope]]
+      : []),
     ...(q.topic ? [`주제(사전 분류): ${q.topic.replace(/[\r\n]+/g, " ").slice(0, 40)}`] : []),
     ...(q.suggested
       ? [

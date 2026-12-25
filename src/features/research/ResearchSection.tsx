@@ -42,7 +42,11 @@ export function ResearchSection({
   // 동시에 찾기(T-K4): 가족 요청이 진행 중이 아니고 요청보다 새것이면 그 상태 줄을 앞세운다
   const own = detail.find;
   const auto = !pending && own && (!req || own.updatedAt > req.createdAt) ? own : null;
-  const items = [...block.found, ...(auto?.links ?? [])];
+  // 같은 주소가 종류만 달리 두 번 올 수 있어 주소를 key 로 쓰지 않는다
+  const items = [
+    ...block.found.map((f) => ({ ...f, key: String(f.id) })),
+    ...(auto?.links ?? []).map((f) => ({ ...f, key: `find:${f.url}` })),
+  ];
   const found = items.length > 0;
   // 상태 한 줄: 찾는 중(집 PC 꺼짐이면 이어서 찾는다는 안내) · 동시에 찾기 · 찾음 · 못 찾음·쉬는 중(서버의 상태 줄) · 요청 없음
   const line = pending
@@ -94,7 +98,7 @@ export function ResearchSection({
       {found && (
         <ul className="ask-list" data-testid="ask-found">
           {items.map((f) => (
-            <li key={f.url}>
+            <li key={f.key}>
               {f.org} · {f.title}{" "}
               <a
                 href={f.url}

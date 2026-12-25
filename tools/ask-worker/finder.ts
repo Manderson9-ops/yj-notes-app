@@ -48,6 +48,7 @@ import type { Logger } from "./logger.ts";
 import { readMirror } from "./research-mirror.ts";
 import {
   localDay,
+  needKey,
   readRecords,
   REPEAT_DAYS,
   researchDomain,
@@ -109,6 +110,10 @@ export interface FinderHost {
   paused: () => boolean;
   /** 로그인 만료·사용량 한도·과부하가 찾기 쪽에서 났다. */
   stop: (kind: ExitKind) => void;
+  /** 찾기 쪽 로그인 만료가 풀리기 전에는 새 건을 시작하지 않는다. */
+  blocked: () => boolean;
+  /** 질문이 지워졌거나 잠겼다: 이 건의 조사 기록과 확보 목록에 남은 글을 버린다. */
+  forget: (job: FindJob) => void;
   note: (
     job: { domain: string; topic: string; questionId: number },
     kind: GapKind,
@@ -146,7 +151,12 @@ const judgeOut = z.object({
 const stops = (k: ExitKind | undefined): k is ExitKind =>
   k === "auth" || k === "usage_limit" || k === "overloaded";
 
-type Sent = { kind: "ok"; status?: string | undefined } | { kind: "closed" } | { kind: "retry" };
+/** closed.gone = 서버에 그 질문이 없거나 잠겼다(404·409). disabled = 두 설정 가운데 하나가 꺼졌다. */
+type Sent =
+  | { kind: "ok"; status?: string | undefined }
+  | { kind: "closed"; gone: boolean }
+  | { kind: "disabled" }
+  | { kind: "retry"; network: boolean };
 
 export interface Finder {
   plan: (p: PlannedAsk) => void;
@@ -163,6 +173,8 @@ export interface Finder {
   release: () => void;
   /** 가족 요청이 없을 때: 밀린 보고 하나, 없으면 미룬 건 하나. */
   idle: (signal: AbortSignal) => Promise<void>;
+  /** 막힘(로그인 만료)이 풀렸다: 줄을 다시 본다. */
+  wake: () => void;
 }
 
 /** await 뒤에 다시 볼 때 쓴다(타입이 앞의 검사 결과를 들고 있지 않게). */
@@ -212,17 +224,18 @@ export function createFinder(host: FinderHost): Finder {
   const send = async (report: FindReport): Promise<Sent> => {
     try {
       const r = await options.report(report);
-      return r.enabled ? { kind: "ok", status: r.status } : { kind: "closed" };
+      return r.enabled ? { kind: "ok", status: r.status } : { kind: "disabled" };
     } catch (e) {
       // 다시 보내도 받지 않을 보고(404·409·422)만 닫는다
       const status = (e as { status?: unknown }).status;
-      return status === 404 || status === 409 || status === 422
-        ? { kind: "closed" }
-        : { kind: "retry" };
+      if (status === 404 || status === 409) return { kind: "closed", gone: true };
+      if (status === 422) return { kind: "closed", gone: false };
+      return { kind: "retry", network: typeof status !== "number" };
     }
   };
 
-  const close = (job: FindJob): void => {
+  const close = (job: FindJob, gone = false): void => {
+    if (gone) host.forget(job); // 주제 문구를 비우기 전에(확보 목록의 열쇠)
     Object.assign(job, { state: "closed", topic: "", outcome: null });
     save(job);
     gists.delete(findKeyOf(job));
@@ -230,15 +243,16 @@ export function createFinder(host: FinderHost): Finder {
   };
 
   /** `reporting` 건 하나를 보낸다. */
-  const flush = async (job: FindJob): Promise<void> => {
-    if (!job.outcome) return;
+  const flush = async (job: FindJob): Promise<Sent | null> => {
+    if (!job.outcome) return null;
     const r = await send(job.outcome);
-    if (r.kind === "closed") close(job);
+    if (r.kind === "closed") close(job, r.gone);
     else if (r.kind === "ok") {
       job.state = "done";
       save(job);
       note(job.outcome.status);
-    } else note("report_retry");
+    } else note("report_retry"); // 꺼져 있어도 결과는 버리지 않는다
+    return r;
   };
 
   const report = async (
@@ -254,9 +268,21 @@ export function createFinder(host: FinderHost): Finder {
   };
 
   const tellDeferred = async (job: FindJob): Promise<void> => {
+    // 판정 전에 미룬 건은 알리지 않는다: 판정이 covered 로 끝나면 화면의 약속을 거둘 길이 없다
+    if (job.gapKinds.length === 0) return;
     const r = await send(body(job, "deferred", job.reason ?? "deferred"));
-    if (r.kind === "closed") close(job);
+    if (r.kind === "closed") close(job, r.gone);
   };
+
+  /** 확보 목록에 이 건의 빈칸을 종류마다 한 번만 적고 열쇠를 돌려준다. */
+  const noteGaps = (job: FindJob, kinds: readonly GapKind[], searching: boolean) =>
+    kinds.map((kind) => {
+      if (job.noted.includes(kind)) return [kind, needKey(job.domain, job.topic, kind)] as const;
+      const need = { domain: job.domain, topic: job.topic, questionId: job.questionId };
+      const key = host.note(need, kind, searching);
+      if (key) job.noted.push(kind);
+      return [kind, key] as const;
+    });
 
   /** 파일을 쓰고 다시 읽어 확인한 뒤에만 「적어 두었다」고 알린다. */
   const defer = async (job: FindJob, reason: string): Promise<void> => {
@@ -271,7 +297,7 @@ export function createFinder(host: FinderHost): Finder {
   };
 
   const aborted = async (job: FindJob, signal: AbortSignal): Promise<void> => {
-    if (signal.reason === "closed") close(job);
+    if (signal.reason === "closed") close(job, true);
     else if (signal.reason === "halt") await defer(job, "usage");
     else {
       job.state = "queued";
@@ -323,8 +349,12 @@ export function createFinder(host: FinderHost): Finder {
   const found = (job: FindJob, sources: FindSource[]): Promise<void> =>
     report(job, "found", job.deferredDay === null ? "ok" : "later", sources);
 
-  const recent = (job: FindJob, record: ResearchRecord): Promise<void> =>
-    report(job, "none", "recent", seenOf(record, job.missing[0] ?? GAP_KINDS[0]));
+  const recent = (job: FindJob, record: ResearchRecord, kinds: GapKind[]): Promise<void> => {
+    noteGaps(job, kinds, false);
+    // 사람이 숨긴 기록은 30일 규칙에는 세되 링크를 보이지 않는다
+    const seen = record.hidden ? [] : seenOf(record, job.missing[0] ?? GAP_KINDS[0]);
+    return report(job, "none", "recent", seen);
+  };
 
   /** 같은 영역에서 30일 안에 받은 주소(새것부터). */
   const receivedUrls = (domain: string): { url: string; title: string }[] => {
@@ -340,14 +370,17 @@ export function createFinder(host: FinderHost): Finder {
 
   const search = async (job: FindJob, kinds: GapKind[], ctrl: AbortController): Promise<void> => {
     job.gapKinds = kinds;
-    if (host.paused()) return defer(job, "usage");
-    if (startedToday(readRecords(host.recordsDir), now()) >= host.dailyMax)
-      return defer(job, "daily_max");
+    job.general = false; // 여기부터는 이 빈칸을 잇는다(다시 켜도 지름길로 바꾸지 않는다)
+    const full = startedToday(readRecords(host.recordsDir), now()) >= host.dailyMax;
+    if (host.paused() || full) {
+      noteGaps(job, kinds, false);
+      return defer(job, host.paused() ? "usage" : "daily_max");
+    }
     job.state = "searching";
     if (!save(job)) return;
     const started = await send(body(job, "searching", "ok"));
-    if (started.kind === "closed") {
-      close(job);
+    if (started.kind === "closed" || started.kind === "disabled") {
+      close(job, started.kind === "closed" && started.gone);
       return;
     }
     if (started.kind === "ok" && started.status !== undefined && started.status !== "searching") {
@@ -356,11 +389,14 @@ export function createFinder(host: FinderHost): Finder {
       return;
     }
     if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
-    const need = { domain: job.domain, topic: job.topic, questionId: job.questionId };
-    const keys = kinds.map((k) => [k, host.note(need, k, true)] as const);
+    const keys = noteGaps(job, kinds, true);
+    save(job);
     const received = receivedUrls(job.domain);
+    // 가는 중인 신호는 다음 보고(끝 상태·deferred)보다 먼저 끝낸다: 순서가 뒤바뀌면 「찾는 중」이 남는다
+    let beating = Promise.resolve();
     const beat = setInterval(() => {
-      void send(body(job, "searching", "ok")).then((r) => {
+      beating = beating.then(async () => {
+        const r = await send(body(job, "searching", "ok"));
         if (r.kind === "closed") ctrl.abort("closed");
       });
     }, host.pingMs);
@@ -380,6 +416,7 @@ export function createFinder(host: FinderHost): Finder {
       );
     } finally {
       clearInterval(beat);
+      await beating;
     }
     const { record, exitKind } = out;
     job.recordIds.push(record.id);
@@ -415,6 +452,11 @@ export function createFinder(host: FinderHost): Finder {
 
   /** 지름길(첫 답의 「일반 권고」)과 판정 뒤 covered 가 겹칠 때: 30일 규칙을 본 뒤 찾는다. */
   const shortcut = async (job: FindJob, ctrl: AbortController): Promise<void> => {
+    if (job.domain === "other" && job.topic === "") {
+      job.state = "covered";
+      save(job);
+      return;
+    }
     const kinds: GapKind[] = [GAP_KINDS[0]];
     job.gapKinds = kinds;
     const done = sameTopicDone(
@@ -422,7 +464,7 @@ export function createFinder(host: FinderHost): Finder {
       { domain: job.domain, topic: job.topic, kinds },
       now(),
     );
-    return done ? recent(job, done) : search(job, kinds, ctrl);
+    return done ? recent(job, done, kinds) : search(job, kinds, ctrl);
   };
 
   const judge = async (job: FindJob, ctrl: AbortController): Promise<void> => {
@@ -513,12 +555,13 @@ export function createFinder(host: FinderHost): Finder {
         note("covered");
         return;
       case "found":
+        for (const [, key] of noteGaps(job, d.missing, false)) host.result(key, "found");
         return found(
           job,
           d.decision.sources.slice(0, FIND_USABLE_MAX).map((f, i) => usableOf(f, f.gapKind, i)),
         );
       case "none":
-        return recent(job, d.decision.record);
+        return recent(job, d.decision.record, d.missing);
       case "search":
         return search(job, d.decision.kinds, ctrl);
     }
@@ -535,7 +578,7 @@ export function createFinder(host: FinderHost): Finder {
   };
 
   const kick = (): void => {
-    if (closed || held || running) return;
+    if (closed || held || running || host.blocked()) return;
     const job = listFinds(dir).find((j) => j.state === "queued" && !stuck.has(findKeyOf(j)));
     if (!job) return;
     const ctrl = new AbortController();
@@ -563,10 +606,13 @@ export function createFinder(host: FinderHost): Finder {
     pruneFinds(dir, now());
     for (const job of listFinds(dir).filter((j) => j.state === "deferred")) {
       if (closed) return;
-      if (expired(job)) {
+      if (!expired(job)) await tellDeferred(job);
+      else if (job.gapKinds.length === 0)
+        close(job); // 알린 적이 없다
+      else {
         job.topic = "";
         await report(job, "failed", "expired");
-      } else await tellDeferred(job);
+      }
     }
   };
 
@@ -596,6 +642,7 @@ export function createFinder(host: FinderHost): Finder {
         notDirect: [],
         missing: [],
         gapKinds: [],
+        noted: [],
         general: false,
         reason: null,
         tries: 0,
@@ -615,10 +662,11 @@ export function createFinder(host: FinderHost): Finder {
       const key = findKeyOf(o);
       const job = live && findKeyOf(live.job) === key ? live.job : readFind(dir, key);
       if (!job) return;
-      if (job.state === "queued" || job.state === "judging") {
+      const unjudged = job.state === "deferred" && job.gapKinds.length === 0;
+      if (job.state === "queued" || job.state === "judging" || unjudged) {
         job.general = true;
         save(job);
-      } else if (job.state === "covered") {
+      } else if (job.state === "covered" && !(job.domain === "other" && job.topic === "")) {
         Object.assign(job, { general: true, gapKinds: [GAP_KINDS[0]], state: "queued" });
         job.missing = [];
         save(job);
@@ -673,10 +721,13 @@ export function createFinder(host: FinderHost): Finder {
       await boot;
       if (signal.aborted || closed) return;
       if (sweptDay !== localDay(now())) await sweep();
-      const reporting = listFinds(dir).find((j) => j.state === "reporting");
-      if (reporting) {
-        await flush(reporting);
-        return;
+      // 받지 않는 건 하나가 뒤를 막지 않게 다음 건으로 넘어간다. 30일이 지난 건은 그만 보낸다
+      for (const job of listFinds(dir).filter((j) => j.state === "reporting")) {
+        if (isCut(signal)) return;
+        const r = await flush(job);
+        if (r?.kind === "ok" || r?.kind === "closed") return;
+        if (expired(job)) close(job);
+        else if (r?.kind === "retry" && r.network) break; // 연결이 끊겼으면 다음 건도 같다
       }
       const at = now();
       if (at.getHours() < options.deferHour || host.paused()) return;
@@ -688,6 +739,7 @@ export function createFinder(host: FinderHost): Finder {
       next.state = "queued";
       save(next); // 줄은 release() 가 깨운다
     },
+    wake: kick,
   };
 }
 

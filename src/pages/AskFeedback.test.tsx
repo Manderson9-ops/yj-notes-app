@@ -155,7 +155,7 @@ describe("표 (aria-pressed 토글)", () => {
     await waitFor(() => {
       expect(upBtn()).toHaveAttribute("aria-pressed", "true");
     });
-    expect(puts()).toEqual([{ by: "아빠", helpful: true }]);
+    expect(puts()).toEqual([{ by: "아빠", helpful: true, version: 1 }]);
     const live = screen.getByTestId("ask-vote-live");
     expect(live).toHaveAttribute("aria-live", "polite");
     expect(live).toHaveTextContent("반영했어요. 다음 답변에 참고해요.");
@@ -193,7 +193,7 @@ describe("표 (aria-pressed 토글)", () => {
       expect(downBtn()).toHaveAttribute("aria-pressed", "true");
     });
     expect(upBtn()).toHaveAttribute("aria-pressed", "false");
-    expect(puts()).toEqual([{ by: "아빠", helpful: false }]);
+    expect(puts()).toEqual([{ by: "아빠", helpful: false, version: 1 }]);
   });
 
   it("「가족 의견: 엄마 👍 · 할머니 👎」 + 내 표 표시, 글로도 읽힌다", async () => {
@@ -338,6 +338,7 @@ describe("이유 고르기 (라디오 그룹)", () => {
       by: "아빠",
       helpful: false,
       reason: "이미 해 봤어요 · 간식도 줄여 봤어요",
+      version: 1,
     });
     expect(calls.find((c) => c.path === "/ask/7/reask")?.body).toEqual({
       by: "아빠",
@@ -390,7 +391,9 @@ describe("이유 고르기 (라디오 그룹)", () => {
     await userEvent.click(await screen.findByRole("radio", { name: "너무 일반적이에요" }));
     await userEvent.click(screen.getByRole("button", { name: "다시 답변 없이 이유만 저장" }));
     await waitFor(() => {
-      expect(puts()).toEqual([{ by: "아빠", helpful: false, reason: "너무 일반적이에요" }]);
+      expect(puts()).toEqual([
+        { by: "아빠", helpful: false, reason: "너무 일반적이에요", version: 1 },
+      ]);
     });
     expect(calls.some((c) => c.path === "/ask/7/reask")).toBe(false);
     expect(screen.getByTestId("ask-vote-live")).toHaveTextContent("반영했어요");
