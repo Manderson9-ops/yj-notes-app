@@ -97,6 +97,15 @@
 
 세션 API(가족). 정본: `server/routes/ask.ts`, 입력·답변 스키마 `shared/ask-schema.ts`, 화면용 응답 스키마 `src/lib/ask/api.ts`.
 
+**부모 위기 안내(T-K1, `11` §3-12)** 가 아래 응답·거절에 더하는 것:
+
+- `GET /ask/:id` 에 `crisis: CrisisKind[] | null` 과 `crisisOnly: boolean` 을 더한다. 지금 답이 있으면 `answer.crisis ?? null`, 없으면(기다리는 중·실패·못 읽음) 질문 글의 낱말 판정. `turns[].crisis` 도 같다(짧은 답이 있으면 `reply.crisis`, 없으면 후속 글의 판정). `crisisOnly` 는 첫 종류가 `unclear` 가 아니고 질문·위급 턴에서 걸린 위급 규칙이 17·18뿐일 때 참이다.
+- `kind="crisis"` 답의 `level` 은 목록·상세·이력에서 숨긴다(`not_behavior` 와 같다).
+- 위기 낱말이 있는 글(질문·후속·다시 답변 자유 글)은 위급이 아니어도 레이트리밋을 받지 않는다. 진행 중 턴·한도 잠금은 그대로다.
+- `POST /ask/:id/research`: 지금 답에 `crisis` 가 있으면 `422` + `code:"crisis"`. `research` 는 `null`.
+- `POST /ask/:id/reask` 의 `choice` 에 `「양육 질문으로 답 받기」`(자유 글 없음)를 더한다. 지금 답이 `kind="crisis"` 일 때만 받고 아니면 `409 not_crisis`. 위급 잠금이면 `422 redflag_level`.
+- `GET /worker/ask/history` 는 `crisis` 가 있는 답을 넣지 않는다.
+
 | 메서드 | 경로 | 요청/응답 |
 |---|---|---|
 | POST | `/ask` | `{body(1~1000자), askedBy(1~12자)}` → `201 {id, status:"pending", redFlag, instant:{notes:[{date,snippet,id}], docs:[{slug,title}]}}`. instant = 알림장 본문·자료 제목/요약의 `LIKE` 검색(각 최대 5, AI 없음). `redFlag` 는 결정적 키워드 검사. 같은 질문자가 10분 안 10건(질문과 후속 턴을 합쳐 센다)을 넘기면 `429 too_many` — 위급 글은 이 한도를 건너뛴다(위급 판정이 먼저). 위급이면 `red_lock=1` 로 저장. `422` 검증 오류 |
