@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createClient, type ResearchClient } from "./client.ts";
+import { createClient, type FindClient, type ResearchClient } from "./client.ts";
+import { FIND_DIR } from "./find-store.ts";
 import { buildDigest, DIGEST_FILE, writeDigest } from "./digest.ts";
 import { createHistoryCache } from "./family.ts";
 import { parseHistory, parseReask } from "./inject.ts";
@@ -30,6 +31,7 @@ import {
   type ResearchDeps,
   type Researcher,
 } from "./research.ts";
+import type { FindOptions } from "./finder.ts";
 import { parseAllowlist, type HttpFetch } from "./research-fetch.ts";
 import {
   buildResearchSection,
@@ -50,7 +52,7 @@ import { createLogger, pruneLogs } from "./logger.ts";
 import { acquireLock, EXIT_ALREADY_RUNNING, releaseIfOwn } from "./lock.ts";
 import { loadEmergencyMd } from "./emergency.ts";
 import { expandQuery } from "./expand.ts";
-import { buildPack } from "./pack.ts";
+import { buildPack, readKnowledge } from "./pack.ts";
 import { answerFollowup, cardQuestion } from "./followup.ts";
 import { answerQuestion, type PipelineDeps, type ResearchSectionQuery } from "./pipeline.ts";
 import {
@@ -58,6 +60,7 @@ import {
   FOLLOWUP_REVIEW_PROMPT_FILE,
   FOLLOWUP_SCHEMA_FILE,
   FOLLOWUP_SYSTEM_PROMPT_FILE,
+  FIND_JUDGE_PROMPT_FILE,
   PROBE_PROMPT_FILE,
   RESEARCH_JUDGE_PROMPT_FILE,
   RESEARCH_PICK_PROMPT_FILE,
@@ -153,6 +156,11 @@ export function makeResearcher(
     retryMs?: number;
     /** 시험용(가짜 claude). 없으면 cfg.claudeBin 으로 만든다. */
     runClaude?: ClaudeRunner;
+    /** 동시에 찾기(T-K4)의 서버 보고. 있고 `ASK_RESEARCH_PARALLEL=1` 일 때만 켠다. */
+    find?: FindClient;
+    /** 시험용 지식 보기 읽기. */
+    knowledge?: FindOptions["knowledge"];
+    now?: () => Date;
   },
 ): Researcher | undefined {
   if (!cfg.research) return undefined;
@@ -194,7 +202,34 @@ export function makeResearcher(
     search,
     searchSystemPrompt(readFileSync(RESEARCH_SEARCH_PROMPT_FILE, "utf8"), allow),
   );
+  let find: FindOptions | undefined;
+  if (o.find && cfg.researchUse && cfg.researchParallel) {
+    const findDir = join(cfg.home, FIND_DIR);
+    const report = o.find;
+    if (!researchDirAllowed(findDir, cfg.dataDir)) off("bad_find_path");
+    else
+      find = {
+        dir: findDir,
+        report: (body, signal) => report.findReport(body, signal),
+        knowledge:
+          o.knowledge ??
+          ((domains, signal) =>
+            readKnowledge(
+              {
+                pythonBin: cfg.pythonBin,
+                dataDir: cfg.dataDir,
+                cacheDir: join(cfg.home, "cache"),
+              },
+              domains,
+              signal,
+            )),
+        judgePrompt: FIND_JUDGE_PROMPT_FILE,
+        deferHour: cfg.researchDeferHour ?? 22,
+      };
+  }
   return createResearcher({
+    ...(find ? { find } : {}),
+    ...(o.now ? { now: o.now } : {}),
     dir,
     digestPath: join(cfg.home, RESEARCH_DIGEST_FILE),
     allow,
@@ -450,6 +485,7 @@ export async function main(args: string[]): Promise<number> {
           log,
           ping: () => client.ping(),
           client,
+          find: client,
           ...(pipe.expand ? { expand: pipe.expand } : {}),
           mirrorPath,
         });

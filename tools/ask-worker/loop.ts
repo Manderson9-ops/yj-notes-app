@@ -14,7 +14,9 @@ import { ClaudeError, type Probe } from "./claude.ts";
 import type { Logger } from "./logger.ts";
 import type { CheckIssue } from "./checks.ts";
 import { PackError } from "./pack.ts";
-import type { FollowupResult } from "./followup.ts";
+import { adaptPlan } from "./find-plan.ts";
+import { parentingAsked, type FollowupResult } from "./followup.ts";
+import { GENERAL_BASIS } from "../../shared/ask-schema.ts";
 import { PipelineError, type PipelineHooks, type PipelineResult } from "./pipeline.ts";
 import type { Researcher } from "./research.ts";
 
@@ -147,6 +149,22 @@ export async function handleOne(
         onStage: (stage, ms) => {
           log("stage", { id: q.id, stage, ms });
         },
+        ...(deps.research?.parallel
+          ? {
+              onPlanned: ({ expansion, pack }) => {
+                deps.research?.plan?.(
+                  adaptPlan({
+                    questionId: q.id,
+                    turnId: 0,
+                    redFlag: q.redFlag,
+                    expansion,
+                    pack,
+                    body: q.body,
+                  }),
+                );
+              },
+            }
+          : {}),
         // 결정적 검사 지적은 범주 이름만 기록한다(문장·질문·답은 남기지 않는다).
         onCheckIssues: (stage, issues) => {
           if (issues.length > 0) {
@@ -184,13 +202,23 @@ export async function handleOne(
     const sensitive = result.answer.crisis !== undefined;
     if (!sensitive) {
       try {
-        deps.research?.offer({
-          redFlag: q.redFlag,
-          questionId: q.id,
-          answer: result.answer,
-          expansion: result.expansion,
-          dbRows: result.dbRows,
-        });
+        if (deps.research?.parallel) {
+          const a = result.answer;
+          deps.research.answered?.({
+            questionId: q.id,
+            turnId: 0,
+            general:
+              a.kind === "behavior" &&
+              (a.evidence.length === 0 || a.tryNow.some((t) => t.basis.trim() === GENERAL_BASIS)),
+          });
+        } else
+          deps.research?.offer({
+            redFlag: q.redFlag,
+            questionId: q.id,
+            answer: result.answer,
+            expansion: result.expansion,
+            dbRows: result.dbRows,
+          });
       } catch {
         log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
       }
@@ -201,6 +229,7 @@ export async function handleOne(
     // 실패 종류(usage_limit·auth·overloaded·other)만 남긴다. stderr·질문은 남기지 않는다.
     const exitKind = e instanceof ClaudeError ? e.exitKind : undefined;
     authFailed = !signal.aborted && exitKind === "auth";
+    if (exitKind === "usage_limit" || exitKind === "overloaded") deps.research?.halt?.();
     log("failed", { id: q.id, code, ms: Date.now() - started, exitKind });
     try {
       await client.fail(q.id, code);
@@ -316,6 +345,24 @@ async function handleTurn(
     }
   };
   const hooks: TurnHooks = {
+    ...(deps.research?.parallel && stage === "reply"
+      ? {
+          onPlanned: ({ expansion, pack }) => {
+            deps.research?.plan?.(
+              adaptPlan({
+                questionId: c.thread.question.id,
+                turnId,
+                redFlag: c.turn.redFlag || c.redLock,
+                expansion,
+                pack,
+                body: c.turn.body,
+                parentingAsked: parentingAsked(c),
+                crisisCard: c.thread.card?.kind === "crisis",
+              }),
+            );
+          },
+        }
+      : {}),
     onAnswering: () => step("answering"),
     onReviewing: () => step("reviewing"),
     onStage: (s, ms) => {
@@ -372,13 +419,16 @@ async function handleTurn(
       const sensitive = r.reply.crisis !== undefined || c.thread.card?.crisis !== undefined;
       if (!sensitive) {
         try {
-          deps.research?.offerReply({
-            redFlag: c.turn.redFlag || c.redLock,
-            questionId: c.thread.question.id,
-            limits: r.reply.limits ?? "",
-            expansion: r.expansion,
-            dbRows: r.dbRows,
-          });
+          if (deps.research?.parallel)
+            deps.research.answered?.({ questionId: c.thread.question.id, turnId, general: false });
+          else
+            deps.research?.offerReply({
+              redFlag: c.turn.redFlag || c.redLock,
+              questionId: c.thread.question.id,
+              limits: r.reply.limits ?? "",
+              expansion: r.expansion,
+              dbRows: r.dbRows,
+            });
         } catch {
           log("research_off", { code: "offer_error" }); // 이미 게시한 답을 실패로 만들지 않는다
         }
@@ -409,6 +459,7 @@ async function handleTurn(
       netError = e instanceof NetworkError;
       const exitKind = e instanceof ClaudeError ? e.exitKind : undefined;
       authFailed = !signal.aborted && exitKind === "auth";
+      if (exitKind === "usage_limit" || exitKind === "overloaded") deps.research?.halt?.();
       log("turn_failed", {
         turnId,
         stage,
@@ -472,6 +523,7 @@ export async function runLoop(deps: LoopDeps, signal: AbortSignal): Promise<void
   let errors = 0;
   deps.log("loop_start", { pollMs: deps.pollMs });
   if (deps.probe) await startProbe(deps, deps.probe, signal);
+  deps.research?.resume?.();
   while (!signal.aborted) {
     const r = await handleOne(deps, signal);
     if (r.authFailed && deps.probe) {
@@ -490,5 +542,6 @@ export async function runLoop(deps: LoopDeps, signal: AbortSignal): Promise<void
     if (research?.authFailed && deps.probe) await authPause(deps, deps.probe, signal);
     else if (!research?.ran) await deps.sleep(deps.pollMs, signal);
   }
+  await deps.research?.close?.(); // 잠금이 풀리기 전에 진행 파일을 다 쓴다
   deps.log("loop_stop");
 }

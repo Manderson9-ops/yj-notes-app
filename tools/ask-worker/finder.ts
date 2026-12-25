@@ -1,0 +1,708 @@
+// 동시에 찾기의 찾기 줄(T-K4, docs/11 §3-10, docs/12 §9-3). 줄은 하나이고 답 쓰기와 동시에 돈다.
+// 로그에는 걸음과 코드만 남긴다(질문 글·요지·주제 문구·주소 없음).
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { hostAllowed } from "../../shared/research-hosts.ts";
+import {
+  domainSchema,
+  FIND_PLACES_MAX,
+  FIND_SOURCES_MAX,
+  FIND_USABLE_MAX,
+  GAP_KINDS,
+  RESEARCH_QUOTES_MAX,
+  RESEARCH_URL_MAX,
+  type ApprovedItem,
+  type FindReport,
+  type FindSource,
+  type FindStatus,
+  type GapKind,
+} from "../../shared/research-schema.ts";
+import { ClaudeError, type ClaudeRunner, type ExitKind } from "./claude.ts";
+import {
+  adaptRow,
+  countRows,
+  decide,
+  foundRows,
+  gistOf,
+  judgeLines,
+  route,
+  sameTopicDone,
+  searchTopic,
+  wantsFind,
+  type FoundRow,
+  type KnowledgeRow,
+  type PlannedAsk,
+  type Verdict,
+} from "./find-plan.ts";
+import {
+  findKeyOf,
+  FIND_KEEP_DAYS,
+  listFinds,
+  pruneFinds,
+  readFind,
+  takeJudge,
+  writeFind,
+  type FindJob,
+} from "./find-store.ts";
+import type { Logger } from "./logger.ts";
+import { readMirror } from "./research-mirror.ts";
+import {
+  localDay,
+  readRecords,
+  REPEAT_DAYS,
+  researchDomain,
+  startedToday,
+  writeRecord,
+  type NeedResult,
+  type ResearchRecord,
+  type ResearchSource,
+} from "./research-store.ts";
+import { cleanWeb } from "./research-text.ts";
+
+export const FIND_MAX_TRIES = 3;
+export const FIND_REVISIT_MAX = 2;
+
+/** 서버가 돌려주는 것. */
+export interface FindResponse {
+  enabled: boolean;
+  status?: string | undefined;
+}
+
+/** 켤 때만 넘기는 값(`ASK_RESEARCH_PARALLEL=1`). */
+export interface FindOptions {
+  dir: string;
+  report: (body: FindReport, signal?: AbortSignal) => Promise<FindResponse>;
+  /** 지식 보기 줄(`context.py --knowledge`). 실패하면 빈 배열로 본다. */
+  knowledge: (domains: readonly string[], signal: AbortSignal) => Promise<readonly unknown[]>;
+  judgePrompt: string;
+  deferHour: number;
+}
+
+export interface FindSearchJob {
+  domain: string;
+  topic: string;
+  kind: GapKind;
+  kinds: GapKind[];
+  revisit: { url: string; title: string }[];
+  exclude: string[];
+  findKey: string;
+}
+
+export interface FinderHost {
+  options: FindOptions;
+  recordsDir: string;
+  runClaude: ClaudeRunner;
+  model: string;
+  judgeTimeoutMs: number;
+  judgeDailyMax: number;
+  dailyMax: number;
+  pingMs: number;
+  mirrorPath?: string | undefined;
+  allowHosts: readonly string[];
+  denylist: () => string[] | null;
+  log: Logger;
+  now: () => Date;
+  run: (
+    job: FindSearchJob,
+    signal: AbortSignal,
+  ) => Promise<{ record: ResearchRecord; exitKind?: ExitKind | undefined }>;
+  paused: () => boolean;
+  /** 로그인 만료·사용량 한도·과부하가 찾기 쪽에서 났다. */
+  stop: (kind: ExitKind) => void;
+  note: (
+    job: { domain: string; topic: string; questionId: number },
+    kind: GapKind,
+    search: boolean,
+  ) => string | null;
+  result: (key: string | null, last: NeedResult) => void;
+}
+
+const JUDGE_SCHEMA = JSON.stringify({
+  type: "object",
+  additionalProperties: false,
+  required: ["asks", "topic"],
+  properties: {
+    asks: {
+      type: "array",
+      maxItems: 6,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["kind", "direct"],
+        properties: {
+          kind: { type: "string", enum: [...GAP_KINDS] },
+          direct: { type: "array", maxItems: 40, items: { type: "string" } },
+        },
+      },
+    },
+    topic: { type: "string", maxLength: 40 },
+  },
+});
+const judgeOut = z.object({
+  asks: z.array(z.object({ kind: z.enum(GAP_KINDS), direct: z.array(z.string()) })),
+  topic: z.string(),
+});
+
+const stops = (k: ExitKind | undefined): k is ExitKind =>
+  k === "auth" || k === "usage_limit" || k === "overloaded";
+
+type Sent = { kind: "ok"; status?: string | undefined } | { kind: "closed" } | { kind: "retry" };
+
+export interface Finder {
+  plan: (p: PlannedAsk) => void;
+  answered: (o: { questionId: number; turnId: number; general: boolean }) => void;
+  /** 지금 도는 일을 끊고 줄에 선 건을 미룬다(그날 쉼은 호출한 쪽이 먼저 정한다). */
+  halt: () => void;
+  resume: () => void;
+  close: () => Promise<void>;
+  busy: () => boolean;
+  /** 지금 도는 일이 끝날 때까지(시험·종료). */
+  settled: () => Promise<void>;
+  /** `runOne` 이 도는 동안은 줄을 시작하지 않는다. */
+  hold: () => void;
+  release: () => void;
+  /** 가족 요청이 없을 때: 밀린 보고 하나, 없으면 미룬 건 하나. */
+  idle: (signal: AbortSignal) => Promise<void>;
+}
+
+export function createFinder(host: FinderHost): Finder {
+  const { options, log, now } = host;
+  const dir = options.dir;
+  let closed = false;
+  let held = false;
+  let live: { job: FindJob; ctrl: AbortController } | null = null;
+  let running: Promise<void> | null = null;
+  let boot: Promise<void> = Promise.resolve();
+  let sweptDay = "";
+  /** 파일을 못 써 같은 상태로 남은 건(되풀이를 막는다). */
+  const stuck = new Set<string>();
+  const gists = new Map<string, string>();
+  const note = (code: string): void => {
+    log("research_step", { step: "find", code });
+  };
+
+  const save = (job: FindJob): boolean => {
+    const ok = writeFind(dir, job, now());
+    if (!ok) {
+      stuck.add(findKeyOf(job));
+      log("research_off", { code: "find_store" });
+    }
+    return ok;
+  };
+
+  const body = (
+    job: FindJob,
+    status: FindStatus,
+    code: string,
+    sources: FindSource[] = [],
+  ): FindReport => ({
+    questionId: job.questionId,
+    turnId: job.turnId,
+    status,
+    code,
+    domain: job.domain,
+    missing: job.missing.slice(0, 6),
+    places: status === "none" ? host.allowHosts.filter(hostAllowed).slice(0, FIND_PLACES_MAX) : [],
+    sources,
+  });
+
+  const send = async (report: FindReport): Promise<Sent> => {
+    try {
+      const r = await options.report(report);
+      return r.enabled ? { kind: "ok", status: r.status } : { kind: "closed" };
+    } catch (e) {
+      // 다시 보내도 받지 않을 보고(404·409·422)만 닫는다
+      const status = (e as { status?: unknown }).status;
+      return status === 404 || status === 409 || status === 422
+        ? { kind: "closed" }
+        : { kind: "retry" };
+    }
+  };
+
+  const close = (job: FindJob): void => {
+    Object.assign(job, { state: "closed", topic: "", outcome: null });
+    save(job);
+    gists.delete(findKeyOf(job));
+    note("closed");
+  };
+
+  /** `reporting` 건 하나를 보낸다. */
+  const flush = async (job: FindJob): Promise<void> => {
+    if (!job.outcome) return;
+    const r = await send(job.outcome);
+    if (r.kind === "closed") close(job);
+    else if (r.kind === "ok") {
+      job.state = "done";
+      save(job);
+      note(job.outcome.status);
+    } else note("report_retry");
+  };
+
+  const report = async (
+    job: FindJob,
+    status: FindStatus,
+    code: string,
+    sources: FindSource[] = [],
+  ): Promise<void> => {
+    job.outcome = body(job, status, code, sources);
+    job.state = "reporting";
+    save(job);
+    await flush(job);
+  };
+
+  const tellDeferred = async (job: FindJob): Promise<void> => {
+    const r = await send(body(job, "deferred", job.reason ?? "deferred"));
+    if (r.kind === "closed") close(job);
+  };
+
+  /** 파일을 쓰고 다시 읽어 확인한 뒤에만 「적어 두었다」고 알린다. */
+  const defer = async (job: FindJob, reason: string): Promise<void> => {
+    Object.assign(job, { state: "deferred", reason, deferredDay: localDay(now()) });
+    const ok = save(job) && readFind(dir, findKeyOf(job))?.state === "deferred";
+    if (!ok) {
+      await report(job, "failed", "store");
+      return;
+    }
+    note("deferred");
+    await tellDeferred(job);
+  };
+
+  const aborted = async (job: FindJob, signal: AbortSignal): Promise<void> => {
+    if (signal.reason === "closed") close(job);
+    else if (signal.reason === "halt") await defer(job, "usage");
+    else {
+      job.state = "queued";
+      save(job);
+    }
+  };
+
+  const usableOf = (s: ResearchSource | FoundRow, gapKind: GapKind, n: number): FindSource => {
+    const summary =
+      "summaryReview" in s ? (s.summaryReview === "pass" ? s.summary : null) : s.summary;
+    return {
+      kind: "usable",
+      url: s.url,
+      title: cleanWeb(s.title, 400) || `안내문 ${String(n + 1)}`,
+      org: cleanWeb(s.org, 200) || new URL(s.url).hostname,
+      gapKind,
+      quotes:
+        s.useClass === "다"
+          ? []
+          : s.quotes.slice(0, RESEARCH_QUOTES_MAX).map((x) => x.slice(0, 1000)),
+      summary: s.useClass === "나" || s.useClass === "다" ? null : (summary?.slice(0, 300) ?? null),
+      ...(s.useClass ? { useClass: s.useClass } : {}),
+      fetchedAt: s.fetchedAt.slice(0, 40),
+    };
+  };
+
+  /** 열어 본 글의 링크(글 내용 없음). */
+  const seenOf = (record: ResearchRecord, gapKind: GapKind): FindSource[] => {
+    const urls = new Set<string>();
+    return [...record.sources, ...(record.opened ?? [])]
+      .filter((s) => {
+        if (s.url.length > RESEARCH_URL_MAX || urls.has(s.url)) return false;
+        urls.add(s.url);
+        return true;
+      })
+      .slice(0, FIND_SOURCES_MAX)
+      .map((s, i) => ({
+        kind: "seen" as const,
+        url: s.url,
+        title: cleanWeb(s.title, 400) || `안내문 ${String(i + 1)}`,
+        org: cleanWeb(s.org, 200) || new URL(s.url).hostname,
+        gapKind,
+        quotes: [],
+        summary: null,
+        fetchedAt: record.createdAt.slice(0, 40),
+      }));
+  };
+
+  const found = (job: FindJob, sources: FindSource[]): Promise<void> =>
+    report(job, "found", job.deferredDay === null ? "ok" : "later", sources);
+
+  const recent = (job: FindJob, record: ResearchRecord): Promise<void> =>
+    report(job, "none", "recent", seenOf(record, job.missing[0] ?? GAP_KINDS[0]));
+
+  /** 같은 영역에서 30일 안에 받은 주소(새것부터). */
+  const receivedUrls = (domain: string): { url: string; title: string }[] => {
+    const since = now().getTime() - REPEAT_DAYS * 86_400_000;
+    const urls = new Map<string, string>();
+    for (const r of readRecords(host.recordsDir)
+      .filter((r) => !r.hidden && r.domain === domain && Date.parse(r.createdAt) >= since)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+      for (const s of [...r.sources, ...(r.opened ?? [])])
+        if (!urls.has(s.url)) urls.set(s.url, s.title);
+    return [...urls].map(([url, title]) => ({ url, title }));
+  };
+
+  const search = async (job: FindJob, kinds: GapKind[], ctrl: AbortController): Promise<void> => {
+    job.gapKinds = kinds;
+    if (host.paused()) return defer(job, "usage");
+    if (startedToday(readRecords(host.recordsDir), now()) >= host.dailyMax)
+      return defer(job, "daily_max");
+    job.state = "searching";
+    if (!save(job)) return;
+    const started = await send(body(job, "searching", "ok"));
+    if (started.kind === "closed") {
+      close(job);
+      return;
+    }
+    if (started.kind === "ok" && started.status !== undefined && started.status !== "searching") {
+      job.state = "done";
+      save(job);
+      return;
+    }
+    if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+    const need = { domain: job.domain, topic: job.topic, questionId: job.questionId };
+    const keys = kinds.map((k) => [k, host.note(need, k, true)] as const);
+    const received = receivedUrls(job.domain);
+    const beat = setInterval(() => {
+      void send(body(job, "searching", "ok")).then((r) => {
+        if (r.kind === "closed") ctrl.abort("closed");
+      });
+    }, host.pingMs);
+    let out: Awaited<ReturnType<FinderHost["run"]>>;
+    try {
+      out = await host.run(
+        {
+          domain: job.domain,
+          topic: job.topic,
+          kind: kinds[0] ?? GAP_KINDS[0],
+          kinds,
+          revisit: received.slice(0, FIND_REVISIT_MAX),
+          exclude: received.map((r) => r.url),
+          findKey: findKeyOf(job),
+        },
+        ctrl.signal,
+      );
+    } finally {
+      clearInterval(beat);
+    }
+    const { record, exitKind } = out;
+    job.recordIds.push(record.id);
+    const usable = record.sources.filter(
+      (s) => (s.quotes.length > 0 || s.useClass === "다") && s.url.length <= RESEARCH_URL_MAX,
+    );
+    // 확보 목록: 그 종류에 인용이 있는 출처가 있을 때만 found, 링크뿐이면 empty
+    for (const [kind, key] of keys) {
+      const quoted = record.sources.some(
+        (s) => (s.gap ?? kinds[0]) === kind && s.quotes.length > 0,
+      );
+      const last = record.result === "running" ? "error" : record.result;
+      host.result(key, quoted ? "found" : last === "found" ? "empty" : last);
+    }
+    if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+    if (stops(exitKind)) {
+      host.stop(exitKind);
+      return defer(job, exitKind === "auth" ? "auth" : "usage");
+    }
+    if (usable.length > 0)
+      return found(
+        job,
+        usable
+          .slice(0, FIND_USABLE_MAX)
+          .map((s, i) =>
+            usableOf(s, (s.gap as GapKind | undefined) ?? kinds[0] ?? GAP_KINDS[0], i),
+          ),
+      );
+    if (record.result === "empty")
+      return report(job, "none", "ok", seenOf(record, kinds[0] ?? GAP_KINDS[0]));
+    return report(job, "failed", record.result === "timeout" ? "timeout" : "error");
+  };
+
+  /** 지름길(첫 답의 「일반 권고」)과 판정 뒤 covered 가 겹칠 때: 30일 규칙을 본 뒤 찾는다. */
+  const shortcut = async (job: FindJob, ctrl: AbortController): Promise<void> => {
+    const kinds: GapKind[] = [GAP_KINDS[0]];
+    job.gapKinds = kinds;
+    const done = sameTopicDone(
+      readRecords(host.recordsDir),
+      { domain: job.domain, topic: job.topic, kinds },
+      now(),
+    );
+    return done ? recent(job, done) : search(job, kinds, ctrl);
+  };
+
+  const judge = async (job: FindJob, ctrl: AbortController): Promise<void> => {
+    let raw: readonly unknown[] = [];
+    try {
+      raw = await options.knowledge([job.domain], ctrl.signal);
+    } catch {
+      raw = []; // 0줄이면 더 찾게 될 뿐이다
+    }
+    if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+    const all = raw.flatMap((r) => adaptRow(r) ?? []);
+    const rows: Partial<Record<GapKind, KnowledgeRow[]>> = {};
+    for (const a of job.asks) {
+      rows[a] = countRows(all, a, job.domain, job.ageMonths, job.milestoneRefs);
+      job.rows[a] = rows[a].length;
+    }
+    const records = readRecords(host.recordsDir);
+    let mirror: readonly ApprovedItem[] = [];
+    if (host.mirrorPath) mirror = readMirror(host.mirrorPath);
+    const foundList = foundRows(
+      records,
+      mirror,
+      { domain: job.domain, topic: job.topic, asks: job.asks },
+      now(),
+    );
+    const base = { domain: job.domain, asks: job.asks, rows, found: foundList };
+    if (route({ ...base, topic: job.topic }) === "search") {
+      job.missing = [...job.asks];
+      return search(job, [...job.asks], ctrl);
+    }
+    job.state = "judging";
+    if (!save(job)) return;
+    const { lines, ids } = judgeLines(rows, foundList);
+    const gist = gists.get(findKeyOf(job)) ?? "";
+    let verdict: z.infer<typeof judgeOut> | null = null;
+    if (takeJudge(dir, host.judgeDailyMax, now())) {
+      const prompt = [
+        `주제 영역: ${job.domain}`,
+        job.topic !== "" ? `주제: ${job.topic}` : `질문 요지: ${gist}`,
+        "묻는 것:",
+        ...job.asks.map((a) => `- ${a}`),
+        "자료 줄:",
+        ...(lines.length > 0 ? lines : ["(없음)"]),
+      ].join("\n");
+      try {
+        const r = await host.runClaude(
+          {
+            model: host.model,
+            prompt,
+            systemPromptFile: options.judgePrompt,
+            schemaJson: JUDGE_SCHEMA,
+          },
+          AbortSignal.any([ctrl.signal, AbortSignal.timeout(host.judgeTimeoutMs)]),
+        );
+        const parsed = judgeOut.safeParse(r.output);
+        if (parsed.success) verdict = parsed.data;
+      } catch (e) {
+        if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+        const kind = e instanceof ClaudeError ? e.exitKind : undefined;
+        if (stops(kind)) {
+          host.stop(kind);
+          return defer(job, kind === "auth" ? "auth" : "usage");
+        }
+      }
+      if (ctrl.signal.aborted) return aborted(job, ctrl.signal);
+    }
+    note(verdict ? "judged" : "judge_off");
+    if (job.topic === "" && verdict) job.topic = searchTopic(verdict.topic, host.denylist());
+    if (job.domain === "other" && job.topic === "") {
+      job.state = "covered";
+      save(job);
+      return;
+    }
+    const d = decide({
+      ...base,
+      topic: job.topic,
+      ids,
+      verdict: verdict as Verdict | null,
+      records,
+      now: now(),
+    });
+    Object.assign(job, { direct: d.direct, notDirect: d.notDirect, missing: d.missing });
+    switch (d.decision.action) {
+      case "covered":
+        if (job.general) return shortcut(job, ctrl);
+        job.state = "covered";
+        save(job);
+        note("covered");
+        return;
+      case "found":
+        return found(
+          job,
+          d.decision.sources.slice(0, FIND_USABLE_MAX).map((f, i) => usableOf(f, f.gapKind, i)),
+        );
+      case "none":
+        return recent(job, d.decision.record);
+      case "search":
+        return search(job, d.decision.kinds, ctrl);
+    }
+  };
+
+  const work = (job: FindJob, ctrl: AbortController): Promise<void> => {
+    if (host.paused()) return defer(job, "usage");
+    // 미뤘던 건은 판정을 다시 하지 않는다
+    if (job.gapKinds.length > 0) {
+      if (job.deferredDay !== null || !job.general) return search(job, job.gapKinds, ctrl);
+      return shortcut(job, ctrl);
+    }
+    return judge(job, ctrl);
+  };
+
+  const kick = (): void => {
+    if (closed || held || running) return;
+    const job = listFinds(dir).find((j) => j.state === "queued" && !stuck.has(findKeyOf(j)));
+    if (!job) return;
+    const ctrl = new AbortController();
+    live = { job, ctrl };
+    running = Promise.resolve()
+      .then(() => work(job, ctrl))
+      .catch(async () => {
+        log("research_off", { code: "internal_error" });
+        stuck.add(findKeyOf(job));
+        await report(job, "failed", "error").catch(() => undefined);
+      })
+      .finally(() => {
+        running = null;
+        live = null;
+        kick();
+      });
+  };
+
+  const expired = (job: FindJob): boolean =>
+    now().getTime() - Date.parse(job.createdAt) > FIND_KEEP_DAYS * 86_400_000;
+
+  /** 켤 때와 하루 한 번: 미룬 건을 서버에 다시 알리고(지운 질문이면 닫힌다), 오래된 건을 끝낸다. */
+  const sweep = async (): Promise<void> => {
+    sweptDay = localDay(now());
+    pruneFinds(dir, now());
+    for (const job of listFinds(dir).filter((j) => j.state === "deferred")) {
+      if (closed) return;
+      if (expired(job)) {
+        job.topic = "";
+        await report(job, "failed", "expired");
+      } else await tellDeferred(job);
+    }
+  };
+
+  return {
+    plan(p) {
+      if (closed) return;
+      const deny = host.denylist();
+      const domain = domainSchema.safeParse(researchDomain(p.domains));
+      const topic = searchTopic(p.topic, deny);
+      const gist = domain.data === "other" && topic === "" ? gistOf(p.body, deny) : "";
+      if (!domain.success || !wantsFind(p, topic, gist)) return;
+      const key = findKeyOf(p);
+      if (existsSync(join(dir, `${key}.json`))) return; // 질문(턴) 하나에 하나
+      const at = now().toISOString();
+      const job: FindJob = {
+        v: 1,
+        questionId: p.questionId,
+        turnId: p.turnId,
+        state: "queued",
+        domain: domain.data,
+        topic,
+        ageMonths: p.ageMonths,
+        asks: [...p.asks],
+        rows: {},
+        milestoneRefs: [...p.milestoneRefs],
+        direct: [],
+        notDirect: [],
+        missing: [],
+        gapKinds: [],
+        general: false,
+        reason: null,
+        tries: 0,
+        recordIds: [],
+        outcome: null,
+        deferredDay: null,
+        createdAt: at,
+        updatedAt: at,
+      };
+      if (!save(job)) return;
+      if (gist !== "") gists.set(key, gist);
+      note("queued");
+      kick();
+    },
+    answered(o) {
+      if (!o.general || closed) return;
+      const key = findKeyOf(o);
+      const job = live && findKeyOf(live.job) === key ? live.job : readFind(dir, key);
+      if (!job) return;
+      if (job.state === "queued" || job.state === "judging") {
+        job.general = true;
+        save(job);
+      } else if (job.state === "covered") {
+        Object.assign(job, { general: true, gapKinds: [GAP_KINDS[0]], state: "queued" });
+        job.missing = [];
+        save(job);
+        kick();
+      }
+    },
+    halt() {
+      live?.ctrl.abort("halt");
+      kick();
+    },
+    resume() {
+      for (const job of listFinds(dir)) {
+        if (job.state === "judging") {
+          job.state = "queued";
+          save(job);
+        } else if (job.state === "searching") {
+          job.tries += 1;
+          job.state = "queued";
+          if (job.tries >= FIND_MAX_TRIES) {
+            job.outcome = body(job, "failed", "error");
+            job.state = "reporting";
+          }
+          save(job);
+        }
+      }
+      closeRunningRecords(host.recordsDir);
+      boot = sweep()
+        .catch(() => {
+          log("research_off", { code: "internal_error" });
+        })
+        .finally(kick);
+    },
+    async close() {
+      closed = true;
+      live?.ctrl.abort("stop");
+      await boot;
+      await running;
+    },
+    busy: () => running !== null,
+    async settled() {
+      await boot;
+      while (running) await running;
+    },
+    hold() {
+      held = true;
+    },
+    release() {
+      held = false;
+      kick();
+    },
+    async idle(signal) {
+      await boot;
+      if (signal.aborted || closed) return;
+      if (sweptDay !== localDay(now())) await sweep();
+      const reporting = listFinds(dir).find((j) => j.state === "reporting");
+      if (reporting) {
+        await flush(reporting);
+        return;
+      }
+      const at = now();
+      if (at.getHours() < options.deferHour || host.paused()) return;
+      if (startedToday(readRecords(host.recordsDir), at) >= host.dailyMax) return;
+      const jobs = listFinds(dir);
+      if (jobs.some((j) => j.state === "queued" && !stuck.has(findKeyOf(j)))) return;
+      const next = jobs.find((j) => j.state === "deferred" && (j.deferredDay ?? "") < localDay(at));
+      if (!next) return;
+      next.state = "queued";
+      save(next); // 줄은 release() 가 깨운다
+    },
+  };
+}
+
+/** 지난 실행에서 끝내지 못한 조사 기록을 `error` 로 닫는다(하루 몫에는 그대로 센다). */
+function closeRunningRecords(dir: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    try {
+      const r = JSON.parse(readFileSync(join(dir, n), "utf8")) as ResearchRecord;
+      if (r.result === "running") writeRecord(dir, { ...r, result: "error" });
+    } catch {
+      // 깨진 파일
+    }
+  }
+}

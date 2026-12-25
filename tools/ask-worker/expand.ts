@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { TOPIC_DOMAINS } from "../../shared/research-schema.ts";
+import { GAP_KINDS, TOPIC_DOMAINS } from "../../shared/research-schema.ts";
 import type { ClaudeRunner } from "./claude.ts";
 import { questionBlock, type PromptQuestion } from "./prompts.ts";
 
@@ -28,6 +28,10 @@ export const expansionSchema = z.strictObject({
   aggression: z.string().max(40).nullable(),
   /** 부모 위기 분류(T-K1). 필수(없으면 빈 배열): 빠진 출력은 실패로 보고 다음 모델로 간다. */
   crisis: z.array(z.enum(EXPANSION_CRISIS_KINDS)).max(4),
+  /** 질문이 묻는 것(빈칸 종류, T-K4). 드러나지 않거나 읽지 못하면 빈 배열. */
+  asks: z.array(z.enum(GAP_KINDS)).max(6).catch([]).optional(),
+  /** 병명 판단·약·결과지 해석을 묻는가. */
+  scope: z.enum(["none", "part", "all"]).catch("none").optional(),
 });
 export type Expansion = z.infer<typeof expansionSchema>;
 
@@ -45,6 +49,8 @@ export const EXPANSION_JSON_SCHEMA = {
     "impact",
     "aggression",
     "crisis",
+    "asks",
+    "scope",
   ],
   properties: {
     keywords: {
@@ -69,6 +75,8 @@ export const EXPANSION_JSON_SCHEMA = {
       maxItems: 4,
       items: { type: "string", enum: [...EXPANSION_CRISIS_KINDS] },
     },
+    asks: { type: "array", maxItems: 6, items: { type: "string", enum: [...GAP_KINDS] } },
+    scope: { type: "string", enum: ["none", "part", "all"] },
   },
 } as const;
 
@@ -84,6 +92,8 @@ export const EMPTY_EXPANSION: Expansion = {
   impact: null,
   aggression: null,
   crisis: [],
+  asks: [],
+  scope: "none",
 };
 
 export const EXPAND_PROMPT_FILE = join(

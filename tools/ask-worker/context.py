@@ -750,6 +750,31 @@ def build_pack(
     }
 
 
+KNOWLEDGE_COLUMNS = (
+    "item_id", "source_id", "kind", "topic", "age_min", "age_max", "say",
+    "do_not_say", "direction", "caution", "quote", "quote_lang", "status",
+)  # fmt: skip
+
+
+def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict]:
+    """주제가 맞는 지식 보기 줄(읽기 전용). 출처의 이용 조건 등급(use_class)을 붙인다. 보기가 없으면 빈 목록."""
+    db = data_dir / "evidence" / "ops_master_evidence.db"
+    if not topics or not db.exists():
+        return []
+    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        marks = ",".join("?" for _ in topics)
+        cols = ", ".join(KNOWLEDGE_COLUMNS)
+        sql = f"SELECT {cols} FROM v_knowledge WHERE topic IN ({marks}) ORDER BY item_id"
+        rows = [dict(zip(KNOWLEDGE_COLUMNS, r)) for r in _rows(conn, sql, tuple(topics))]
+        terms = dict(_rows(conn, "SELECT source_id, use_class FROM source_terms"))
+        for r in rows:
+            r["use_class"] = terms.get(r["source_id"])
+        return rows
+    finally:
+        conn.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
@@ -766,7 +791,16 @@ def main(argv: list[str] | None = None) -> int:
     # 태어난 주수(22~42, 선택): 이정표 나이에만 쓴다. 값은 로그에 남기지 않는다.
     ap.add_argument("--gestation-weeks", default=os.environ.get("YJ_GESTATION_WEEKS", ""))
     ap.add_argument("--today", default=os.environ.get("YJ_TODAY", ""))  # 시험용(YYYY-MM-DD)
+    ap.add_argument("--knowledge", default=None)  # 영역,영역: 지식 보기 줄만 내고 끝낸다(질문을 받지 않는다)
     args = ap.parse_args(argv)
+    if args.knowledge is not None:
+        try:
+            topics = [t for t in args.knowledge.split(",") if t]
+            rows = knowledge_rows(Path(args.data_dir), topics) if args.data_dir else []
+        except Exception:
+            rows = []
+        print(json.dumps({"rows": rows}, ensure_ascii=False))
+        return 0
     try:
         req = json.loads(sys.stdin.read() or "{}")
         question = str(req.get("question", ""))

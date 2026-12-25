@@ -120,3 +120,39 @@ export function buildPack(
     child.stdin.end(JSON.stringify({ question, ...(expansion ? { expansion } : {}) }));
   });
 }
+
+/** 지식 보기 줄(T-K4). 질문은 넘기지 않는다. 보기가 없거나 실패하면 빈 배열. */
+export function readKnowledge(
+  o: PackOptions,
+  domains: readonly string[],
+  signal?: AbortSignal,
+): Promise<unknown[]> {
+  const args = [CONTEXT_PY, "--data-dir", o.dataDir, "--knowledge", domains.join(",")];
+  return new Promise((resolveRun) => {
+    const child = spawn(o.pythonBin, args, {
+      shell: false,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
+      ...(signal ? { signal } : {}),
+    });
+    const out: Buffer[] = [];
+    const timer = setTimeout(() => {
+      child.kill();
+    }, o.timeoutMs ?? 60_000);
+    child.stdout.on("data", (b: Buffer) => out.push(b));
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolveRun([]);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      try {
+        const json = JSON.parse(Buffer.concat(out).toString("utf8")) as { rows?: unknown };
+        resolveRun(Array.isArray(json.rows) ? (json.rows as unknown[]) : []);
+      } catch {
+        resolveRun([]);
+      }
+    });
+  });
+}

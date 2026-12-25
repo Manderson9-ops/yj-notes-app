@@ -58,6 +58,8 @@ const sourceSchema = z.object({
   dropped: z.array(z.enum(DROP_CODES)),
   /** 이용 조건 등급(T-K3). 옛 기록에는 없다. */
   useClass: z.enum(USE_CLASSES).optional(),
+  /** 이 글이 답하는 빈칸 종류(여러 종류를 한 번에 찾았을 때, T-K4). */
+  gap: z.string().optional(),
 });
 export type ResearchSource = z.infer<typeof sourceSchema>;
 
@@ -75,6 +77,10 @@ const recordSchema = z.object({
   /** 시작부터 첫 인용이 대조를 통과하기까지(없으면 null). */
   firstQuoteMs: z.number().nullable(),
   hidden: z.boolean().optional(),
+  // 동시에 찾기(T-K4): 찾은 빈칸 종류 전부, 진행 파일 열쇠, 열어 본 글(글 내용 없음)
+  gaps: z.array(z.string()).optional(),
+  findKey: z.string().optional(),
+  opened: z.array(z.object({ url: z.string(), title: z.string(), org: z.string() })).optional(),
 });
 export type ResearchRecord = z.infer<typeof recordSchema>;
 
