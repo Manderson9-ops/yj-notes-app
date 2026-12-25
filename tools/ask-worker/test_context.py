@@ -586,9 +586,135 @@ def test_no_milestone_section_when_no_topic_has_one(kenv):
     ],
 )
 def test_a4_no_aggression_material_for_talk_and_peer_questions(kenv, question):
+    data = kenv["data"]
+    kws, raw = context.keywords_for(data, question)
+    topics = cs.detect_topics(question, [], raw)
+    old = [t for t in topics if not cs.TOPICS[t].get("strict")]
     for age in range(18, 72):
+        # 거르기 전에는 공격 행동 줄이 걸린다: 그래야 아래 0건이 거르기를 확인한 것이 된다
+        unfiltered = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
+        assert aggression(unfiltered), age
         out = pack(kenv, question, age_hint=age)
         assert not aggression(refs_in(section(out, "## B-2."))), age
+
+
+@pytest.mark.parametrize(
+    ("question", "word"),
+    [
+        ("친구와 어울리지 못해요", "때려"),
+        ("공놀이를 못해요", "던져"),
+        ("친구와 하던 놀이에 끼지 못해요", "때렸"),
+    ],
+)
+def test_a4_expansion_words_do_not_bring_aggression_back(kenv, question, word):
+    expansion = {"keywords": [word], "synonyms": [word, "말이"], "domains": ["peer"]}
+    for age in range(18, 72):
+        out = pack(kenv, question, age_hint=age, expansion=expansion)
+        assert not aggression(refs_in(section(out, "## B-2."))), age
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "친구를 때릴 때가 있어요",
+        "친구를 때립니다",
+        "친구를 물어요",
+        "동생을 물어요",
+        "친구 팔을 자꾸 물었어요",
+        "친구를 꼬집어요",
+        "화나면 친구를 할퀴어요",
+        "친구를 발로 차요",
+        "친구를 걷어차요",
+        "친구를 때릴 때 어떻게 훈육해요",
+        "친구한테 장난감을 던졌어요",
+    ],
+)
+def test_a5_other_aggression_forms_keep_the_old_rows(kenv, question):
+    assert context.hits_someone(question)
+    data = kenv["data"]
+    kws, raw = context.keywords_for(data, question)
+    topics = cs.detect_topics(question, [], raw)
+    old = [t for t in topics if not cs.TOPICS[t].get("strict")]
+    seen = False
+    for age in range(18, 72):
+        before = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
+        after = [r for r, _ in context.pick_evidence(data, kws, age, topics, question)[0]]
+        assert set(before) <= set(after), age
+        seen = seen or bool(aggression(before))
+    assert seen
+    # 확장이 다른 주제만 골라도 같다
+    expansion = {"domains": ["discipline", "peer"]}
+    out = pack(kenv, question, age_hint=40, expansion=expansion)
+    assert aggression(refs_in(section(out, "## B-2.")))
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "손톱을 물어뜯어요",
+        "친구에게 이름을 물어요",
+        "친구에게 자꾸 물어봐요",
+        "친구가 자꾸 물어요 왜냐고",
+        "물고기를 좋아해요",
+        "공놀이를 못해요",
+        "공을 잘 못 던져요",
+        "공을 발로 차요",
+        "발로 차근차근 올라가요",
+    ],
+)
+def test_words_that_are_not_about_hurting_others(question):
+    assert not context.hits_someone(question)
+
+
+@pytest.mark.parametrize(
+    ("question", "topic"),
+    [
+        ("양말을 못 신어요", "language"),
+        ("주말을 못 견뎌해요", "language"),
+        ("정말을 못 믿어요", "language"),
+        ("창문 장난을 쳐요", "language"),
+        ("선생님이 혼내요", "family"),
+        ("아이 혼자 자요", "family"),
+        ("아이 혼잣말을 해요", "family"),
+        ("형이 혼자 놀아요", "family"),
+        ("선생님께 혼났어요", "family"),
+        ("별거 아닌 일에 울어요", "family"),
+        ("혼자 매일 놀아요", "sibling"),
+        ("벌을 무서워해요", "discipline"),
+        ("집 중간에서 뛰어요", "cognition"),
+    ],
+)
+def test_words_across_a_word_boundary_do_not_pick_a_topic(question, topic):
+    assert topic not in cs.detect_topics(question, [], [])
+
+
+def test_skip_words_keep_the_real_ones():
+    for question, topic in [
+        ("말을 못 해요", "language"),
+        ("긴 문장을 못 만들어요", "language"),
+        ("부모가 이혼했어요", "family"),
+        ("남매가 자주 싸워요", "sibling"),
+        ("벌을 세워도 되나요", "discipline"),
+        ("집중을 못 해요", "cognition"),
+    ]:
+        assert topic in cs.detect_topics(question, [], []), question
+
+
+@pytest.mark.parametrize(
+    ("age", "topics", "noted"),
+    [
+        (14, ["aggression"], False),
+        (15, ["aggression"], True),
+        (16, ["aggression"], True),
+        (33, ["emotion"], False),
+        (34, ["emotion"], True),
+        (36, ["emotion"], False),
+    ],
+)
+def test_upcoming_norm_added_by_topic_gets_the_bracket_note(kenv, age, topics, noted):
+    rows, notes = context.pick_evidence(kenv["data"], ["zzzz"], age, topics)
+    assert [r for r, _ in rows if r.startswith("NORM-")]
+    assert notes == ([context.INTERNAL_BRACKET_NOTE] if noted else [])
 
 
 def test_a4_drops_only_aggression_when_new_topic_joins_an_old_one(kenv):
@@ -622,7 +748,7 @@ def test_a5_rows_picked_before_are_all_kept(kenv, question, new_topic):
     assert any(cs.TOPICS[t].get("strict") for t in topics) is new_topic
     for age in range(18, 72):
         before = [r for r, _ in context.search_evidence(data, kws, age, old)[0]]
-        after = [r for r, _ in context.pick_evidence(data, kws, age, topics)[0]]
+        after = [r for r, _ in context.pick_evidence(data, kws, age, topics, question)[0]]
         assert before and set(before) <= set(after), age
 
 

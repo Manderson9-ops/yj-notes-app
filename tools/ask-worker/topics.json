@@ -110,7 +110,8 @@
     "norm": [],
     "guide": [],
     "note": "",
-    "strict": true
+    "strict": true,
+    "skip": ["양말을", "주말을", "정말을", "창문장"]
   },
   "gross_motor": {
     "label": "몸 쓰기",
@@ -171,7 +172,8 @@
     "norm": [],
     "guide": [],
     "note": "",
-    "strict": true
+    "strict": true,
+    "skip": ["집중간"]
   },
   "letters_numbers": {
     "label": "숫자와 글자",
@@ -234,7 +236,8 @@
     "norm": [],
     "guide": [],
     "note": "",
-    "strict": true
+    "strict": true,
+    "skip": ["벌을무서", "꿀벌을", "왕벌을"]
   },
   "family": {
     "label": "가족",
@@ -243,7 +246,18 @@
     "norm": [],
     "guide": [],
     "note": "",
-    "strict": true
+    "strict": true,
+    "skip": [
+      "이혼자",
+      "이혼잣",
+      "이혼내",
+      "이혼냈",
+      "이혼낼",
+      "이혼났",
+      "이혼나",
+      "이혼날",
+      "별거아"
+    ]
   },
   "sibling": {
     "label": "형제",
@@ -252,7 +266,8 @@
     "norm": [],
     "guide": [],
     "note": "",
-    "strict": true
+    "strict": true,
+    "skip": ["혼자매"]
   },
   "habit": {
     "label": "습관",

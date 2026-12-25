@@ -152,6 +152,7 @@ KNOWLEDGE_DOMAINS = {
     "AGGRESSION": "공격 행동",
     "TOILETING": "배변",
     "PARENTING": "훈육",
+    "EMOTION": "감정 이해",
 }
 DOMAIN_TOPICS = {
     "FEEDING": "feeding",
@@ -162,18 +163,27 @@ DOMAIN_TOPICS = {
     "AGGRESSION": "aggression",
     "TOILETING": "toileting",
     "PARENTING": "discipline",
+    "EMOTION": "emotion",
 }
 KNOWLEDGE_INTERVENTIONS = [
     ("INT-TANTRUM-01", "TANTRUM", "떼를 부림", "떼를 부릴 때는 조용히 곁에 있어요"),
     ("INT-TANTRUM-02", "TANTRUM", "화가 남", "화가 난 마음을 말로 읽어 줘요"),
-    ("INT-AGGR-01", "AGGRESSION", "친구를 때림", "친구를 때리면 손을 잡고 놀이를 잠깐 멈춰요 말로 알려 줘요"),
-    ("INT-AGGR-02", "AGGRESSION", "물건 던지기", "던지면 안 되는 것과 던져도 되는 것을 말해요"),
+    (
+        "INT-AGGR-01",
+        "AGGRESSION",
+        "친구를 때림",
+        "친구를 때리면 손을 잡고 친구와 하던 놀이를 잠깐 멈춰요 동생을 다치게 하지 않게 말이 되어 나오게 도와요",
+    ),
+    ("INT-AGGR-02", "AGGRESSION", "물건 던지기", "장난감을 던지면 안 되는 것과 던져도 되는 것을 말해요"),
     ("SYN-IV-DISC", "PARENTING", "훈육", "친구 앞에서 혼내지 않고 따로 이야기해요"),
 ]
 KNOWLEDGE_NORMS = [
     ("NORM-TANTRUM-18-36", "TANTRUM", 18, 36),
     ("NORM-TANTRUM-36-72", "TANTRUM", 36, 72),
     ("NORM-AGGRESSION-12-48", "AGGRESSION", 12, 48),
+    ("NORM-AGGRESSION-17-42", "AGGRESSION", 17, 42),
+    ("NORM-EMOTION-18-36", "EMOTION", 18, 36),
+    ("NORM-EMOTION-36-72", "EMOTION", 36, 72),
     ("NORM-TOILETING-54-72", "TOILETING", 54, 72),
 ]
 KNOWLEDGE_CLAIMS = [
