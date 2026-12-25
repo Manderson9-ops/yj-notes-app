@@ -10,6 +10,7 @@ const FILES = [
   "research-view",
   "research-consts",
   "research-clean",
+  "crisis",
 ];
 
 describe("shared/ 를 node 가 확장자 없이 못 찾는 import 가 없다", () => {
