@@ -1272,7 +1272,9 @@ describe("클라이언트: 앱 안 자료 찾기 경로", () => {
     const c = createClient({ ...opts, fetchFn: good.fn });
     expect((await c.researchApproved()).items).toHaveLength(1);
     expect(good.calls[0]?.init.method).toBe("GET");
-    expect(good.calls[0]?.url).toBe("https://app.example.test/api/worker/research/approved");
+    expect(good.calls[0]?.url).toBe(
+      "https://app.example.test/api/worker/research/approved?discarded=1",
+    );
     await expect(c.researchApproved()).rejects.toMatchObject({ status: 502 });
   });
 });

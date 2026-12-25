@@ -775,7 +775,10 @@ def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict]:
         marks = ",".join("?" for _ in topics)
         cols = ", ".join(KNOWLEDGE_COLUMNS)
         sql = f"SELECT {cols} FROM v_knowledge WHERE topic IN ({marks}) ORDER BY item_id"
-        rows = [dict(zip(KNOWLEDGE_COLUMNS, r, strict=True)) for r in _rows(conn, sql, tuple(topics))]
+        # 보기가 없는 옛 DB 만 0줄이다. 깨진 파일·잠김 같은 읽기 오류는 올려서 실패로 알린다
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'v_knowledge'").fetchone():
+            return []
+        rows = [dict(zip(KNOWLEDGE_COLUMNS, r, strict=True)) for r in conn.execute(sql, tuple(topics))]
         terms = dict(_rows(conn, "SELECT source_id, use_class FROM source_terms"))
         for r in rows:
             r["use_class"] = terms.get(r["source_id"])
@@ -803,12 +806,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--knowledge", default=None)  # 영역,영역: 지식 보기 줄만 내고 끝낸다(질문을 받지 않는다)
     args = ap.parse_args(argv)
     if args.knowledge is not None:
+        out: dict = {"rows": []}
         try:
             topics = [t for t in args.knowledge.split(",") if t]
-            rows = knowledge_rows(Path(args.data_dir), topics) if args.data_dir else []
+            # DB 파일이 없는 것(폴더가 안 붙음 따위)은 0줄이 아니라 읽기 실패다
+            if topics and not (
+                args.data_dir and (Path(args.data_dir) / "evidence" / "ops_master_evidence.db").is_file()
+            ):
+                out["error"] = "no_db"
+            elif topics:
+                out["rows"] = knowledge_rows(Path(args.data_dir), topics)
         except Exception:
-            rows = []
-        print(json.dumps({"rows": rows}, ensure_ascii=False))
+            out["error"] = "read_failed"
+        print(json.dumps(out, ensure_ascii=False))
         return 0
     try:
         req = json.loads(sys.stdin.read() or "{}")

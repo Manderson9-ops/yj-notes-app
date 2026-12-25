@@ -8,8 +8,9 @@ import { readOutcomes } from "./family.ts";
 import { adaptRow, type KnowledgeRow } from "./find-plan.ts";
 import { findKeyOf, readFind } from "./find-store.ts";
 import type { Logger } from "./logger.ts";
-import { readMirror } from "./research-mirror.ts";
+import { effectiveHeld, readMirror } from "./research-mirror.ts";
 import { addHeld, readHeld, readRecords, type ResearchSource } from "./research-store.ts";
+import { REVISE_MAX_ATTEMPTS } from "../../shared/research-schema.ts";
 import { DB_ROWS_MAX, REVISE_TIMEOUT_MS, reviseAnswer, type ReviseOutcome } from "./revise.ts";
 import { reviseMaterials } from "./revise-material.ts";
 
@@ -25,6 +26,8 @@ export interface ReviseOptions {
   heldPath: string;
   /** healthychildren.org 글: 메모리에만 둔다(열쇠 = 진행 파일 이름). */
   brief: Map<string, ResearchSource[]>;
+  /** 정식 DB 줄 읽기. **실패하면 던져야 한다**(0줄과 구분). 없으면 찾기의 것을 쓴다. */
+  knowledge?: ReviseHost["knowledge"] | undefined;
   /** 가족 의견(안 됐다고 한 방법). 없거나 실패하면 빈 목록. */
   history?: (() => Promise<HistoryItem[]>) | undefined;
   heartbeatMs?: number | undefined;
@@ -114,8 +117,6 @@ export async function reviseOne(host: ReviseHost, signal: AbortSignal): Promise<
   } finally {
     clearInterval(beat);
   }
-  // 다시 할 일이 아니면 메모리의 글을 지운다
-  if (done.result === "revised" || done.result === "kept") options.brief.delete(key);
   // 서버가 이미 거둔 건이면 보내지 않는다
   if (lost.signal.aborted) {
     options.brief.delete(key);
@@ -123,8 +124,11 @@ export async function reviseOne(host: ReviseHost, signal: AbortSignal): Promise<
     return { ran: true, stopped };
   }
   let code = `${done.result}_${done.code}`;
+  // 메모리의 글은 서버가 받았거나 닫은 뒤에 지운다(다시 집을 건이면 남긴다)
+  const last = done.result !== "release" && attempts >= REVISE_MAX_ATTEMPTS;
   try {
     await options.client.reviseFinish(id, { attempts, ...done });
+    if (done.result === "revised" || done.result === "kept" || last) options.brief.delete(key);
     try {
       addHeld(options.heldPath, done.holds, now());
     } catch {
@@ -132,6 +136,7 @@ export async function reviseOne(host: ReviseHost, signal: AbortSignal): Promise<
     }
   } catch (e) {
     code = e instanceof ApiError ? (e.code ?? "api") : "network";
+    if (code === "closed" || (last && code !== "stale")) options.brief.delete(key);
   }
   log("research_step", { step: "revise", code, ms: Date.now() - started });
   return { ran: true, stopped };
@@ -151,9 +156,9 @@ async function work(
   if (!job) return kept("no_material");
   const mirror = host.mirrorPath ? readMirror(host.mirrorPath) : [];
   const confirmedUrls = new Set(mirror.map((m) => m.url));
-  const held = new Map(readHeld(options.heldPath));
-  // 관리자 확인 사본에 오른 주소는 집 PC 의 보류를 이긴다
-  for (const url of confirmedUrls) held.delete(url);
+  const held = new Map(effectiveHeld(readHeld(options.heldPath), host.mirrorPath));
+  // 미러를 아직 새로 받지 못했어도 claim 이 알려 준 버림은 뺀다
+  for (const url of claim.discarded) held.set(url, "conflict");
   const sources = reviseMaterials({
     records: readRecords(host.recordsDir),
     job,

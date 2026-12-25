@@ -48,7 +48,13 @@ import {
   scrubNeedResults,
   type Scrubbed,
 } from "./research-store.ts";
-import { MIRROR_FILE, readMirror, refreshMirror, scrubMirror } from "./research-mirror.ts";
+import {
+  effectiveHeld,
+  MIRROR_FILE,
+  readMirror,
+  refreshMirror,
+  scrubMirror,
+} from "./research-mirror.ts";
 import { pdfParagraphs } from "./research-pdf.ts";
 import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
@@ -56,7 +62,7 @@ import { createLogger, pruneLogs } from "./logger.ts";
 import { acquireLock, EXIT_ALREADY_RUNNING, releaseIfOwn } from "./lock.ts";
 import { loadEmergencyMd } from "./emergency.ts";
 import { expandQuery } from "./expand.ts";
-import { buildPack, readKnowledge } from "./pack.ts";
+import { buildPack, readKnowledge, readKnowledgeStrict } from "./pack.ts";
 import { answerFollowup, cardQuestion } from "./followup.ts";
 import { answerQuestion, type PipelineDeps, type ResearchSectionQuery } from "./pipeline.ts";
 import {
@@ -256,6 +262,14 @@ export function makeResearcher(
       prompts: { write: REVISE_PROMPT_FILE, review: REVISE_REVIEW_PROMPT_FILE },
       heldPath,
       brief,
+      knowledge:
+        o.knowledge ??
+        ((domains, signal) =>
+          readKnowledgeStrict(
+            { pythonBin: cfg.pythonBin, dataDir: cfg.dataDir, cacheDir: join(cfg.home, "cache") },
+            domains,
+            signal,
+          )),
       ...(o.history ? { history: o.history } : {}),
     };
   }
@@ -344,7 +358,7 @@ export function makePipelineDeps(
                 ...(mirrorPath ? { gapKinds: gapKindsOf(q.questionId) } : {}),
               },
               mirrorPath ? readMirror(mirrorPath) : [],
-              readHeld(join(cfg.home, HELD_FILE)),
+              effectiveHeld(readHeld(join(cfg.home, HELD_FILE)), mirrorPath),
             ),
         }
       : {}),

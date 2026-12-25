@@ -23,11 +23,12 @@ import {
 } from "../server/test-utils/harness";
 import { GAP_KINDS } from "../shared/research-schema";
 import { ClaudeError, type ClaudeRunner, type Probe } from "../tools/ask-worker/claude.ts";
-import { createClient, type FindClient } from "../tools/ask-worker/client.ts";
+import { ApiError, createClient, type FindClient } from "../tools/ask-worker/client.ts";
 import type { Expansion } from "../tools/ask-worker/expand.ts";
 import { goodAnswer, goodFollowup, PACK, review } from "../tools/ask-worker/fixtures.ts";
 import { answerFollowup, cardQuestion } from "../tools/ask-worker/followup.ts";
 import { handleOne, runLoop, type LoopDeps } from "../tools/ask-worker/loop.ts";
+import { readKnowledgeStrict } from "../tools/ask-worker/pack.ts";
 import { answerQuestion, type PipelineDeps } from "../tools/ask-worker/pipeline.ts";
 import {
   FIND_JUDGE_PROMPT_FILE,
@@ -155,6 +156,9 @@ interface World {
   pingMs?: number;
   /** 판정이 요지를 보고 돌려주는 주제 문구. */
   judgeTopic?: string;
+  /** 영어 기관 글의 본문(기본 HTML). */
+  html?: string;
+  mirrorPath?: string;
   /** 받기가 연결 오류인 주소. */
   down?: string[];
   /** 고쳐 쓰기(T-K5)를 켠다. */
@@ -163,6 +167,8 @@ interface World {
     error?: () => ClaudeError | undefined;
     /** 기본은 켬: 자료가 말하는 대상 나이 구절. */
     age?: string;
+    /** 고쳐 쓰기의 정식 DB 읽기(실패 시험). */
+    knowledge?: (domains: readonly string[], signal: AbortSignal) => Promise<unknown[]>;
   };
 }
 
@@ -256,7 +262,8 @@ function start(world: World = {}) {
     },
     fetch: (url) => {
       if (world.down?.includes(url)) return Promise.reject(new TypeError("synthetic network"));
-      const html = url === CDC || url === AAP ? HTML : url === KDCA ? KO_HTML : null;
+      const html =
+        url === CDC || url === AAP ? (world.html ?? HTML) : url === KDCA ? KO_HTML : null;
       return Promise.resolve(
         html === null
           ? new Response("", { status: 404 })
@@ -267,6 +274,7 @@ function start(world: World = {}) {
     dailyMax: world.dailyMax ?? 5,
     judgeDailyMax: 20,
     needsDir,
+    ...(world.mirrorPath ? { mirrorPath: world.mirrorPath } : {}),
     denylist: () => ["테스트아이", "교사a"],
     log: (event, fields) => logs.push(JSON.stringify({ event, ...fields })),
     ping: () => Promise.resolve(),
@@ -292,6 +300,7 @@ function start(world: World = {}) {
             heldPath,
             brief,
             history: () => client.history(60),
+            knowledge: world.revise.knowledge,
           },
         }
       : {}),
@@ -338,6 +347,8 @@ function start(world: World = {}) {
     calls,
     client,
     reviseCalls,
+    brief,
+    heldPath,
     answerPrompts,
     events,
     home,
@@ -1511,6 +1522,99 @@ describe("찾은 자료로 답 고치기", () => {
     expect(reviseRows()).toEqual([]);
     expect(claim).not.toHaveBeenCalled();
     expect(w.calls.pick).toHaveLength(1);
+  });
+
+  it.each(["For ages 9 to 12 years.", "Tips for toddlers."])(
+    "A4 ㄱ: 본문의 「%s」로는 고치지 않고 링크 하나만 남는다",
+    async (phrase) => {
+      const { w, id } = await searched({
+        html: HTML.replace(AGE, phrase),
+        revise: { age: phrase },
+      });
+      expect(await w.idle()).toMatchObject({ ran: false });
+      expect(reviseRows()).toEqual([{ status: "kept", code: "not_usable", attempts: 0 }]);
+      expect(w.reviseCalls).toEqual([]);
+      expect((await revised(id)).find).toMatchObject({ status: "none" });
+      expect(h.fake.sqlite.prepare("SELECT * FROM ask_find_link").all()).toHaveLength(1);
+    },
+  );
+
+  it("정식 DB 읽기가 실패하면 모델을 부르지 않고 2판도 없다", async () => {
+    // 진짜 읽기 함수에 실행할 수 없는 파이썬 경로를 물린다
+    const knowledge = (domains: readonly string[], signal: AbortSignal) =>
+      readKnowledgeStrict(
+        { pythonBin: join(tmpdir(), "no-such-python"), dataDir: tmpdir(), cacheDir: tmpdir() },
+        domains,
+        signal,
+      );
+    const { w } = await searched({ revise: { knowledge } });
+    await w.idle();
+    expect(reviseRows()).toEqual([{ status: "waiting", code: "knowledge", attempts: 1 }]);
+    expect(w.reviseCalls).toEqual([]);
+    expect(h.fake.sqlite.prepare("SELECT * FROM ask_answer_history").all()).toEqual([]);
+  });
+
+  it("고칠 일이 없거나 끝나면 메모리의 「다」 글을 지운다(A16)", async () => {
+    const draft = { evidence: [{ source: "N1", point: "날마다 다를 수 있다고 해요" }] };
+    const done = await searched({ urls: [AAP], revise: { draft } });
+    expect(done.w.brief.size).toBe(1);
+    await done.w.idle();
+    expect(reviseRows()).toEqual([{ status: "done", code: "ok", attempts: 1 }]);
+    expect(done.w.brief.size).toBe(0);
+  });
+
+  it("나이가 안 맞아 revise:no 인 「다」 글은 바로 지운다", async () => {
+    const { w } = await searched({ urls: [AAP], revise: { age: "" } });
+    expect(w.brief.size).toBe(0);
+  });
+
+  it("올리기가 stale 이면 글을 남겨 다시 고칠 수 있다", async () => {
+    const { w } = await searched({ urls: [AAP], revise: {} });
+    vi.spyOn(w.client, "reviseFinish").mockRejectedValueOnce(new ApiError(409, "stale"));
+    await w.idle();
+    expect(w.brief.size).toBe(1);
+  });
+
+  it("관리자가 버린 자료로는 고치지 않는다", async () => {
+    const { w } = await searched({ revise: {} });
+    h.fake.sqlite.exec("UPDATE evidence_found SET status = 'discarded'");
+    await w.idle();
+    expect(reviseRows()).toEqual([{ status: "kept", code: "no_material", attempts: 1 }]);
+    expect(w.reviseCalls).toEqual([]);
+  });
+
+  const mirrorFile = () => {
+    const dir = mkdtempSync(join(tmpdir(), "yj-mirror-"));
+    temps.push(dir);
+    const path = join(dir, "research-approved.json");
+    const item = {
+      id: 1,
+      url: CDC,
+      title: "합성 확인 안내문",
+      org: "CDC",
+      domain: "feeding",
+      gapKind: COMMON,
+      quotes: [QUOTE],
+      decidedAt: null,
+    };
+    writeFileSync(path, JSON.stringify({ items: [item] }));
+    return path;
+  };
+
+  it("켜져 있으면 나이를 모르는 확인 사본으로는 found 를 끝내지 않고 새로 찾는다", async () => {
+    const { w } = await searched({ mirrorPath: mirrorFile(), direct: ["F1"], revise: {} });
+    expect(w.calls.search).toHaveLength(1);
+    expect(reviseRows()).toEqual([{ status: "waiting", code: null, attempts: 0 }]);
+  });
+
+  it("확인 사본에 오른 주소는 찾기에서도 집 PC 의 보류를 이긴다", async () => {
+    const world: World = { mirrorPath: mirrorFile(), revise: {} };
+    const w = start(world);
+    writeFileSync(w.heldPath, JSON.stringify({ [CDC]: { code: "conflict", at: "2030-01-01" } }));
+    await ask();
+    await w.one();
+    await w.settled();
+    expect(reviseRows()).toEqual([{ status: "waiting", code: null, attempts: 0 }]);
   });
 
   it("A20: 로그에 질문·답·인용·주소가 없다", async () => {

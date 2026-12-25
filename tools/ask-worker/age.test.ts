@@ -29,6 +29,10 @@ describe("parseAge (A9)", () => {
     ["over 3 years", 36, null],
     ["만 3세 이상", 36, null],
     ["For ages 9 to 12 years.", 108, 155],
+    ["from 2 to 5 years", 24, 71],
+    ["for children aged 2 to 5 years", 24, 71],
+    ["3 years and up", 36, null],
+    ["만 2~5세 어린이를 위한", 24, 71],
   ])("%s", (text, min, max) => {
     expect(parseAge(text)).toEqual({ min, max });
   });
@@ -44,6 +48,23 @@ describe("parseAge (A9)", () => {
     "18 months to 3 years",
     "3개월 넘게 이어지면",
     "만 5세 이하",
+    "less than 2 years old",
+    "no more than 2 years",
+    "2 years or less",
+    "2 years or more",
+    "at least 3 years",
+    "more than 2 years",
+    "birth to 2 years",
+    "from 2 years",
+    "2 years to 36 months",
+    "만 2세 전",
+    "만 2세가 되기 전",
+    "2세보다 어린",
+    "만 2세까지",
+    "not for children 2 years old",
+    "3 years+",
+    "<2 years",
+    "2 years and under",
     "",
   ])("모름: %s", (text) => {
     expect(parseAge(text)).toBeNull();
@@ -94,8 +115,10 @@ describe("extractBlocks · quoteContext", () => {
       next: "Next line.",
     });
   });
-  it("목록 안의 글은 목록 바로 앞 문단이 제목이다", () => {
-    expect(quoteContext(blocks, "Bargain over food.").heading).toBe("Please do not:");
+  it("목록 안의 글은 위의 제목과 목록 바로 앞 문단을 함께 본다", () => {
+    expect(quoteContext(blocks, "Bargain over food.").heading).toBe("Avoid these / Please do not:");
+    const bare = extractBlocks("<h2>Avoid these</h2><ul><li>One.</li><li>Two.</li></ul>");
+    expect(quoteContext(bare, "Two.").heading).toBe("Avoid these");
   });
   it("제목이 없거나 못 찾으면 빈 글", () => {
     expect(quoteContext(extractBlocks("<p>Only one.</p>"), "Only one.").heading).toBe("");

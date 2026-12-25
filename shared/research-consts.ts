@@ -108,6 +108,8 @@ export const RESEARCH_MAX_ATTEMPTS = 3;
 export const RESEARCH_FOUND_LIST_LIMIT = 50;
 export const RESEARCH_APPROVED_LIMIT = 100;
 export const RESEARCH_APPROVED_MAX_BYTES = 200 * 1024;
+/** 워커에 알려 주는 「버린 주소」의 상한(새 결정부터). */
+export const RESEARCH_DISCARDED_LIMIT = 200;
 export const RESEARCH_NEEDS_MAX = 50;
 export const RESEARCH_SOURCES_MAX = 2;
 export const RESEARCH_QUOTES_MAX = 3;

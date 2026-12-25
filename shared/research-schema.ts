@@ -145,6 +145,8 @@ export const reviseClaimSchema = z.object({
   question: z.object({ body: z.string(), askedBy: z.string() }),
   turnBody: z.string().nullable(),
   answer: z.unknown(),
+  /** 관리자가 「버리기」한 주소: 고쳐 쓰기에 쓰지 않는다. */
+  discarded: z.array(z.string()).default([]),
 });
 export type ReviseClaim = z.infer<typeof reviseClaimSchema>;
 
@@ -182,5 +184,7 @@ export const approvedItemSchema = z.strictObject({
 export const approvedResponseSchema = z.strictObject({
   enabled: z.boolean(),
   items: z.array(approvedItemSchema),
+  /** 관리자가 「버리기」한 주소(`?discarded=1` 로 물을 때만). */
+  discarded: z.array(z.string()).optional(),
 });
 export type ApprovedItem = z.infer<typeof approvedItemSchema>;

@@ -195,6 +195,8 @@ export function judgeMaterial(job: QueuedJob): string {
 
 export const EXCLUDE_MAX = 20;
 export const AUTH_BLOCK_MS = 10 * 60_000;
+/** 고쳐 쓰기를 기다리며 메모리에 쥘 healthychildren.org 글의 진행 파일 수. */
+export const BRIEF_MAX = 20;
 export const OPENED_MAX = 4;
 
 /** 찾기·고르기의 재료. 셋뿐이다(찾기 호출에는 이미 본 주소가 더해진다). */
@@ -529,11 +531,17 @@ export async function runResearch(
       const context = source.quotes.map((q) => quoteContext(blocks, q));
       if (cls !== "다") source.context = context;
       // 글을 저장하지 않는 healthychildren.org 는 메모리에만 잠깐 쥔다(파일·서버에 쓰지 않는다)
-      else if (job.findKey && !job.url && /(^|\.)healthychildren\.org$/.test(host))
+      else if (job.findKey && !job.url && /(^|\.)healthychildren\.org$/.test(host)) {
         revise.brief.set(job.findKey, [
           ...(revise.brief.get(job.findKey) ?? []),
           { ...source, quotes: [...source.quotes], context },
         ]);
+        // 끝내 집히지 않는 건의 글이 쌓이지 않게: 오래된 것부터 버린다
+        for (const old of revise.brief.keys()) {
+          if (revise.brief.size <= BRIEF_MAX) break;
+          revise.brief.delete(old);
+        }
+      }
     }
     if (cls === "다") source.quotes = []; // 파일에 한 번도 쓰지 않는다
     record.sources.push(source);
@@ -892,7 +900,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
           findDir: deps.find.dir,
           recordsDir: deps.dir,
           mirrorPath: deps.mirrorPath,
-          knowledge: deps.find.knowledge,
+          knowledge: deps.revise.knowledge ?? deps.find.knowledge,
           log: deps.log,
           now,
         }
@@ -936,8 +944,11 @@ export function createResearcher(deps: ResearchDeps): Researcher {
           return { ran: false, authFailed: true };
         }
         // 고쳐 쓰기 1건이 먼저다. 찾기 줄이 도는 중에도 함께 돈다(T-K5)
-        if (reviser && pausedDay !== localDay(now()) && auth === null) {
+        // 시험 호출이 없는 워커는 찾기처럼 시간이 지나면 한 건으로 다시 본다
+        const authBlocked = auth !== null && now().getTime() - auth.at < AUTH_BLOCK_MS;
+        if (reviser && pausedDay !== localDay(now()) && !authBlocked) {
           const r = await reviseOne(reviser, signal);
+          if (r.ran && !r.stopped) auth = null;
           if (r.stopped === "auth") {
             auth = { at: now().getTime(), told: true };
             return { ran: true, authFailed: true };

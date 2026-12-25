@@ -4,7 +4,7 @@ import { linkOnly } from "../../shared/research-hosts.ts";
 import { approvedItemSchema, type ApprovedItem } from "../../shared/research-schema.ts";
 import type { ApprovedResponse } from "./client.ts";
 import type { Logger } from "./logger.ts";
-import { writeAtomic } from "./research-store.ts";
+import { writeAtomic, type HeldCodes } from "./research-store.ts";
 
 export const MIRROR_FILE = "research-approved.json";
 
@@ -20,6 +20,30 @@ export function readMirror(path: string): ApprovedItem[] {
   } catch {
     return [];
   }
+}
+
+/** 관리자가 「버리기」한 주소(서버가 함께 내려준 것). 없거나 깨졌으면 빈 목록. */
+export function readDiscarded(path: string): string[] {
+  try {
+    const j = JSON.parse(readFileSync(path, "utf8")) as { discarded?: unknown };
+    return Array.isArray(j.discarded)
+      ? (j.discarded as unknown[]).filter((u): u is string => typeof u === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 실제로 적용할 보류. 관리자가 버린 주소는 모두 빼고(`conflict` 와 같게), 확인 사본에 오른 주소는
+ * 집 PC 의 보류를 이긴다. 근거 묶음·찾기·고쳐 쓰기가 함께 쓴다.
+ */
+export function effectiveHeld(held: HeldCodes, mirrorPath?: string): HeldCodes {
+  const out = new Map(held);
+  if (!mirrorPath) return out;
+  for (const url of readDiscarded(mirrorPath)) out.set(url, "conflict");
+  for (const m of readMirror(mirrorPath)) out.delete(m.url);
+  return out;
 }
 
 /**
@@ -46,7 +70,12 @@ export function scrubMirror(path: string): number {
   }
   const items = readMirror(path);
   if (old.items.length === items.length) return changed;
-  writeAtomic(path, { updatedAt: old.updatedAt ?? new Date().toISOString(), items });
+  const discarded = readDiscarded(path);
+  writeAtomic(path, {
+    updatedAt: old.updatedAt ?? new Date().toISOString(),
+    items,
+    ...(discarded.length > 0 ? { discarded } : {}),
+  });
   return changed + old.items.length - items.length;
 }
 
@@ -66,6 +95,7 @@ export async function refreshMirror(o: {
     writeAtomic(o.path, {
       updatedAt: (o.now ?? (() => new Date()))().toISOString(),
       items: r.enabled ? r.items : [],
+      ...(r.discarded && r.discarded.length > 0 ? { discarded: r.discarded } : {}),
     });
     o.log("research_step", { step: "mirror", code: "ok" });
   } catch {

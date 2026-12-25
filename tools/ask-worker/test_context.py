@@ -986,3 +986,24 @@ def test_knowledge_rows_by_topic_without_a_question(tmp_path: Path):
 
 def test_knowledge_is_empty_without_the_view(env):
     assert _knowledge(env["data"], "feeding") == []
+
+
+def _knowledge_out(data: Path) -> dict:
+    r = subprocess.run(
+        [sys.executable, str(HERE / "context.py"), "--data-dir", str(data), "--knowledge", "feeding"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+        check=True,
+    )
+    return json.loads(r.stdout)
+
+
+def test_knowledge_read_failure_is_not_zero_rows(tmp_path: Path):
+    # DB 파일이 없거나 깨진 것은 0줄이 아니라 실패다(T-K5: 어긋남 검사가 조용히 꺼지지 않게)
+    assert _knowledge_out(tmp_path)["error"] == "no_db"
+    db = tmp_path / "evidence" / "ops_master_evidence.db"
+    db.parent.mkdir()
+    db.write_bytes(b"synthetic not a database " * 40)
+    assert _knowledge_out(tmp_path)["error"] == "read_failed"

@@ -45,7 +45,7 @@ import {
   type FindJob,
 } from "./find-store.ts";
 import type { Logger } from "./logger.ts";
-import { readMirror } from "./research-mirror.ts";
+import { effectiveHeld, readMirror } from "./research-mirror.ts";
 import {
   localDay,
   needKey,
@@ -248,6 +248,7 @@ export function createFinder(host: FinderHost): Finder {
     if (gone) host.forget(job); // 주제 문구를 비우기 전에(확보 목록의 열쇠)
     Object.assign(job, { state: "closed", topic: "", outcome: null });
     save(job);
+    options.revise?.brief.delete(findKeyOf(job));
     gists.delete(findKeyOf(job));
     note("closed");
   };
@@ -272,6 +273,9 @@ export function createFinder(host: FinderHost): Finder {
     sources: FindSource[] = [],
   ): Promise<void> => {
     const revise = status === "found" ? reviseMark(job, sources) : undefined;
+    // 고쳐 쓸 일이 없으면 메모리의 글을 바로 지운다
+    if (revise !== "yes" && (status === "found" || status === "none" || status === "failed"))
+      options.revise?.brief.delete(findKeyOf(job));
     job.outcome = { ...body(job, status, code, sources), ...(revise ? { revise } : {}) };
     job.state = "reporting";
     job.reportingAt = now().toISOString();
@@ -385,7 +389,7 @@ export function createFinder(host: FinderHost): Finder {
       job,
       urls: new Set(sources.map((s) => s.url)),
       brief: on.brief,
-      held: on.held(),
+      held: effectiveHeld(on.held(), host.mirrorPath),
     });
     return usable.length > 0 ? "yes" : "no";
   };
@@ -394,7 +398,7 @@ export function createFinder(host: FinderHost): Finder {
   const counted = (records: ResearchRecord[], job: FindJob): ResearchRecord[] => {
     const on = options.revise;
     if (!on) return records;
-    const held = on.held();
+    const held = effectiveHeld(on.held(), host.mirrorPath);
     return records.map((r) => ({
       ...r,
       sources: r.sources.filter((s) => sourceFitsAge(s, job.ageMonths) && !held.has(s.url)),
@@ -543,6 +547,16 @@ export function createFinder(host: FinderHost): Finder {
     const records = readRecords(host.recordsDir);
     let mirror: readonly ApprovedItem[] = [];
     if (host.mirrorPath) mirror = readMirror(host.mirrorPath);
+    // 고쳐 쓰기가 켜져 있으면 확인 사본도 조사 기록에서 나이가 맞다고 확인된 주소만 센다
+    if (options.revise) {
+      const fitting = new Set(
+        records
+          .flatMap((r) => r.sources)
+          .filter((s) => sourceFitsAge(s, job.ageMonths))
+          .map((s) => s.url),
+      );
+      mirror = mirror.filter((m) => fitting.has(m.url));
+    }
     const foundList = foundRows(
       counted(records, job),
       mirror,

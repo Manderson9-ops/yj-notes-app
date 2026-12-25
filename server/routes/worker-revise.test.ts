@@ -459,3 +459,85 @@ describe("보류와 관리자(A8)·목록 알림", () => {
     expect(await note()).toBeUndefined();
   });
 });
+
+describe("검토 지적", () => {
+  const URL_B = "https://www.cdc.gov/synthetic/second";
+  const REF_B = "둘째 기관 · 둘째 안내문";
+
+  it("두 번 고쳐도 앞 판 할 일의 출처가 남고, 쓰지 않는 출처는 이어받지 않는다", async () => {
+    const id = await ready();
+    expect((await finish(await claim())).status).toBe(200);
+    sql(
+      "INSERT INTO ask_revise (find_id, question_id, turn_id, created_at, updated_at) VALUES (999, ?, 0, '2030-01-01', '2030-01-01')",
+      id,
+    );
+    const second = {
+      ...revisedAnswer,
+      tryNow: [
+        { action: "둘째 자료의 할 일이에요", basis: REF_B },
+        ...revisedAnswer.tryNow.slice(1, 2),
+      ],
+    };
+    const c = await claim();
+    const res = await finish(c, {
+      answer: second,
+      sources: [{ ...SOURCE, ref: REF_B, url: URL_B }],
+    });
+    expect(res.status).toBe(200);
+    const d = await detail(id);
+    expect(d.revisions.map((r) => r.sources.map((s) => s.url))).toEqual([[URL_A], [URL_A, URL_B]]);
+  });
+
+  it("지금 답의 위기 표시가 unclear 뿐이어도 집지 않고 닫는다", async () => {
+    await ready();
+    sql(
+      "UPDATE ask_answer SET answer_json = json_set(answer_json, '$.crisis', json('[\"unclear\"]'))",
+    );
+    expect((await claimRaw()).status).toBe(204);
+    expect(row()).toMatchObject({ status: "kept", code: "closed", attempts: 0 });
+  });
+
+  it("버린 자료로 올리면 409 이고 kept 로 닫으며 보류를 만들지 않는다", async () => {
+    await ready();
+    const c = await claim();
+    sql("UPDATE evidence_found SET status = 'discarded'");
+    const res = await finish(c, { holds: [{ url: URL_A, code: "conflict" }] });
+    expect(res.status).toBe(409);
+    expect(row()).toMatchObject({ status: "kept", code: "discarded" });
+    expect(history()).toEqual([]);
+    expect(rows(h, "SELECT * FROM evidence_hold")).toEqual([]);
+  });
+
+  it("claim 과 확인분 받기에 버린 주소를 싣는다(물을 때만)", async () => {
+    await ready();
+    sql("UPDATE evidence_found SET status = 'discarded'");
+    const c = await (await claimRaw()).json<{ discarded: string[] }>();
+    expect(c.discarded).toEqual([URL_A]);
+    const asked = await workerCall(h, "GET", "/api/worker/research/approved?discarded=1");
+    expect(await asked.json()).toMatchObject({ discarded: [URL_A] });
+    const old = await workerCall(h, "GET", "/api/worker/research/approved");
+    expect(await old.json()).not.toHaveProperty("discarded");
+  });
+
+  it("보류는 아직 정하지 않은 행에만 건다", async () => {
+    await ready();
+    const c = await claim();
+    sql("UPDATE evidence_found SET status = 'confirmed'");
+    await finish(c, {
+      result: "kept",
+      code: "no_passed",
+      holds: [{ url: URL_A, code: "conflict" }],
+    });
+    expect(rows(h, "SELECT * FROM evidence_hold")).toEqual([]);
+  });
+
+  it.each([{ grade: "다" }, { url: "https://www.healthychildren.org/synthetic/food" }])(
+    "「다」 자료를 use=basis 로 보내 할 일의 근거로 쓰면 422",
+    async (over) => {
+      await ready();
+      const res = await finish(await claim(), { sources: [{ ...SOURCE, ...over }] });
+      expect(res.status).toBe(422);
+      expect(history()).toEqual([]);
+    },
+  );
+});

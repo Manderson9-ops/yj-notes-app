@@ -468,7 +468,7 @@ export function matchQuote(candidate: string, paragraphs: readonly string[]): st
 export const CONTEXT_MAX = 300;
 
 export interface QuoteContext {
-  /** 바로 위 제목(없으면 빈 글). 목록 안의 글이면 그 목록 바로 앞 문단. */
+  /** 바로 위 제목(없으면 빈 글). 목록 안의 글이면 「제목 / 목록 바로 앞 문단」. */
   heading: string;
   prev: string;
   paragraph: string;
@@ -481,19 +481,18 @@ export function quoteContext(blocks: readonly Block[], quote: string): QuoteCont
   const at = needle === "" ? -1 : blocks.findIndex((b) => fold(b.text).text.includes(needle));
   const cut = (i: number): string => (i < 0 ? "" : (blocks[i]?.text ?? "").slice(0, CONTEXT_MAX));
   if (at < 0) return { heading: "", prev: "", paragraph: "", next: "" };
+  // 목록 안의 글은 목록 앞 문단(「하지 마세요:」)도, 그 위의 진짜 제목도 함께 본다
+  let start = at;
+  while (blocks[at]?.tag === "li" && start > 0 && blocks[start - 1]?.tag === "li") start--;
+  const lead = blocks[at]?.tag === "li" ? start - 1 : -1;
   let head = -1;
-  if (blocks[at]?.tag === "li") {
-    let i = at;
-    while (i > 0 && blocks[i - 1]?.tag === "li") i--;
-    head = i - 1;
-  } else {
-    for (let i = at - 1; i >= 0; i--)
-      if (HEADING.test(blocks[i]?.tag ?? "")) {
-        head = i;
-        break;
-      }
-  }
-  return { heading: cut(head), prev: cut(at - 1), paragraph: cut(at), next: cut(at + 1) };
+  for (let i = lead >= 0 ? lead : at - 1; i >= 0; i--)
+    if (HEADING.test(blocks[i]?.tag ?? "")) {
+      head = i;
+      break;
+    }
+  const heading = [cut(head), lead === head ? "" : cut(lead)].filter(Boolean).join(" / ");
+  return { heading, prev: cut(at - 1), paragraph: cut(at), next: cut(at + 1) };
 }
 
 export const AGE_PHRASE_MAX = 120;
@@ -535,10 +534,11 @@ const isMonths = (unit: string): boolean => /month|개월/.test(unit);
 /** [식, 범위 만들기]. 앞의 것이 먼저다. */
 const AGE_FORMS: readonly [RegExp, (m: RegExpExecArray) => AgeRange | null][] = [
   [
-    new RegExp(`(\\d+)(?:${YEARS}|${MONTHS})?\\s*-\\s*(\\d+)(${YEARS}|${MONTHS})`, "g"),
+    new RegExp(`(\\d+)(${YEARS}|${MONTHS})?\\s*-\\s*(\\d+)(${YEARS}|${MONTHS})`, "g"),
     (m) => {
-      const [a, b, unit] = [Number(m[1]), Number(m[2]), m[3] ?? ""];
-      if (a > b) return null;
+      const [a, first, b, unit] = [Number(m[1]), m[2], Number(m[3]), m[4] ?? ""];
+      // 앞뒤 단위가 다르면(「2 years to 36 months」) 모르는 것으로 본다
+      if (a > b || (first !== undefined && isMonths(first) !== isMonths(unit))) return null;
       return isMonths(unit) ? { min: a, max: b } : { min: a * 12, max: b * 12 + 11 };
     },
   ],
@@ -567,16 +567,34 @@ const AGE_FORMS: readonly [RegExp, (m: RegExpExecArray) => AgeRange | null][] = 
   ],
 ];
 
-/** 읽지 못한 조건 말이 남으면 범위를 모르는 것으로 본다. */
-const AGE_QUALIFIER =
-  /이하|이전|이후|부터|까지|넘|up to|until|younger|older|under|over|after|before|from\b.*\bto\b/;
+/**
+ * 나이 식을 뺀 나머지에 남아도 뜻을 바꾸지 않는 낱말. 여기에 없는 말(less than·or less·at least·
+ * not·birth·전·보다 어린 따위)이 하나라도 남으면 범위를 모르는 것으로 본다.
+ */
+const AGE_FILLER = new Set(
+  (
+    "a the of for and your age ages aged child children kid kids toddler toddlers preschooler " +
+    "preschoolers tips parents 만 아이 아이들 아동 어린이 영유아 유아 대상 위한"
+  ).split(" "),
+);
+/** 낱말 뒤의 조사. 「까지」「부터」는 넣지 않는다(뜻이 바뀐다). */
+const PARTICLE = /(?:에게|을|를|의|은|는|이|가|용)$/;
+const AGE_PUNCT = /[^\p{L}\s.,:;!?()'"’·|-]/u;
 
-/** 나이 구절 → 개월 범위. 단위가 없거나, 범위가 둘 이상이거나, 읽지 못한 조건이 있으면 null. */
+const onlyFiller = (rest: string): boolean =>
+  !AGE_PUNCT.test(rest) &&
+  (rest.match(/\p{L}+/gu) ?? []).every(
+    (w) => AGE_FILLER.has(w) || AGE_FILLER.has(w.replace(PARTICLE, "")),
+  );
+
+/** 나이 구절 → 개월 범위. 단위가 없거나, 범위가 둘 이상이거나, 모르는 말·기호가 남으면 null. */
 export function parseAge(text: string): AgeRange | null {
   let rest = fold(text.toLowerCase())
     .text.replace(/[~∼〜]/g, "-")
     .replace(/(\d)\s*to\s*(\d)/g, "$1-$2")
-    .replace(/(months?|years?|개월|세)\s+to\s+(\d)/g, "$1-$2");
+    .replace(/(months?|years?|개월|세)\s+to\s+(\d)/g, "$1-$2")
+    // 범위 앞의 from(「from 2 to 5 years」). 「from 2 years」의 from 은 남는다
+    .replace(/\bfrom\s+(?=\d+\s*(?:months?|years?|개월|세)?\s*-\s*\d)/g, "");
   const found: (AgeRange | null)[] = [];
   for (const [form, read] of AGE_FORMS) {
     for (const m of [...rest.matchAll(form)]) found.push(read(m));
@@ -584,7 +602,7 @@ export function parseAge(text: string): AgeRange | null {
   }
   const only = found[0];
   if (found.length !== 1 || !only) return null;
-  return /\d/.test(rest) || AGE_QUALIFIER.test(rest) ? null : only;
+  return onlyFiller(rest) ? only : null;
 }
 
 export const ageFits = (range: AgeRange | null, ageMonths: number | null | undefined): boolean =>

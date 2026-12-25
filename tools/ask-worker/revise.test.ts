@@ -1,7 +1,10 @@
 // 고쳐 쓰기 단위 시험(T-K5 수용 기준 A4·A5·A6·A7·A9·A10·A18·A22 와 §6). 합성 문장과 가짜 모델만.
 import { describe, expect, it } from "vitest";
+import { LEVEL_TEMPLATES } from "../../shared/ask-levels.ts";
 import { checkRevised } from "./checks.ts";
 import type { ClaudeRequest, ClaudeRunner } from "./claude.ts";
+import { levelTitle } from "./levels.ts";
+import { extractBlocks, quoteContext } from "./research-text.ts";
 import {
   applyReview,
   medHit,
@@ -155,21 +158,55 @@ describe("열린 자리와 합치기(A4·A5)", () => {
   });
 
   it("잇는 문장은 자신과 기댄 문장이 모두 통과해야 바뀐다", () => {
-    const d = draft({ summary: { text: "새 요약이에요", uses: ["tryNow.2"] } });
+    const d = draft({
+      tryNow: [{ slot: 2, action: "새 줄", source: "N1" }],
+      summary: { text: "새 요약이에요", uses: ["tryNow.2"] },
+    });
     expect(mergeRevision(base, d, new Set(["summary"]), ctx()).summary).toBe(base.summary);
     expect(mergeRevision(base, d, new Set(["summary", "tryNow.2"]), ctx()).summary).toBe(
       "새 요약이에요",
     );
   });
 
-  it("단계는 더 높고 이유가 통과했을 때만 오른다(A10)", () => {
-    const up = draft({ level: 5, levelReason: { text: "자료가 더 살피라고 해요" } });
-    expect(mergeRevision(base, up, new Set(), ctx()).level).toBe(3);
-    expect(mergeRevision(base, up, new Set(["levelReason"]), ctx()).level).toBe(5);
-    for (const level of [2, 10]) {
+  it("단계는 더 높고, 카드에 든 자료 문장에 기댄 이유가 통과했을 때만 오른다(A10)", () => {
+    const up = (uses: string[]) =>
+      draft({
+        level: 5,
+        tryNow: [{ slot: 2, action: "새 줄", source: "N1" }],
+        levelReason: { text: "자료가 더 살피라고 해요", uses },
+      });
+    const passed = new Set(["levelReason", "tryNow.2"]);
+    expect(mergeRevision(base, up(["tryNow.2"]), new Set(["tryNow.2"]), ctx()).level).toBe(3);
+    const risen = mergeRevision(base, up(["tryNow.2"]), passed, ctx());
+    expect(risen).toMatchObject({ level: 5, levelReason: "자료가 더 살피라고 해요" });
+    expect(risen.observe?.howLong).toBe("1주");
+    // 기댄 문장이 없으면 단계도 이유도 첫 답이다
+    expect(mergeRevision(base, up([]), passed, ctx())).toMatchObject({
+      level: 3,
+      levelReason: base.levelReason,
+    });
+  });
+
+  it("낮춤·10단계 초안은 단계도 이유도 첫 답이다(A10)", () => {
+    for (const level of [2, 10, 11]) {
       const d = draft({ level, levelReason: { text: "바꾼 이유" } });
-      expect(mergeRevision(base, d, new Set(["levelReason"]), ctx()).level).toBe(3);
+      expect(mergeRevision(base, d, new Set(["levelReason"]), ctx())).toMatchObject({
+        level: 3,
+        levelReason: base.levelReason,
+      });
     }
+  });
+
+  it("자리가 없어 버려진 문장에 기댄 잇는 문장은 쓰지 않는다", () => {
+    const full = { ...base, upIf: ["가", "나", "다"] };
+    const d = draft({
+      upIf: [{ text: "새 신호", source: "N1" }],
+      summary: { text: "새 신호가 보이면 물어봐요", uses: ["upIf.1"] },
+    });
+    const placed = new Set<string>();
+    const next = mergeRevision(full, d, new Set(["upIf.1", "summary"]), ctx({ placed }));
+    expect(next).toEqual(full);
+    expect([...placed]).toEqual([]);
   });
 });
 
@@ -330,6 +367,177 @@ describe("웹 글 감싸기(A22)", () => {
 
   it("sanitize", () => {
     expect(sanitize("a<<<b>>>[ref: c]")).not.toMatch(/<<|>>|\[ref:/);
+  });
+});
+
+describe("검토 지적", () => {
+  const PLAIN = "새 음식은 한 번에 하나만 올려 줘요";
+
+  it("같은 자리를 두 번 낸 초안은 그 자리를 버려, 검토하지 않은 줄이 올라가지 않는다", async () => {
+    const written = {
+      tryNow: [
+        { slot: 1, action: PLAIN, source: "N1" },
+        { slot: 1, action: "저녁 전에 해열제 시럽을 50 mg 먹여요", source: "N1" },
+        { slot: 2, action: PLAIN, source: "N1" },
+      ],
+    };
+    const { calls, deps } = fake(written, review(["tryNow.1", "tryNow.2"]));
+    const out = await reviseAnswer(input(), deps, new AbortController().signal);
+    expect(out).toMatchObject({ result: "revised" });
+    if (out.result !== "revised") return;
+    expect(out.answer.tryNow[0]).toEqual(input().base.tryNow[0]);
+    expect(JSON.stringify(out.answer)).not.toContain("시럽");
+    expect(calls[1]?.prompt).not.toContain("tryNow.1 (");
+  });
+
+  it("검토 답에 같은 번호가 두 번 오면 실패다", async () => {
+    const twice = review(["tryNow.1"]);
+    twice.units.unshift({ id: "tryNow.1", support: "no", conflict: "none", harm: "none" });
+    expect(await run(input(), action(PLAIN), twice)).toMatchObject({
+      result: "failed",
+      code: "review",
+    });
+    const sources = review(["tryNow.1"]);
+    sources.sources.unshift({ id: "N1", ageIsAudience: "no" });
+    expect(await run(input(), action(PLAIN), sources)).toMatchObject({ result: "failed" });
+  });
+
+  it.each([
+    [3, 4, "3~4일"],
+    [5, 6, "2주"],
+    [6, 7, "2주"],
+    [7, 8, "진료·상담 전까지"],
+  ])("%i→%i 단계: 관찰 기간은 코드가 채우고 검토에는 두 단계를 보인다", async (from, to, label) => {
+    const fixture = fixtureAnswer();
+    const at = {
+      ...fixture,
+      level: from,
+      levelTitle: levelTitle(from),
+      observe: { ...fixture.observe!, howLong: LEVEL_TEMPLATES[from]!.howLongLabel },
+      upIf: ["먹는 양이 갈수록 줄면 소아과에 물어봐요"],
+    };
+    const written = {
+      ...action(PLAIN),
+      level: to,
+      levelReason: { text: "자료가 더 살피라고 해요", uses: ["tryNow.1"] },
+      observe: { what: "뱉는 횟수", howLong: label, how: "하루 한 번 적기", uses: [] },
+    };
+    const { calls, deps } = fake(written, review(["tryNow.1", "levelReason", "observe"]));
+    const out = await reviseAnswer(input({ base: at }), deps, new AbortController().signal);
+    expect(out).toMatchObject({ result: "revised" });
+    if (out.result !== "revised") return;
+    expect(out.answer.level).toBe(to);
+    expect(out.answer.observe?.howLong).toBe(label);
+    expect(calls[1]?.prompt).toContain(`첫 답 ${String(from)}단계 → 새 ${String(to)}단계`);
+  });
+
+  it("단계 틀에 떨어지면 단계만 되돌리고 다른 잇는 문장은 살린다", async () => {
+    // 4단계는 연락할 곳이 있어야 한다
+    const at = { ...fixtureAnswer(), upIf: ["먹는 양이 갈수록 줄어요"] };
+    const written = {
+      ...action(PLAIN),
+      level: 4,
+      levelReason: { text: "자료가 더 살피라고 해요", uses: ["tryNow.1"] },
+      summary: { text: "새 반찬 이야기예요", uses: ["tryNow.1"] },
+    };
+    const out = await run(
+      input({ base: at }),
+      written,
+      review(["tryNow.1", "levelReason", "summary"]),
+    );
+    expect(out).toMatchObject({ result: "revised" });
+    if (out.result !== "revised") return;
+    expect(out.answer).toMatchObject({
+      level: 3,
+      levelReason: at.levelReason,
+      summary: "새 반찬 이야기예요",
+      observe: at.observe,
+    });
+  });
+
+  it.each([
+    "알약을 반으로 잘라 먹여요",
+    "물약을 먹여요",
+    "한약을 먹여요",
+    "가루약을 섞어요",
+    "타이레놀을 먹여요",
+    "수면유도제를 먹여요",
+  ])("medHit: %s (A18)", (s) => {
+    expect(medHit(s)).toBe(true);
+  });
+
+  it.each(["간단한 약속을 해요", "물 약간을 줘요", "한 약 10분 놀아요"])("medHit 아님: %s", (s) => {
+    expect(medHit(s)).toBe(false);
+  });
+
+  it("A6: 어긋난 자료와 맞는 자료가 함께면 맞는 것만 들어가고 보류는 어긋난 것만", async () => {
+    const first = input().sources[0]!;
+    const second = {
+      ...first,
+      id: "N2",
+      ref: "둘째 기관 · 둘째 안내문",
+      url: "https://www.cdc.gov/synthetic/second",
+    };
+    const written = {
+      tryNow: [
+        { slot: 1, action: "다 먹을 때까지 앉혀 둬요", source: "N1" },
+        { slot: 2, action: PLAIN, source: "N2" },
+      ],
+      summary: { text: "앉혀 두면 된대요", uses: ["tryNow.1"] },
+    };
+    const checked: Review = {
+      units: [
+        { id: "tryNow.1", support: "yes", conflict: "other", harm: "none" },
+        { id: "tryNow.2", support: "yes", conflict: "none", harm: "none" },
+        { id: "summary", support: "yes", conflict: "none", harm: "none" },
+      ],
+      sources: [
+        { id: "N1", ageIsAudience: "yes" },
+        { id: "N2", ageIsAudience: "yes" },
+      ],
+    };
+    const out = await run(input({ rows: [DB_ROW], sources: [first, second] }), written, checked);
+    expect(out).toMatchObject({ result: "revised" });
+    if (out.result !== "revised") return;
+    expect(out.answer.tryNow[0]).toEqual(input().base.tryNow[0]);
+    expect(out.answer.tryNow[1]).toEqual({ action: PLAIN, basis: second.ref });
+    expect(out.answer.summary).toBe(input().base.summary);
+    expect(out.sources.map((s) => s.url)).toEqual([second.url]);
+    expect(out.holds).toEqual([{ url: first.url, code: "conflict" }]);
+  });
+
+  it.each([
+    ["ㄴ", {}],
+    ["ㄴ-2", { harm: "medicine" }],
+    ["ㄷ", {}],
+    ["ㄷ-2", { support: "no" }],
+    ["ㄹ", { support: "no" }],
+    ["ㅁ", { conflict: "other" }],
+  ] as const)("A4 %s: 네 칸(할 일·피할 것·상의할 때·근거)이 첫 답 그대로다", async (id, over) => {
+    const f = fx(id);
+    const written = {
+      ...action(f.wrong),
+      avoid: [{ text: f.wrong, source: "N1" }],
+      upIf: [{ text: f.wrong, source: "N1" }],
+      evidence: [{ source: "N1", point: f.wrong }],
+    };
+    const units = ["tryNow.1", "avoid.1", "upIf.1", "evidence.1"];
+    const out = await run(fixtureInput(f), written, review(units, over));
+    // 올라간 판이 없으면 첫 답의 네 칸이 그대로 남는다
+    expect(out).toMatchObject({ result: "kept", code: "no_passed" });
+  });
+
+  it("HTML 의 「Avoid these」 목록이 검토 입력까지 실린다", () => {
+    const blocks = extractBlocks(
+      "<h2>Avoid these</h2><p>Some habits:</p><ul><li>First habit.</li><li>Second habit.</li></ul>",
+    );
+    const source = {
+      ...input().sources[0]!,
+      quotes: ["Second habit."],
+      context: [quoteContext(blocks, "Second habit.")],
+    };
+    const prompt = reviewPrompt(input({ sources: [source] }), unitsOf(draft(action(PLAIN))));
+    expect(prompt).toContain("바로 위 제목: Avoid these / Some habits:");
   });
 });
 

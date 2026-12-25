@@ -4,6 +4,7 @@ import type { Context, Hono } from "hono";
 import type { AppEnv } from "../app";
 import { activeTurnSql, collectStrings, LEASE_MS, parseCard, WORKER_ACTIVE } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
+import { anyDiscarded, discardedUrls } from "../research/discarded";
 import { checkUrl, hostOf } from "../research/sanitize";
 import { reviseChange } from "../../shared/ask-change";
 import { hasForbiddenWord } from "../../shared/ask-forbidden";
@@ -14,7 +15,7 @@ import {
   type Answer,
 } from "../../shared/ask-schema";
 import { cleanOrg, cleanWeb, QUOTE_MAX_CHARS } from "../../shared/research-clean";
-import { hostAllowed } from "../../shared/research-hosts";
+import { hostAllowed, linkOnly } from "../../shared/research-hosts";
 import {
   REVISE_MAX_ATTEMPTS,
   ReviseFinishSchema,
@@ -32,12 +33,16 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const crisisIn = (column: string) =>
   `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, '$.crisis') k WHERE k.value <> 'unclear')`;
 
+/** 지금 답에 부모 위기 표시 칸이 있는가(`unclear` 만 있어도). 고친 답에는 그 칸을 실을 수 없다. */
+const answerHasCrisis = (column: string) =>
+  `json_type(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, '$.crisis') IS NOT NULL`;
+
 /** 고쳐 쓸 수 없게 된 건(삭제·위급 잠금·부모 위기·지금 답 10단계). 첫 답이 아직 없는 건은 뒤의 두 조건에 안 걸린다. */
 const gone = (r: string) => `(
   NOT EXISTS (SELECT 1 FROM ask_question q WHERE q.id = ${r}.question_id
     AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0)
   OR EXISTS (SELECT 1 FROM ask_answer a WHERE a.question_id = ${r}.question_id
-    AND (a.level >= 10 OR ${crisisIn("a.answer_json")}))
+    AND (a.level >= 10 OR ${answerHasCrisis("a.answer_json")}))
   OR EXISTS (SELECT 1 FROM ask_turn t WHERE t.id = ${r}.turn_id
     AND (t.deleted_at IS NOT NULL OR t.red_flag = 1 OR ${crisisIn("t.reply_json")})))`;
 
@@ -109,7 +114,7 @@ async function closeRow(db: D1Database, id: number, now: string) {
     .run();
 }
 
-/** 보류 넣기(문장마다 ?1·?2 뒤의 조건을 건다). 같은 주소의 모든 행에 건다. */
+/** 보류 넣기(문장마다 ?1·?2 뒤의 조건을 건다). 같은 주소의 아직 정하지 않은 행에만 건다. */
 const holdStatements = (
   db: D1Database,
   holds: ReviseFinish["holds"],
@@ -121,7 +126,7 @@ const holdStatements = (
     db
       .prepare(
         `INSERT INTO evidence_hold (evidence_id, code, created_at)
-         SELECT e.id, ?5, ?6 FROM evidence_found e WHERE e.url = ?4 AND ${cond}
+         SELECT e.id, ?5, ?6 FROM evidence_found e WHERE e.url = ?4 AND e.status = 'unconfirmed' AND ${cond}
          ON CONFLICT (evidence_id) DO NOTHING`,
       )
       .bind(...args, h.url, h.code, now),
@@ -156,7 +161,12 @@ function checkRevised(
     )
   )
     return null;
-  const brief = new Set(sources.filter((s) => s.use === "brief").map((s) => s.ref));
+  // 워커가 적은 `use` 만 믿지 않는다: 「다」 등급·글을 저장하지 않는 호스트는 근거 줄에만 쓸 수 있다
+  const brief = new Set(
+    sources
+      .filter((s) => s.use === "brief" || s.grade === "다" || linkOnly(s.url))
+      .map((s) => s.ref),
+  );
   if (next.tryNow.some((t) => brief.has(t.basis))) return null;
   if (!sources.every((s) => checkUrl(s.url) !== null && hostAllowed(hostOf(s.url)))) return null;
   return { answer: next, json };
@@ -169,7 +179,10 @@ function storedSources(finish: ReviseFinish): string {
       ref: s.ref,
       org: cleanOrg(s.org, hostOf(s.url)),
       url: s.url,
-      quote: s.grade === "나" && s.quote !== null ? cleanWeb(s.quote, QUOTE_MAX_CHARS) : null,
+      quote:
+        s.grade === "나" && s.quote !== null && !linkOnly(s.url)
+          ? cleanWeb(s.quote, QUOTE_MAX_CHARS)
+          : null,
     })),
   );
 }
@@ -237,6 +250,7 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
       question: { body: q.body, askedBy: q.asked_by },
       turnBody: q.turn_body,
       answer,
+      discarded: await discardedUrls(db),
     });
   });
 
@@ -302,6 +316,18 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
       return jsonResponse(200, { status: "kept" });
     }
 
+    // 관리자가 버린 자료로는 고치지 않는다. 다시 해도 같으므로 닫는다
+    const urls = (finish.sources ?? []).map((s) => s.url);
+    if (await anyDiscarded(db, urls)) {
+      await db
+        .prepare(
+          `UPDATE ask_revise SET status = 'kept', code = 'discarded', lease_until = NULL, updated_at = ?3
+           WHERE ${mine("ask_revise")}`,
+        )
+        .bind(...args)
+        .run();
+      return conflict("closed");
+    }
     const current = parseCard(row.answer_json);
     const checked = current ? checkRevised(finish, current) : null;
     if (!current || !checked) {

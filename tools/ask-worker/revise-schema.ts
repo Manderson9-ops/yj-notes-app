@@ -7,7 +7,7 @@ const linked = z
   .nullable()
   .default(null);
 
-export const draftSchema = z.object({
+const draftShape = z.object({
   tryNow: z
     .array(
       z.object({
@@ -35,6 +35,15 @@ export const draftSchema = z.object({
   forAsker: linked,
   limits: linked,
 });
+
+/**
+ * 같은 자리(`slot`)를 두 번 낸 할 일은 모두 버린다. 문장 번호가 겹치면 검사·검토한 줄과
+ * 합치는 줄이 달라질 수 있다. 검사·검토·합치기는 여기서 나온 같은 초안을 쓴다.
+ */
+export const draftSchema = draftShape.transform((d) => ({
+  ...d,
+  tryNow: d.tryNow.filter((t) => d.tryNow.filter((x) => x.slot === t.slot).length === 1),
+}));
 export type Draft = z.infer<typeof draftSchema>;
 
 export const reviewSchema = z.object({

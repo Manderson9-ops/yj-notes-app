@@ -441,6 +441,52 @@ describe("찾은 자료로 고친 답(T-K5, A14·A15)", () => {
     expect(card.querySelector("blockquote b")).toBeNull();
   });
 
+  it("두 번 고친 질문: 마지막 판 카드에 앞 판 할 일의 출처 표시도 남는다", async () => {
+    const first = revised(find("found", "자료를 찾았어요"));
+    const [v2] = first.revisions;
+    const third = {
+      ...revisedAnswer,
+      tryNow: [...revisedAnswer.tryNow, { action: "셋째 판 할 일이에요", basis: "합성 안내 셋" }],
+    };
+    routes["GET /ask/7"] = () =>
+      json(200, {
+        ...first,
+        answer: { ...first.answer, answer: third },
+        history: [
+          ...first.history,
+          { version: 2, level: 5, createdAt: "2020-01-15T03:20:00.000Z", answer: revisedAnswer },
+        ],
+        // 서버는 그 판의 답이 아직 쓰는 앞 판 출처를 이어 붙여 준다
+        revisions: [
+          v2,
+          {
+            ...v2,
+            version: 3,
+            sources: [
+              ...(v2?.sources ?? []),
+              {
+                ref: "합성 안내 셋",
+                tag: "확인 전 · 셋째 기관",
+                url: "https://www.cdc.gov/synthetic/three",
+                quote: null,
+              },
+            ],
+          },
+        ],
+      });
+    renderAsk();
+    const card = await screen.findByRole("article", { name: "3번째 답" });
+    expect(
+      within(card)
+        .getAllByTestId("ask-source")
+        .map((s) => s.textContent),
+    ).toEqual([
+      " 확인 전 · 합성 기관 · 열기",
+      ` 관리자 확인 · ${NHS} · 열기`,
+      " 확인 전 · 셋째 기관 · 열기",
+    ]);
+  });
+
   it("고치는 중이면 서버의 줄만 보이고 자료 캡슐의 단추가 없다", async () => {
     routes["GET /ask/7"] = () =>
       json(200, revised(find("revising", "자료를 찾아 답을 고치고 있어요")));

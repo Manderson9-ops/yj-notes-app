@@ -354,7 +354,8 @@ export function createClient(
     },
     async researchApproved(signal) {
       const res = await call(
-        "/api/worker/research/approved",
+        // 버린 주소는 달라고 할 때만 온다(옛 워커는 모르는 칸을 받지 않는다)
+        "/api/worker/research/approved?discarded=1",
         "GET",
         undefined,
         signal,

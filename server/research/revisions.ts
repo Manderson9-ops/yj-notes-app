@@ -1,4 +1,5 @@
 // GET /api/ask/:id 의 `revisions`(찾은 자료로 고친 답, T-K5 · docs/05).
+import { parseCard } from "../ask/turns";
 import { REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { NHS_LICENSE } from "../../shared/research-hosts";
@@ -60,6 +61,39 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
     const org = host === "nhs.uk" || host.endsWith(".nhs.uk") ? NHS_LICENSE : s.org;
     return `${confirmed.has(s.url) ? REVISE_COPY.confirmed : REVISE_COPY.unconfirmed} · ${org}`;
   };
+  // 앞 판에서 넣은 웹 할 일은 뒤 판에 그대로 남는다: 그 판의 답이 아직 쓰는 출처를 이어받는다
+  const answers = await db
+    .prepare(
+      `SELECT version, answer_json FROM ask_answer_history WHERE question_id = ?1
+       UNION ALL
+       SELECT COALESCE((SELECT MAX(h.version) FROM ask_answer_history h WHERE h.question_id = ?1), 0) + 1,
+              answer_json
+       FROM ask_answer WHERE question_id = ?1`,
+    )
+    .bind(questionId)
+    .all<{ version: number; answer_json: string }>();
+  const usedRefs = new Map(
+    answers.results.map((a) => {
+      const card = parseCard(a.answer_json);
+      return [
+        a.version,
+        new Set([
+          ...(card?.tryNow ?? []).map((t) => t.basis),
+          ...(card?.evidence ?? []).map((e) => e.ref),
+        ]),
+      ];
+    }),
+  );
+  const earlier = new Map<string, Stored>();
+  const sourcesOf = (r: Row): Stored[] => {
+    const own = list(r.sources).filter(stored);
+    const used = usedRefs.get(r.version);
+    const carried = [...earlier.values()].filter(
+      (s) => used?.has(s.ref) === true && !own.some((o) => o.ref === s.ref),
+    );
+    for (const s of own) earlier.set(s.ref, s);
+    return [...carried, ...own];
+  };
   return results.map((r) => ({
     version: r.version,
     afterTurnId: r.after_turn_id,
@@ -71,8 +105,6 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
       r.change === "action"
         ? list(r.changed).filter((x): x is string => typeof x === "string")
         : [],
-    sources: list(r.sources)
-      .filter(stored)
-      .map((s) => ({ ref: s.ref, tag: tag(s), url: s.url, quote: s.quote })),
+    sources: sourcesOf(r).map((s) => ({ ref: s.ref, tag: tag(s), url: s.url, quote: s.quote })),
   }));
 }

@@ -9,7 +9,7 @@ import { sameMethod } from "./family.ts";
 import type { KnowledgeRow } from "./find-plan.ts";
 import MED_WORDS from "./med-words.json" with { type: "json" };
 import { numbers, type QuoteContext } from "./research-text.ts";
-import { mergeRevision, openSlots } from "./revise-merge.ts";
+import { mergeRevision, openSlots, raisedLevel } from "./revise-merge.ts";
 import {
   DRAFT_JSON_SCHEMA,
   draftSchema,
@@ -32,11 +32,13 @@ const MED = [...MED_WORDS.medicine, ...MED_WORDS.treatment].map((w) => w.replace
 /** 「약」 한 글자: 「약속」「약간」과 어림의 「약 10분」은 봐주고 「약 한 알」은 잡는다. */
 const DRUG =
   /(?<![가-힣])약(?:을|은|이|도|먹|\s(?!(?:\d+(?:\s*[~∼–-]\s*\d+)?|한|두|세|네|다섯|열|반)\s*(?:초|분|시간|나절|일|주일|주(?!치)|개월|달|년))|$)/;
+/** 「~약」 합친 말. 빈칸을 지우면 「한 약속」「물 약간」이 걸리므로 원문 글자로 본다. */
+const DRUG_COMPOUND = /(?:알|물|가루|한|안)약(?![속간])/;
 
 /** 약 권함·위급 처치 지시의 낱말이 있는가. */
 export function medHit(text: string): boolean {
   const packed = text.replace(/\s+/g, "").toLowerCase();
-  return MED.some((w) => packed.includes(w)) || DRUG.test(text);
+  return MED.some((w) => packed.includes(w)) || DRUG.test(text) || DRUG_COMPOUND.test(text);
 }
 
 /** 모델 입력에만 쓴다: 표지와 ref 꼬리표를 흉내 낸 글자를 빈칸으로. */
@@ -153,8 +155,12 @@ export interface Unit {
   uses: readonly string[];
 }
 
-/** 초안의 문장들. 자료 문장이 앞이고 잇는 문장이 뒤다. */
-export function unitsOf(draft: Draft): Unit[] {
+/**
+ * 초안의 문장들. 자료 문장이 앞이고 잇는 문장이 뒤다.
+ * `baseLevel` 을 주고 초안이 단계를 올리면 관찰 기간은 코드가 채우므로 문장에서 뺀다.
+ */
+export function unitsOf(draft: Draft, baseLevel?: number): Unit[] {
+  const raised = baseLevel !== undefined && raisedLevel(draft, baseLevel) !== null;
   const unit = (id: string, text: string, source: string | null, uses: readonly string[] = []) => ({
     id,
     text,
@@ -177,7 +183,11 @@ export function unitsOf(draft: Draft): Unit[] {
       ? [
           unit(
             "observe",
-            [draft.observe.what, draft.observe.howLong, draft.observe.how].join(" "),
+            [
+              draft.observe.what,
+              ...(raised ? [] : [draft.observe.howLong]),
+              draft.observe.how,
+            ].join(" "),
             null,
             draft.observe.uses,
           ),
@@ -229,7 +239,7 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
   const known = new Set(numbers(collectStrings([input.sources.map((s) => s.quotes)]).join(" ")));
   const fromBase = new Set(numbers(collectStrings(input.base).join(" ")));
   const seen = new Set<string>();
-  return unitsOf(draft).filter((u) => {
+  return unitsOf(draft, input.base.level).filter((u) => {
     if (seen.has(u.id)) return false;
     seen.add(u.id);
     const [name, num] = u.id.split(".");
@@ -247,7 +257,17 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
 }
 
 /** 검토 입력. 질문 글과 가족 기록은 넣지 않는다. */
-export function reviewPrompt(input: ReviseInput, units: readonly Unit[]): string {
+export function reviewPrompt(
+  input: ReviseInput,
+  units: readonly Unit[],
+  /** 초안이 낸 단계. 올리자는 것이면 단계 이유 문장에 함께 보인다. */
+  level: number | null = null,
+): string {
+  const step = raisedLevel({ level }, input.base.level);
+  const text = (u: Unit): string =>
+    u.id === "levelReason" && step !== null
+      ? `첫 답 ${String(input.base.level)}단계 → 새 ${String(step)}단계: ${u.text}`
+      : u.text;
   const used = new Set(units.map((u) => u.source));
   // 가족 기록 칸은 뺀다(undefined 는 JSON 에 실리지 않는다)
   const first = { ...input.base, fromRecords: undefined };
@@ -261,7 +281,7 @@ export function reviewPrompt(input: ReviseInput, units: readonly Unit[]): string
     "[문장]",
     ...units.map(
       (u) =>
-        `${u.id} (${u.source === null ? `잇는 문장, 기댐: ${u.uses.join(", ") || "없음"}` : `자료 ${u.source}`}): ${sanitize(u.text)}`,
+        `${u.id} (${u.source === null ? `잇는 문장, 기댐: ${u.uses.join(", ") || "없음"}` : `자료 ${u.source}`}): ${sanitize(text(u))}`,
     ),
     WEB_CLOSE,
   ].join("\n");
@@ -273,12 +293,17 @@ export interface Judged {
   holds: Hold[];
 }
 
+/** 같은 번호를 두 번 낸 검토 답. 느슨한 쪽을 고를 수 있으므로 통째로 버린다. */
+const repeated = (review: Review): boolean =>
+  [review.units, review.sources].some((list) => new Set(list.map((x) => x.id)).size < list.length);
+
 /** 검토 답을 여섯 검사의 4·5·6(과 3의 대상 나이)으로 읽는다. 답에 없거나 모르면 떨어진 것이다. */
 export function applyReview(
   units: readonly Unit[],
   review: Review,
   input: Pick<ReviseInput, "rows" | "sources">,
 ): Judged {
+  if (repeated(review)) return { passed: new Set(), earlier: new Set(), holds: [] };
   const answers = new Map(review.units.map((u) => [u.id, u]));
   const audience = new Set(
     review.sources.filter((s) => s.ageIsAudience === "yes").map((s) => s.id),
@@ -349,42 +374,47 @@ export async function reviseAnswer(
   const checked = await deps.runClaude(
     {
       model: deps.reviewModel,
-      prompt: reviewPrompt(input, units),
+      prompt: reviewPrompt(input, units, draft.data.level),
       systemPromptFile: deps.prompts.review,
       schemaJson: REVIEW_JSON_SCHEMA,
     },
     signal,
   );
   const review = reviewSchema.safeParse(checked.output);
-  if (!review.success) return { result: "failed", code: "review", holds: [] };
+  if (!review.success || repeated(review.data))
+    return { result: "failed", code: "review", holds: [] };
   const { passed, earlier, holds } = applyReview(units, review.data, input);
   const material = units.filter((u) => u.source !== null && passed.has(u.id));
   if (material.length === 0) return { result: "kept", code: "no_passed", holds };
 
   const refs = new Map(input.sources.map((s) => [s.id, s.ref]));
-  const merge = (linking: boolean) =>
+  const placed = new Set<string>();
+  const merge = (linking: boolean, raise: boolean) =>
     mergeRevision(input.base, draft.data, passed, {
       refOf: (id) => refs.get(id),
       confirmed: input.confirmed,
       earlier,
       open,
       linking,
+      raise,
+      placed,
     });
   const allowed = new Set([
     ...input.base.evidence.map((e) => e.ref),
     ...input.base.tryNow.map((t) => t.basis),
     ...refs.values(),
   ]);
-  let answer = merge(true);
-  if (checkRevised(answer, input.base, allowed).length > 0) {
-    answer = merge(false);
-    if (checkRevised(answer, input.base, allowed).length > 0)
-      return { result: "kept", code: "checks", holds };
+  const bad = (a: Answer) => checkRevised(a, input.base, allowed).length > 0;
+  // 마지막 검사에 떨어지면 단계만 먼저 되돌리고, 그래도 떨어지면 잇는 문장을 모두 되돌린다
+  let answer = merge(true, true);
+  if (bad(answer) && answer.level > input.base.level) answer = merge(true, false);
+  if (bad(answer)) {
+    answer = merge(false, false);
+    if (bad(answer)) return { result: "kept", code: "checks", holds };
   }
-  // 통과한 문장이 모두 자리에서 밀렸으면 고친 것이 없다
-  if (JSON.stringify(answer) === JSON.stringify(input.base))
-    return { result: "kept", code: "no_passed", holds };
-  const contributed = new Set(material.map((u) => u.source));
+  // 통과한 문장이 모두 자리에서 밀렸으면 고친 것이 없다. 출처도 카드에 들어간 문장만 센다
+  const contributed = new Set(material.filter((u) => placed.has(u.id)).map((u) => u.source));
+  if (contributed.size === 0) return { result: "kept", code: "no_passed", holds };
   const sources = input.sources
     .filter((s) => contributed.has(s.id))
     .slice(0, REVISE_SOURCES_MAX)
