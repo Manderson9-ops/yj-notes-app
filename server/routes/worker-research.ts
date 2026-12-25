@@ -283,7 +283,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
     const rows = await db
       .prepare(
         `SELECT id, url, title, org, domain, gap_kind, quotes, decided_at FROM evidence_found
-         WHERE status = 'confirmed' AND moved_at IS NULL ORDER BY decided_at DESC, id DESC LIMIT ?1`,
+         WHERE status = 'confirmed' AND moved_at IS NULL AND quotes <> '[]' ORDER BY decided_at DESC, id DESC LIMIT ?1`,
       )
       .bind(RESEARCH_APPROVED_LIMIT)
       .all<{

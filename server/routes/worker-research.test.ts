@@ -806,6 +806,17 @@ describe("GET /worker/research/approved", () => {
 
   const decidedAt = (i: number) => iso(Date.UTC(2030, 0, 2) + i * 1000);
 
+  it("인용이 빈 행은 100건 상한을 차지하지 않는다", async () => {
+    on();
+    const old = insertEvidence("confirmed", { decided: decidedAt(0) });
+    for (let i = 1; i <= 101; i++) insertEvidence("confirmed", { decided: decidedAt(i) });
+    sql("UPDATE evidence_found SET quotes = '[]' WHERE id <> ?", old);
+    const body = await (
+      await w("GET", "/api/worker/research/approved")
+    ).json<{ items: { id: number }[] }>();
+    expect(body.items.map((i) => i.id)).toEqual([old]);
+  });
+
   it("결정 시각이 id 순서와 다르면 결정 시각이 최근인 것이 먼저", async () => {
     on();
     const newest = insertEvidence("confirmed", { decided: decidedAt(9) });
