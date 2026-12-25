@@ -1,6 +1,9 @@
 // 동시에 찾기의 순수 규칙 시험(T-K4 A2·A10·A14·A15). 합성 자료만.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { GAP_KINDS } from "../../shared/research-schema.ts";
+import { GAP_KINDS, type GapKind } from "../../shared/research-schema.ts";
 import {
   adaptRow,
   countRows,
@@ -9,7 +12,9 @@ import {
   sameTopicDone,
   searchTopic,
 } from "./find-plan.ts";
+import { loadConfig } from "./config.ts";
 import type { ResearchRecord } from "./research-store.ts";
+import { makeResearcher } from "./worker.ts";
 
 const DENY = ["테스트아이"];
 const COMMON = GAP_KINDS[1];
@@ -64,7 +69,11 @@ describe("A14: 30일 안의 같은 찾기", () => {
     firstQuoteMs: null,
     ...over,
   });
-  const q = { domain: "feeding", topic: "점심을  적게 먹기", kinds: [COMMON] };
+  const q: { domain: string; topic: string; kinds: GapKind[] } = {
+    domain: "feeding",
+    topic: "점심을  적게 먹기",
+    kinds: [COMMON],
+  };
   const now = new Date("2030-01-10T00:00:00.000Z");
   const hit = (r: ResearchRecord, over: Partial<typeof q> = {}) =>
     sameTopicDone([r], { ...q, ...over }, now) !== null;
@@ -92,5 +101,30 @@ describe("A15: 주제 문구와 요지", () => {
     expect(gistOf(body, DENY)).toBe("장난감을 자주 던져요.");
     expect(gistOf(body, null)).toBe("");
     expect(gistOf(body, [])).toBe("");
+  });
+});
+
+describe("A19: 설정", () => {
+  const made = (value: string) => {
+    const home = mkdtempSync(join(tmpdir(), "yj-find-cfg-"));
+    try {
+      const file = join(home, "worker.env");
+      writeFileSync(file, `ASK_RESEARCH=1\nASK_RESEARCH_USE=1\nASK_RESEARCH_PARALLEL=${value}\n`);
+      const cfg = loadConfig({ file, env: { USERPROFILE: home }, requireToken: false });
+      mkdirSync(cfg.home, { recursive: true });
+      writeFileSync(cfg.researchAllowlist, "cdc.gov | CDC\n");
+      const r = makeResearcher(cfg, {
+        log: () => undefined,
+        ping: () => Promise.resolve(),
+        find: { findReport: () => Promise.resolve({ enabled: false }) },
+      });
+      return { parallel: r?.parallel ?? false, config: cfg.researchParallel };
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+  it("정확히 1 일 때만 새 길을 쓴다", () => {
+    expect(made("1")).toEqual({ parallel: true, config: true });
+    for (const v of ["true", "0", ""]) expect(made(v)).toEqual({ parallel: false, config: false });
   });
 });

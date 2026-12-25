@@ -24,7 +24,6 @@ import {
 import { GAP_KINDS, type GapKind } from "../shared/research-schema";
 import { ClaudeError, type ClaudeRunner } from "../tools/ask-worker/claude.ts";
 import { createClient, type FindClient } from "../tools/ask-worker/client.ts";
-import { loadConfig } from "../tools/ask-worker/config.ts";
 import type { Expansion } from "../tools/ask-worker/expand.ts";
 import { goodAnswer, goodFollowup, PACK, review } from "../tools/ask-worker/fixtures.ts";
 import { answerFollowup, cardQuestion } from "../tools/ask-worker/followup.ts";
@@ -38,8 +37,8 @@ import {
   RESEARCH_REVIEW_PROMPT_FILE,
   REVIEW_PROMPT_FILE,
 } from "../tools/ask-worker/prompts.ts";
-import type { Researcher } from "../tools/ask-worker/research.ts";
-import { makeResearcher } from "../tools/ask-worker/worker.ts";
+import { parseAllowlist } from "../tools/ask-worker/research-fetch.ts";
+import { createResearcher, type Researcher } from "../tools/ask-worker/research.ts";
 
 const COMMON = GAP_KINDS[1];
 const HANDLE = GAP_KINDS[0];
@@ -135,7 +134,7 @@ interface World {
   searchError?: () => ClaudeError | undefined;
   answerError?: () => ClaudeError | undefined;
   answer?: Parameters<typeof goodAnswer>[0];
-  env?: string;
+  dailyMax?: number;
   find?: Partial<FindClient>;
   pingMs?: number;
 }
@@ -195,34 +194,45 @@ function start(world: World = {}) {
     fetchFn: ((url: string, init: RequestInit) =>
       h.handle(new Request(url, init))) as unknown as typeof fetch,
   });
-  const file = join(home, "worker.env");
   const dataDir = join(home, "data");
-  mkdirSync(join(dataDir, ".guard"), { recursive: true });
-  writeFileSync(join(dataDir, ".guard", "denylist.txt"), "테스트아이\n교사a\n");
-  writeFileSync(
-    file,
-    `ASK_RESEARCH=1\nASK_RESEARCH_USE=1\nASK_RESEARCH_PARALLEL=1\nDATA_DIR=${dataDir}\n${world.env ?? ""}`,
-  );
-  const cfg = loadConfig({ file, env: { USERPROFILE: home }, requireToken: false });
-  mkdirSync(cfg.home, { recursive: true });
-  writeFileSync(cfg.researchAllowlist, "cdc.gov | CDC\nhealthychildren.org | AAP\n");
-  const research = makeResearcher(cfg, {
-    log: (event, fields) => logs.push(JSON.stringify({ event, ...fields })),
-    ping: () => Promise.resolve(),
-    client,
-    find: { findReport: world.find?.findReport ?? ((b, s) => client.findReport(b, s)) },
-    knowledge: () => Promise.resolve(world.rows ?? []),
+  const needsDir = join(home, "needs");
+  mkdirSync(dataDir, { recursive: true });
+  const research = createResearcher({
+    dir: join(home, "research"),
+    digestPath: join(home, "digest.json"),
+    allow: parseAllowlist("cdc.gov | CDC\nhealthychildren.org | AAP\n"),
     runClaude: researchClaude,
+    model: "opus",
+    prompts: {
+      judge: "judge.md",
+      search: "search.md",
+      pick: RESEARCH_PICK_PROMPT_FILE,
+      review: RESEARCH_REVIEW_PROMPT_FILE,
+    },
     fetch: (url) =>
       Promise.resolve(
         url === CDC || url === AAP
           ? new Response(HTML, { status: 200, headers: { "content-type": "text/html" } })
           : new Response("", { status: 404 }),
       ),
+    timeoutMs: 20_000,
+    dailyMax: world.dailyMax ?? 5,
+    judgeDailyMax: 20,
+    needsDir,
+    denylist: () => ["테스트아이", "교사a"],
+    log: (event, fields) => logs.push(JSON.stringify({ event, ...fields })),
+    ping: () => Promise.resolve(),
     now: () => clock,
+    useResearch: true,
     ...(world.pingMs ? { pingMs: world.pingMs } : {}),
+    find: {
+      dir: join(home, "research-finds"),
+      report: (b, s) => (world.find?.findReport ?? client.findReport)(b, s),
+      knowledge: () => Promise.resolve(world.rows ?? []),
+      judgePrompt: FIND_JUDGE_PROMPT_FILE,
+      deferHour: 22,
+    },
   });
-  if (!research) throw new Error("no researcher");
   made.push(research);
 
   const pipe: PipelineDeps = {
@@ -265,7 +275,7 @@ function start(world: World = {}) {
     calls,
     answerPrompts,
     events,
-    home: cfg.home,
+    home,
     one: () => handleOne(deps, signal),
     idle: () => research.runOne(signal),
     settled: () => research.settled?.() ?? Promise.resolve(),
@@ -447,7 +457,7 @@ describe("찾지 않는 질문", () => {
 
 describe("미룸·재시작·중단", () => {
   it("A7: 하루 몫이 차면 적어 두고, 다음 날 정한 시각 뒤에 한 건 찾아 목록에 알린다", async () => {
-    const first = start({ env: "ASK_RESEARCH_DAILY_MAX=0\n" });
+    const first = start({ dailyMax: 0 });
     const id = await ask();
     await first.one();
     await first.settled();
@@ -538,7 +548,7 @@ describe("미룸·재시작·중단", () => {
   });
 
   it("A10: 지운 질문의 미룬 파일은 다시 켜면 닫히고, 30일 지난 것은 failed(expired). _judge.json 은 그대로", async () => {
-    const first = start({ env: "ASK_RESEARCH_DAILY_MAX=0\n" });
+    const first = start({ dailyMax: 0 });
     const gone = await ask();
     await first.one();
     await first.settled();
@@ -740,11 +750,11 @@ describe("한 번만, 다시 쓰기", () => {
   });
 
   it("A13: 오늘 몫 5건을 다 썼으면 찾지 않고 미룬다", async () => {
-    const w = start({ env: "ASK_RESEARCH_DAILY_MAX=1\n" });
+    const w = start({ dailyMax: 1 });
     await ask();
     await w.one();
     await w.settled();
-    const other = start({ env: "ASK_RESEARCH_DAILY_MAX=1\n", expansion: { topic: "저녁 식사" } });
+    const other = start({ dailyMax: 1, expansion: { topic: "저녁 식사" } });
     const id = await ask();
     await other.one();
     await other.settled();
@@ -764,12 +774,5 @@ describe("한 번만, 다시 쓰기", () => {
       JSON.stringify(h.fake.sqlite.prepare("SELECT quotes FROM evidence_found").all()),
     ].join("\n");
     expect(stored).not.toContain(QUOTE.slice(0, 30));
-  });
-
-  it("A19: ASK_RESEARCH_PARALLEL 이 정확히 1 이 아니면 새 길을 쓰지 않는다", () => {
-    for (const v of ["true", "0", ""]) {
-      const w = start({ env: `ASK_RESEARCH_PARALLEL=${v}\n` });
-      expect(w.research.parallel ?? false).toBe(false);
-    }
   });
 });
