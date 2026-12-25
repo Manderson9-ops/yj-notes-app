@@ -533,6 +533,7 @@ def milestones(refs: list[str], prefix: str) -> list[str]:
 
 def test_detect_topics_skip_words_and_two_groups():
     assert "tantrum" not in cs.detect_topics("말이 늦고 목소리가 작아요", [], [])
+    assert "tantrum" not in cs.detect_topics("말이 늦고,「목소리」가 작아요", [], [])
     assert "sleep" not in cs.detect_topics("말을 할 때 문장이 짧고 잠깐 멈춰요", [], [])
     assert "fear" not in cs.detect_topics("친구와 즐겁게 어울리지 못해요", [], [])
     assert cs.detect_topics("말이 늦고 목소리가 작아요", [], []) == ["language"]
@@ -744,8 +745,22 @@ def test_aggression_rows_stay_when_three_other_topics_push_it_out(kenv):
     assert "aggression" not in topics and "peer" in topics
     for age in range(18, 72):
         base = {r for r, _ in context.pick_evidence(data, kws, age, topics)[0]}
-        kept = {r for r, _ in context.pick_evidence(data, kws, age, topics, quiet)[0]}
+        kept = {r for r, _ in context.pick_evidence(data, kws, age, topics, quiet, [question, *raw])[0]}
         assert base <= kept
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["말이 늦고 동물 이름을 못 말해요", "말이 늦어서 물 달라는 말을 못 해요", "친구에게 선물을 못 줘요"],
+)
+def test_widened_synonyms_do_not_count_as_speaking_of_aggression(kenv, question):
+    data = kenv["data"]
+    kws, raw = context.keywords_for(data, question)
+    widened = [*kws, "공격", "물기", "때리기"]  # 근거 DB 사전이 「물」을 넓힌 모양
+    topics = cs.detect_topics(question, [], raw)
+    for age in range(18, 72):
+        rows = context.pick_evidence(data, widened, age, topics, QUIET, [question, *raw])[0]
+        assert not aggression([r for r, _ in rows])
 
 
 def test_skip_words_keep_the_real_ones():
