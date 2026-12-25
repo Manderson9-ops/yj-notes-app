@@ -77,7 +77,8 @@ for (const theme of THEMES) {
 
         await page.goto("/ask/3");
         await expect(page.getByText("단계 10", { exact: true })).toBeVisible();
-        await expect(page.getByText(/119/)).toBeVisible();
+        // 위급 경고와 답 카드 아래의 연락처 줄(T-K1) 둘 다 119 를 담는다
+        await expect(page.getByText(/119/).first()).toBeVisible();
         await check();
         await shot("answer10", true);
 
@@ -127,8 +128,19 @@ test("위급 질문을 보내면 상세에서도 경고가 먼저, 답은 단계
   await page.getByRole("button", { name: "엄마", exact: true }).click();
   await page.getByLabel("궁금한 것").fill("합성 질문: 경련을 했어요");
   await page.getByRole("button", { name: "보내기", exact: true }).click();
-  await expect(page.getByText(/119/)).toBeVisible();
+  await expect(page.getByText(/119/).first()).toBeVisible();
   await expect(page.getByText("단계 10", { exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
+test("「죽고 싶어요」를 쓰면 첫 줄에 109 가 바로 보인다(T-K1)", async ({ page }) => {
+  await login(page);
+  await page.goto("/ask");
+  await page.getByLabel("궁금한 것").fill("죽고 싶어요");
+  await expect(page.locator(".ask-crisis-line").first()).toContainText("109");
+  await expect(page.locator(".ask-crisis a").first()).toHaveAttribute("href", "tel:109");
+  await expect(page.locator(".ask-redflag")).toHaveCount(0);
+  await tallViewport(page);
+  expect(await seriousViolations(page)).toEqual([]);
 });
 
 test("홈 맨 위에 물어보기 큰 버튼, 탭은 4개 그대로", async ({ page }) => {
