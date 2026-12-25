@@ -283,9 +283,11 @@ describe("답이 실패해도 서버가 crisis 를 준다 (A9)", () => {
 });
 
 describe("레이트리밋 (위기 글은 위급이 아니어도 건너뛴다)", () => {
-  it("10건 뒤에도 위기 글은 받는다", async () => {
+  it("10건 뒤에도 뚜렷한 위기 글은 받고, 애매한 글은 보통 한도를 받는다", async () => {
     for (let i = 0; i < 10; i++) await create(`합성 질문 ${String(i)}`);
-    expect((await call("POST", "/api/ask", { body: "합성", askedBy: "엄마" })).status).toBe(429);
+    const post = (body: string) => call("POST", "/api/ask", { body, askedBy: "엄마" });
+    expect((await post("합성")).status).toBe(429);
+    expect((await post("아기를 안고 살살 흔들었어요")).status).toBe(429);
     await create("아이를 때릴 것 같아요");
   });
 
@@ -298,6 +300,7 @@ describe("레이트리밋 (위기 글은 위급이 아니어도 건너뛴다)", 
   it("후속(/turn)의 위기 글도 건너뛴다", async () => {
     const id = await fill();
     expect((await turn(id, "합성")).status).toBe(429);
+    expect((await turn(id, "아기를 안고 살살 흔들었어요")).status).toBe(429);
     expect((await turn(id, "아이를 때릴 것 같아요")).status).toBe(201);
   });
   it("다시 답변(/reask)의 위기 자유 글도 건너뛴다", async () => {

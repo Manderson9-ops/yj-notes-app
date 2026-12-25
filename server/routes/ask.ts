@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app";
-import { detectCrisis, isCrisisOnly, isUnclearOnly } from "../ask/crisis";
+import { detectCrisis, isClearCrisis, isCrisisOnly, isUnclearOnly } from "../ask/crisis";
 import { instantResults } from "../ask/instant";
 import { detectRedFlag } from "../ask/redflags";
 import { workerOnline } from "../ask/seen";
@@ -126,8 +126,8 @@ askRoutes.post("/api/ask", async (c) => {
 
   // 위급 판정을 레이트리밋보다 먼저: 대화로 한도를 쓴 가족의 위급 글이 429 로 막히지 않게 한다.
   const red = detectRedFlag(text).redFlag ? 1 : 0;
-  // 부모 위기 글도 연락처가 먼저라 한도를 건너뛴다(T-K1)
-  const crisis = detectCrisis(text).kinds.length > 0;
+  // 뚜렷한 부모 위기 글도 연락처가 먼저라 한도를 건너뛴다(T-K1). 애매함만 걸린 글은 보통 한도다
+  const crisis = isClearCrisis(text);
   if (red === 0 && !crisis && (await rateLimited(db, askedBy, nowMs))) return tooMany();
   const newId = await insertQuestion(db, askedBy, text, red, nowIso, null);
   const instant = await instantResults(db, text);

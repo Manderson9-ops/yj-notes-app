@@ -101,7 +101,7 @@
 
 - `GET /ask/:id` 에 `crisis: CrisisKind[] | null` 과 `crisisOnly: boolean` 을 더한다. 지금 답이 있으면 `answer.crisis ?? null`, 없으면(기다리는 중·실패·못 읽음) 질문 글의 낱말 판정. 답이 있는데 `answer.crisis` 가 없고 질문 글의 판정이 `unclear` 뿐이면 `["unclear"]`(저장하지 않고 읽을 때 계산). `turns[].crisis` 도 같다(짧은 답이 있으면 `reply.crisis`, 그것이 없고 후속 글이 `unclear` 뿐이면 `["unclear"]`, 짧은 답이 없으면 후속 글의 판정). `crisisOnly` 는 첫 종류가 `unclear` 가 아니고 질문·위급 턴에서 걸린 위급 규칙이 17·18뿐일 때 참이다.
 - `kind="crisis"` 답의 `level` 은 목록·상세·이력에서 숨긴다(`not_behavior` 와 같다).
-- 위기 낱말이 있는 글(질문·후속·다시 답변 자유 글)은 위급이 아니어도 레이트리밋을 받지 않는다. 진행 중 턴·한도 잠금은 그대로다.
+- 뚜렷한 위기 종류(`shaken`·`violence`·`self`·`harm`)가 걸린 글(질문·후속·다시 답변 자유 글)은 위급이 아니어도 레이트리밋을 받지 않는다. `unclear` 만 걸린 글은 보통 한도를 받는다(위급 신호가 함께 있으면 위급 예외). 진행 중 턴·한도 잠금은 그대로다.
 - `POST /ask/:id/research`: 지금 답에 `crisis` 가 있으면 `422` + `code:"crisis"`. `research` 는 `null`.
 - `POST /ask/:id/reask` 의 `choice` 에 `「양육 질문으로 답 받기」`(자유 글 없음)를 더한다. 지금 답이 `kind="crisis"` 일 때만 받고 아니면 `409 not_crisis`. 위급 잠금이면 `422 redflag_level`.
 - `GET /worker/ask/history` 는 `crisis` 가 있는 답을 넣지 않는다.
@@ -125,7 +125,7 @@
 |---|---|---|
 | POST | `/ask/:id/turn` | `{body(1~1000자), askedBy(1~12자)}` → `201 {id, seq, redFlag:false}`(일반 후속, 턴 `status='pending'`). 위급 후속(`detectRedFlag`) + 질문 `done` → `201 {id, seq, redFlag:true}`(잠금·카드 대기 턴, 아래). 위급 후속인데 질문이 `done` 이 아님 → 턴 없이 새 위급 질문(`origin_question_id` = 원 질문) `201 {newQuestionId, redFlag:true}` |
 
-검사 우선순위(처음 걸리는 것): `422 validation_error`(본문 형식, DB 보기 전) → `404`(질문 없음·삭제) → `429 too_many`(레이트리밋 — 질문과 후속·reask 가 10분 10건을 나눠 쓴다. **위급이면 건너뛴다**, 카운트에는 들어간다) → `409 question_busy`(질문이 `done` 이 아님) → `409 turn_active`(활성 턴 있음) → `422 redflag_level`(reask 만) → `429 turn_limit`(위급이 아닌 턴 10번 — 실패한 턴도 센다, 삭제된 턴은 뺀다) → `429 card_limit`(reask 만, 카드 갱신 3번 사용). 활성 턴 = 짧은 답 단계(`status` 가 `pending`·`claimed`·`answering`·`reviewing`)이거나 카드를 만드는 중(`card_status='pending'`). 「활성 턴 없음·턴 수 < 10」 검사와 INSERT 는 한 문장이라 동시에 두 가족이 보내도 한 건만 생긴다(나머지는 `409`).
+검사 우선순위(처음 걸리는 것): `422 validation_error`(본문 형식, DB 보기 전) → `404`(질문 없음·삭제) → `429 too_many`(레이트리밋 — 질문과 후속·reask 가 10분 10건을 나눠 쓴다. **위급이거나 뚜렷한 위기 종류면 건너뛴다**, 카운트에는 들어간다) → `409 question_busy`(질문이 `done` 이 아님) → `409 turn_active`(활성 턴 있음) → `422 redflag_level`(reask 만) → `429 turn_limit`(위급이 아닌 턴 10번 — 실패한 턴도 센다, 삭제된 턴은 뺀다) → `429 card_limit`(reask 만, 카드 갱신 3번 사용). 활성 턴 = 짧은 답 단계(`status` 가 `pending`·`claimed`·`answering`·`reviewing`)이거나 카드를 만드는 중(`card_status='pending'`). 「활성 턴 없음·턴 수 < 10」 검사와 INSERT 는 한 문장이라 동시에 두 가족이 보내도 한 건만 생긴다(나머지는 `409`).
 
 위급 후속은 `409 question_busy`·`409 turn_active`·`429 turn_limit`·`too_many` 를 모두 건너뛴다. 한 묶음(트랜잭션)으로 질문 `red_lock=1` + 일반 턴의 카드 대기를 `card_status='none'`·`card_note='redlock'` 으로 정리 + 위급 턴(`red_flag=1`, `status='done'`, `reply_json` 없음, `card_status='pending'`)을 넣는다. 위급 턴은 `turnsUsed`·카드 갱신 횟수(`card_updates`)에 세지 않는다. 잠금은 이 질문에서 영구적이다(워커 `/card` 가 10단계가 아닌 카드를 `422 redflag_level` 로 거절).
 
