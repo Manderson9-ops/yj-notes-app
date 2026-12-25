@@ -93,8 +93,9 @@ export function AskThread({
 }) {
   const items = threadItems(detail);
   const urgent = isUrgent(detail);
-  // 자해·학대 신호뿐인 위기 글은 붉은 줄 대신 위기 안내가 맨 위다(T-K1)
-  const redBar = urgent && !detail.crisisOnly;
+  // 자해·학대 신호뿐인 위기 글은 붉은 줄 대신 위기 안내가 맨 위다(T-K1).
+  // 맨 위에 안내 카드가 없으면(지금 답은 보통 답이고 후속 글만 위기) 붉은 줄을 남긴다.
+  const redBar = urgent && !(detail.crisisOnly && detail.crisis);
   const lastBody = items.findLastIndex(isBodyItem);
   const { question } = detail;
   const draw = (item: ThreadItem, i: number) => {

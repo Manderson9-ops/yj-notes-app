@@ -104,7 +104,7 @@ const CRISIS_ANSWER = {
   level: 10,
   levelTitle: "지금 바로 진료·연락",
   levelReason: "지금은 연락이 먼저예요.",
-  summary: "위의 연락처로 바로 전화해요.",
+  summary: "안내된 번호로 바로 전화해요.",
   fromRecords: [],
   evidence: [],
   tryNow: [],
@@ -170,6 +170,44 @@ describe("S51 상세", () => {
     await screen.findByTestId("ask-crisis-top");
     expect(screen.queryByTestId("ask-red-top")).toBeNull();
   });
+
+  it.each(["pending", "failed"])(
+    "보통 답 뒤 「죽고 싶어요」 위급 후속은 새 카드 전(%s)에도 붉은 줄이 남는다",
+    async (cardStatus) => {
+      routes["GET /ask/7"] = () =>
+        json(
+          200,
+          detail({
+            redLock: true,
+            crisis: null,
+            crisisOnly: true,
+            turns: [
+              {
+                id: 17,
+                seq: 1,
+                kind: "followup",
+                askedBy: "엄마",
+                body: "죽고 싶어요",
+                reaskReason: null,
+                redFlag: true,
+                status: "done",
+                reply: null,
+                crisis: ["self"],
+                reviewScore: null,
+                cardStatus,
+                cardNote: null,
+                cardVersion: null,
+                createdAt: "2020-01-15T03:20:00.000Z",
+                repliedAt: null,
+              },
+            ],
+          }),
+        );
+      renderAt();
+      expect(await screen.findByTestId("ask-red-top")).toHaveTextContent("119");
+      expect(screen.queryByTestId("ask-crisis-top")).toBeNull();
+    },
+  );
 
   it("위기 답 카드는 머리줄과 「양육 질문으로 답 받기」뿐이고, 누르면 고정 이유로 요청한다", async () => {
     routes["GET /ask/7"] = () => json(200, crisisDetail());

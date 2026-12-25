@@ -60,7 +60,7 @@ for (const theme of THEMES) {
 
         // 위급 신호를 쓰면 보내기 전에 경고
         await page.getByLabel("궁금한 것").fill("자다가 경련을 했어요");
-        await expect(page.getByText(/119/)).toBeVisible();
+        await expect(page.locator(".ask-redflag")).toContainText("119");
         await check();
         await shot("redflag-input");
 
@@ -77,8 +77,8 @@ for (const theme of THEMES) {
 
         await page.goto("/ask/3");
         await expect(page.getByText("단계 10", { exact: true })).toBeVisible();
-        // 위급 경고와 답 카드 아래의 연락처 줄(T-K1) 둘 다 119 를 담는다
-        await expect(page.getByText(/119/).first()).toBeVisible();
+        // 답 카드 아래의 연락처 줄(T-K1)에도 119 가 있어 위급 고정 줄 안에서 확인한다
+        await expect(page.getByTestId("ask-red-top")).toContainText("119");
         await check();
         await shot("answer10", true);
 
@@ -128,7 +128,7 @@ test("위급 질문을 보내면 상세에서도 경고가 먼저, 답은 단계
   await page.getByRole("button", { name: "엄마", exact: true }).click();
   await page.getByLabel("궁금한 것").fill("합성 질문: 경련을 했어요");
   await page.getByRole("button", { name: "보내기", exact: true }).click();
-  await expect(page.getByText(/119/).first()).toBeVisible();
+  await expect(page.getByTestId("ask-red-top")).toContainText("119");
   await expect(page.getByText("단계 10", { exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
