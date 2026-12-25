@@ -4,7 +4,15 @@ import { orderKinds } from "../../shared/crisis.ts";
 import type { UseClass } from "../../shared/research-hosts.ts";
 import { modelKinds } from "./crisis.ts";
 import type { Expansion } from "./expand.ts";
-import { checkTopic, cleanWeb, QUOTE_MAX } from "./research-text.ts";
+import {
+  checkTopic,
+  cleanWeb,
+  DATE,
+  LONG_NUMBER,
+  ORG,
+  PERSON,
+  QUOTE_MAX,
+} from "./research-text.ts";
 import { storedLinkOnly } from "./research-grade.ts";
 import { REPEAT_DAYS, type ResearchRecord } from "./research-store.ts";
 
@@ -246,7 +254,7 @@ export function sameTopicDone(
 
 // ── 주제 문구와 요지 ─────────────────────────────────────────
 
-/** 홀로 선 사람·기관 낱말을 역할 낱말로 바꾼다(긴 것부터). */
+/** 사람·기관 낱말을 역할 낱말로 바꾼다. */
 const SWAPS: Readonly<Record<string, string>> = {
   남동생: "형제",
   여동생: "형제",
@@ -258,49 +266,65 @@ const SWAPS: Readonly<Record<string, string>> = {
   누나: "형제",
   언니: "형제",
   오빠: "형제",
+  형: "형제",
   친구: "또래",
 };
-// 낱말 맨 앞(앞에 글자가 붙지 않은 것)만. 「형」은 바꾸지 않던 조사 꼴도 앞 낱말은 본다
-const SWAP_HEAD =
-  /^([^가-힣A-Za-z0-9]*)(남동생|여동생|선생님|선생|어린이집|유치원|동생|누나|언니|오빠|친구|형(?=$|[^가-힣]|과|이|은|을|도|의|한테|하고|이랑))/;
-/** 바로 앞에 와도 이름이 아닌 낱말(조사를 뗀 꼴 포함). 여기 없으면 이름일 수 있다고 본다. */
-const SAFE_BEFORE: ReadonlySet<string> = new Set(
-  (
-    "같은 다른 새 새로 새로운 우리 낯선 또래 동네 모든 어린 큰 작은 온 바뀐 자꾸 자주 계속 갑자기 " +
-    "혼자 서로 늘 처음 요즘 오늘 어제 아침 저녁 안 잘 못 아이 아기 엄마 아빠 교사 형제 등원"
-  ).split(" "),
+/** 바꾸는 낱말 뒤에 붙어도 되는 조사. 다른 것이 붙었으면 바꾸지 않는다(뒤의 검사에 걸린다). */
+const TAILS: ReadonlySet<string> = new Set([
+  "",
+  ..."와 과 랑 이랑 하고 가 이 는 은 도 를 을 의 에 에서 에게 한테 께 들 들이 들과".split(" "),
+]);
+// 긴 낱말이 앞에 온다(SWAPS 의 순서)
+const TITLE = new RegExp(
+  `^([^가-힣A-Za-z0-9]*)(${Object.keys(SWAPS).join("|")})([가-힣]*)([^가-힣A-Za-z0-9]*)$`,
 );
-const PARTICLE = /(?:이랑|하고|과|와|랑|의|이|가|은|는|도|을|를)$/;
-/** 때·곳이나 풀이를 잇는 끝. 사람 이름에 붙지 않는다. */
-const SAFE_END = /(?:에|에서|에게|때|할|던|면서|하는|는데|다가|지만)$/;
 
-function safeBefore(word: string): boolean {
-  const w = word.replace(/[^가-힣A-Za-z0-9]/g, "");
-  return (
-    w === "" || SAFE_BEFORE.has(w) || SAFE_BEFORE.has(w.replace(PARTICLE, "")) || SAFE_END.test(w)
-  );
-}
+/**
+ * 호칭 앞뒤에 와도 되는 낱말. 여기에 글자 그대로 있는 것만 안전하고, 나머지는 이름일 수 있다고 본다.
+ * 사람·사물·장소 낱말은 조사를 붙인 꼴까지 넣는다.
+ */
+const SAFE_WORDS: ReadonlySet<string> = new Set([
+  ...(
+    "또래 교사 형제 등원 아이 아기 엄마 아빠 우리 장난감 놀이터 간식 식탁 화장실 욕실 침대 이불 " +
+    "신발 그림책 인형 블록 자전거 공원 마트 식당 거실 부엌 소파 미끄럼틀 그네 가방 우유 양치 목욕"
+  )
+    .split(" ")
+    .flatMap((noun) =>
+      ["", ..."을 를 이 가 은 는 도 와 과 랑 이랑 하고 의 에 에서".split(" ")].map((p) => noun + p),
+    ),
+  ...(
+    "같은 다른 새 새로 새로운 낯선 동네 모든 어린 큰 작은 온 바뀐 자꾸 자주 계속 갑자기 혼자 서로 늘 " +
+    "처음 요즘 오늘 어제 아침 저녁 안 잘 못 때 뒤 후 때문에 생긴 낯가림 적응 다툼 싸움 질투 관계 " +
+    "놀이 놀기 뺏기 뺏어요 때리기 때려요 밀기 밀어요 울기 떼쓰기 거부 장난쳐요"
+  ).split(" "),
+]);
+/** 두 글자 넘는 말 뒤의 「형」 + 조사(이름 + 형). 조사 없는 꼴은 PERSON 이 잡는다. */
+const NAMED_ELDER = /[가-힣]{2,}형(?:이랑|하고|한테|이|은|을|과|도|의)(?![가-힣])/;
 
-/** 바로 앞 낱말이 이름일 수 있는 호칭이 있으면 null. 앞에 글자가 붙은 낱말은 그대로 두어 뒤 검사에 걸린다. */
+const titleOf = (token: string): { swapped: string } | null => {
+  const m = TITLE.exec(token);
+  if (!m) return null;
+  const [, lead = "", word = "", tail = "", end = ""] = m;
+  return TAILS.has(tail) ? { swapped: lead + (SWAPS[word] ?? word) + tail + end } : null;
+};
+const safeWord = (token: string): boolean =>
+  SAFE_WORDS.has(token.replace(/[^가-힣A-Za-z0-9]/g, "")) || titleOf(token) !== null;
+
+/** 호칭의 앞이나 뒤 낱말이 이름일 수 있으면 null. */
 function swapWords(s: string): string | null {
-  let before = "";
-  const out: string[] = [];
-  for (const token of s.split(/(\s+)/)) {
-    if (token.trim() === "") {
-      out.push(token);
-      continue;
-    }
-    const m = SWAP_HEAD.exec(token);
-    let next = token;
-    if (m) {
-      if (!safeBefore(before)) return null;
-      const [head, lead = "", word = ""] = m;
-      next = lead + (SWAPS[word] ?? word) + token.slice(head.length);
-    }
-    out.push(next);
-    before = next;
+  if (NAMED_ELDER.test(s)) return null;
+  const tokens = s.split(/(\s+)/);
+  // 문장부호뿐인 토막은 건너뛰고 앞뒤 낱말을 본다
+  const words = tokens.flatMap((token, at) =>
+    /[가-힣A-Za-z0-9]/.test(token) ? [{ token, at }] : [],
+  );
+  for (const [i, { token, at }] of words.entries()) {
+    const title = titleOf(token);
+    if (!title) continue;
+    if (![words[i - 1], words[i + 1]].every((w) => !w || safeWord(w.token))) return null;
+    tokens[at] = title.swapped;
   }
-  return out.join("");
+  return tokens.join("");
 }
 
 const named = (s: string, denylist: readonly string[]): boolean => {
@@ -315,13 +339,6 @@ export function searchTopic(topic: string, denylist: readonly string[] | null): 
   const swapped = swapWords(t);
   return swapped === null ? "" : checkTopic(swapped, denylist);
 }
-
-// research-text.ts 의 주제 문구 검사와 같은 갈래(날짜·긴 숫자·기관·사람)
-const DATE = /\d{4}\s*[-./년]\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}\/\d{1,2}/;
-const LONG_NUMBER = /\d{4,}/;
-const ORG = /어린이집|유치원|학교|학원|병원|의원|센터|[가-힣]{1,8}반(?![가-힣])/;
-const PERSON =
-  /친구|선생|원장|누나|언니|오빠|동생|(?<![가-힣])형(?![가-힣])|[가-힣]{2}형(?![가-힣])|[가-힣]씨(?![가-힣])/;
 
 /** 판정 호출에만 쓰는 질문 요지. 실명 목록이 없으면 빈 글. */
 export function gistOf(body: string, denylist: readonly string[] | null): string {

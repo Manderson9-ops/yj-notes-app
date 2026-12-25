@@ -133,7 +133,9 @@ export function scrubStored(cfg: Pick<WorkerConfig, "home" | "dataDir">, log: Lo
   };
   if (researchDirAllowed(dir, cfg.dataDir)) {
     run(() => scrubLinkRecords(dir));
-    if (researchDirAllowed(needsDir, cfg.dataDir)) run(() => scrubNeedResults(dir, needsDir));
+    // 관리자 확인 사본이 근거인 found 도 있다(사본의 「다」 항목은 읽을 때 빠진다)
+    if (researchDirAllowed(needsDir, cfg.dataDir))
+      run(() => scrubNeedResults(dir, needsDir, readMirror(join(cfg.home, MIRROR_FILE))));
   }
   if (researchDirAllowed(cfg.home, cfg.dataDir))
     run(() => ({ changed: scrubMirror(join(cfg.home, MIRROR_FILE)), failed: 0 }));

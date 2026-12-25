@@ -278,6 +278,14 @@ describe("저장·상한·요약 파일·묶음 구역", () => {
     );
     expect(startedToday([rec({ createdAt: now.toISOString(), result: "running" })], now)).toBe(1);
   });
+  it("요약 파일의 sourcesPassed 는 인용이 있는 「나」 출처도 센다(요약·검토 없이)", () => {
+    const source = { ...rec().sources[0]!, summary: null, summaryReview: "skipped" as const };
+    const passed = (useClass: "가" | "나", quotes: string[]) =>
+      buildResearchDigest([rec({ sources: [{ ...source, useClass, quotes }] })], now).sourcesPassed;
+    expect(passed("나", [QUOTE])).toBe(1);
+    expect(passed("나", [])).toBe(0);
+    expect(passed("가", [QUOTE])).toBe(0);
+  });
   it("깨진 파일은 빼고, 요약 파일에는 본문·검색어·주소가 없다", () => {
     const dir = mkdtempSync(join(tmpdir(), "yj-res-"));
     writeRecord(dir, rec());

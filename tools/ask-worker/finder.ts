@@ -119,7 +119,7 @@ export interface FinderHost {
     kind: GapKind,
     search: boolean,
   ) => string | null;
-  result: (key: string | null, last: NeedResult) => void;
+  result: (key: string | null, last: NeedResult | null, from?: readonly string[]) => void;
 }
 
 const JUDGE_SCHEMA = JSON.stringify({
@@ -207,7 +207,7 @@ export function createFinder(host: FinderHost): Finder {
 
   const body = (
     job: FindJob,
-    status: FindStatus,
+    status: FindReport["status"],
     code: string,
     sources: FindSource[] = [],
   ): FindReport => ({
@@ -263,13 +263,25 @@ export function createFinder(host: FinderHost): Finder {
   ): Promise<void> => {
     job.outcome = body(job, status, code, sources);
     job.state = "reporting";
+    job.reportingAt = now().toISOString();
     save(job);
     await flush(job);
   };
 
+  /** 화면 상태를 바꾸지 않고 질문이 열려 있는지만 묻는다. 닫혔으면 주제 문구를 지우고 true. */
+  const goneNow = async (job: FindJob): Promise<boolean> => {
+    const r = await send(body(job, "check", "ok"));
+    if (r.kind !== "closed" || !r.gone) return false;
+    close(job, true);
+    return true;
+  };
+
   const tellDeferred = async (job: FindJob): Promise<void> => {
-    // 판정 전에 미룬 건은 알리지 않는다: 판정이 covered 로 끝나면 화면의 약속을 거둘 길이 없다
-    if (job.gapKinds.length === 0) return;
+    // 판정 전에 미룬 건은 적지 않고 묻기만 한다: 판정이 covered 로 끝나면 화면의 약속을 거둘 길이 없다
+    if (job.gapKinds.length === 0) {
+      await goneNow(job);
+      return;
+    }
     const r = await send(body(job, "deferred", job.reason ?? "deferred"));
     if (r.kind === "closed") close(job, r.gone);
   };
@@ -277,7 +289,11 @@ export function createFinder(host: FinderHost): Finder {
   /** 확보 목록에 이 건의 빈칸을 종류마다 한 번만 적고 열쇠를 돌려준다. */
   const noteGaps = (job: FindJob, kinds: readonly GapKind[], searching: boolean) =>
     kinds.map((kind) => {
-      if (job.noted.includes(kind)) return [kind, needKey(job.domain, job.topic, kind)] as const;
+      if (job.noted.includes(kind)) {
+        const had = needKey(job.domain, job.topic, kind);
+        if (searching) host.result(had, null); // 횟수는 두고, 앞서 적은 skipped 만 지운다
+        return [kind, had] as const;
+      }
       const need = { domain: job.domain, topic: job.topic, questionId: job.questionId };
       const key = host.note(need, kind, searching);
       if (key) job.noted.push(kind);
@@ -429,7 +445,14 @@ export function createFinder(host: FinderHost): Finder {
         (s) => (s.gap ?? kinds[0]) === kind && s.quotes.length > 0,
       );
       const last = record.result === "running" ? "error" : record.result;
-      host.result(key, quoted ? "found" : last === "found" ? "empty" : last);
+      const from = record.sources
+        .filter((s) => (s.gap ?? kinds[0]) === kind && s.quotes.length > 0)
+        .map((s) => s.url);
+      host.result(
+        key,
+        quoted ? "found" : last === "found" ? "empty" : last,
+        quoted ? from : undefined,
+      );
     }
     if (isCut(ctrl.signal)) return aborted(job, ctrl.signal);
     if (stops(exitKind)) {
@@ -497,6 +520,9 @@ export function createFinder(host: FinderHost): Finder {
     }
     job.state = "judging";
     if (!save(job)) return;
+    // 줄에서 기다리거나 미룬 사이에 지워졌거나 잠긴 질문의 문구는 판정에 넣지 않는다
+    if (await goneNow(job)) return;
+    if (isCut(ctrl.signal)) return aborted(job, ctrl.signal);
     const { lines, ids } = judgeLines(rows, foundList);
     const gist = gists.get(findKeyOf(job)) ?? "";
     let verdict: z.infer<typeof judgeOut> | null = null;
@@ -555,7 +581,12 @@ export function createFinder(host: FinderHost): Finder {
         note("covered");
         return;
       case "found":
-        for (const [, key] of noteGaps(job, d.missing, false)) host.result(key, "found");
+        for (const [, key] of noteGaps(job, d.missing, false))
+          host.result(
+            key,
+            "found",
+            d.decision.sources.map((f) => f.url),
+          );
         return found(
           job,
           d.decision.sources.slice(0, FIND_USABLE_MAX).map((f, i) => usableOf(f, f.gapKind, i)),
@@ -597,8 +628,8 @@ export function createFinder(host: FinderHost): Finder {
       });
   };
 
-  const expired = (job: FindJob): boolean =>
-    now().getTime() - Date.parse(job.createdAt) > FIND_KEEP_DAYS * 86_400_000;
+  const expired = (since: string): boolean =>
+    now().getTime() - Date.parse(since) > FIND_KEEP_DAYS * 86_400_000;
 
   /** 켤 때와 하루 한 번: 미룬 건을 서버에 다시 알리고(지운 질문이면 닫힌다), 오래된 건을 끝낸다. */
   const sweep = async (): Promise<void> => {
@@ -606,7 +637,7 @@ export function createFinder(host: FinderHost): Finder {
     pruneFinds(dir, now());
     for (const job of listFinds(dir).filter((j) => j.state === "deferred")) {
       if (closed) return;
-      if (!expired(job)) await tellDeferred(job);
+      if (!expired(job.createdAt)) await tellDeferred(job);
       else if (job.gapKinds.length === 0)
         close(job); // 알린 적이 없다
       else {
@@ -648,6 +679,7 @@ export function createFinder(host: FinderHost): Finder {
         tries: 0,
         recordIds: [],
         outcome: null,
+        reportingAt: null,
         deferredDay: null,
         createdAt: at,
         updatedAt: at,
@@ -688,6 +720,7 @@ export function createFinder(host: FinderHost): Finder {
           if (job.tries >= FIND_MAX_TRIES) {
             job.outcome = body(job, "failed", "error");
             job.state = "reporting";
+            job.reportingAt = now().toISOString();
           }
           save(job);
         }
@@ -721,12 +754,12 @@ export function createFinder(host: FinderHost): Finder {
       await boot;
       if (signal.aborted || closed) return;
       if (sweptDay !== localDay(now())) await sweep();
-      // 받지 않는 건 하나가 뒤를 막지 않게 다음 건으로 넘어간다. 30일이 지난 건은 그만 보낸다
+      // 받지 않는 건 하나가 뒤를 막지 않게 다음 건으로 넘어간다. 30일 동안 못 보낸 건은 그만 보낸다
       for (const job of listFinds(dir).filter((j) => j.state === "reporting")) {
         if (isCut(signal)) return;
         const r = await flush(job);
         if (r?.kind === "ok" || r?.kind === "closed") return;
-        if (expired(job)) close(job);
+        if (expired(job.reportingAt ?? job.createdAt)) close(job);
         else if (r?.kind === "retry" && r.network) break; // 연결이 끊겼으면 다음 건도 같다
       }
       const at = now();

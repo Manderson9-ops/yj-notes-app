@@ -74,7 +74,8 @@ export const FindReportSchema = z
   .strictObject({
     questionId: z.number().int().positive().max(999_999_999),
     turnId: z.number().int().min(0).max(999_999_999),
-    status: z.enum(FIND_STATUSES),
+    // check 는 상태가 아니라 「이 질문에 아직 찾아도 되는가」를 묻는 것이다(서버는 아무것도 쓰지 않는다)
+    status: z.enum([...FIND_STATUSES, "check"]),
     code: z.string().regex(/^[a-z0-9_]{1,40}$/),
     domain: domainSchema,
     missing: z.array(gapKindSchema).max(6),

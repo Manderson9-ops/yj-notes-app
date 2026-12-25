@@ -736,6 +736,12 @@ def test_skip_does_not_reach_across_a_word_boundary(question, topic):
     assert topic in cs.detect_topics(question, [], [])
 
 
+def test_words_are_not_joined_across_punctuation():
+    assert "aggression" not in cs.detect_topics("친구가 준 선물, 기뻐해요", [], [])
+    assert "aggression" not in cs.detect_topics("기뻐해요", [], ["선물", "기분"])
+    assert "aggression" in cs.detect_topics("친구를 물기도 해요", [], [])
+
+
 def test_aggression_rows_stay_when_three_other_topics_push_it_out(kenv):
     data = kenv["data"]
     question = "밥도 안 먹고 잠도 안 자고 떼쓰면서 친구를 때리기도 해요"

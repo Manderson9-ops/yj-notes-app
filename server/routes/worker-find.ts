@@ -85,9 +85,13 @@ export function registerWorkerFindRoutes(workerRoutes: Hono<AppEnv>): void {
     const report = parsed.data;
     const { questionId, turnId } = report;
     const db = c.env.DB;
-    if (!(await researchEnabled(db)) || !(await showUnconfirmed(db))) {
-      return jsonResponse(200, { enabled: false });
+    const enabled = async () => (await researchEnabled(db)) && (await showUnconfirmed(db));
+    // 열려 있는지만 묻는다: 설정이 꺼져 있어도 닫힌 질문은 알려 주고, 아무것도 쓰지 않는다
+    if (report.status === "check") {
+      if (!(await open(db, questionId, turnId))) return closed();
+      return jsonResponse(200, { enabled: await enabled() });
     }
+    if (!(await enabled())) return jsonResponse(200, { enabled: false });
     const now = new Date(c.get("deps").now()).toISOString();
     if (!(await open(db, questionId, turnId))) {
       await db

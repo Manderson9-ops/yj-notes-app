@@ -795,10 +795,10 @@ export function createResearcher(deps: ResearchDeps): Researcher {
       count: todo.length,
     });
   };
-  const result = (key: string | null, last: NeedResult): void => {
+  const result = (key: string | null, last: NeedResult | null, from?: readonly string[]): void => {
     if (!key || !deps.needsDir) return;
     try {
-      setNeedResult(deps.needsDir, key, last);
+      setNeedResult(deps.needsDir, key, last, from);
     } catch {
       deps.log("research_off", { code: "need_error" });
     }

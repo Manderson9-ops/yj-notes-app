@@ -7,6 +7,8 @@ import sys
 import zlib
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).with_name("pdf_text.py")
 SENTENCE = "아이가 잠들기 전에는 같은 순서로 조용히 준비하면 도움이 될 수 있어요."
 
@@ -184,3 +186,19 @@ def test_object_stream_copies_are_bounded() -> None:
         [sys.executable, "-I", str(SCRIPT)], input=assemble([objstm]), capture_output=True, timeout=10
     )
     assert (r.returncode, r.stdout) == (3, b"")
+
+
+@pytest.mark.parametrize(("extra", "code"), [(0, 0), (1, 3)])
+def test_bfchar_cells_are_capped(extra: int, code: int) -> None:
+    table = "<0001> <AC00>\n" * (200_000 + extra)
+    page = [
+        b"<< /Type /Page /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>",
+        _stream("BT /F1 12 Tf <0001> Tj ET"),
+    ]
+    r = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT)],
+        input=assemble(font_objs(table) + page),
+        capture_output=True,
+        timeout=30,
+    )
+    assert (r.returncode, r.stdout.decode("utf-8")) == (code, "가" if code == 0 else "")

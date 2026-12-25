@@ -45,6 +45,8 @@ const findSchema = z.object({
   recordIds: z.array(z.string()),
   /** 서버에 보낼(보낸) 끝 상태 본문. */
   outcome: FindReportSchema.nullable(),
+  /** `reporting` 이 된 때. 보고를 그만두는 30일을 여기서 센다. */
+  reportingAt: z.string().nullable().default(null),
   /** 미룬 적이 있으면 그 날(집 PC 날짜). */
   deferredDay: z.string().nullable(),
   createdAt: z.string(),

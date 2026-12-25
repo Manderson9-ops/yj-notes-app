@@ -296,6 +296,8 @@ const needSchema = z.object({
   count: z.number().int().min(1),
   lastResult: z.enum(NEED_RESULTS).nullable(),
   questions: z.unknown().optional(),
+  /** `found` 의 근거가 된 자료 주소(동시에 찾기). 없는 옛 형식은 조사 기록의 주제 문구로 견준다. */
+  from: z.array(z.string()).optional().catch(undefined),
 });
 // 처리 파일은 끝이 Z 인 UTC ISO 시각 `at` 이 있어야 한다. status 는 화면 상태를 고를 때(needStatusItems)만 읽는다.
 const doneSchema = z.object({ at: z.string().regex(UTC_ISO), status: z.unknown().optional() });
@@ -322,6 +324,7 @@ function writeNeed(
     count: n.count,
     lastResult: n.lastResult,
     ...(n.questions ? { questions: n.questions } : {}),
+    ...(n.from?.length ? { from: n.from } : {}),
   });
 }
 
@@ -412,18 +415,32 @@ export function recordNeed(
     lastSeenAt: at,
     count: parsed.count + 1,
     lastResult,
+    from: e.search ? undefined : parsed.from,
     questions: withQuestion(questionsOf(parsed.questions), e.questionId),
   });
   return { code: handled !== null && now.getTime() > handled ? "reopened" : "again", key };
 }
 
-/** 찾기가 끝났을 때(또는 건너뛰었을 때) lastResult 만 다시 쓴다. 파일이 없거나 깨졌으면 아무것도 하지 않는다. */
-export function setNeedResult(dir: string, key: string, result: NeedResult): boolean {
+/**
+ * lastResult 와 그 근거 주소만 다시 쓴다(찾기가 끝났거나 건너뛰었을 때, null 은 찾기를 시작할 때).
+ * 파일이 없거나 깨졌으면 아무것도 하지 않는다.
+ */
+export function setNeedResult(
+  dir: string,
+  key: string,
+  result: NeedResult | null,
+  from?: readonly string[],
+): boolean {
   const path = join(dir, `${key}.json`);
   try {
     const p = needSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!p.success) return false;
-    writeNeed(path, { ...p.data, lastResult: result, questions: questionsOf(p.data.questions) });
+    writeNeed(path, {
+      ...p.data,
+      lastResult: result,
+      from: from ? [...new Set(from)] : undefined,
+      questions: questionsOf(p.data.questions),
+    });
     return true;
   } catch {
     return false; // 없거나 깨진 파일, 쓰기 실패
@@ -563,10 +580,15 @@ export function scrubLinkRecords(dir: string): Scrubbed {
 }
 
 /**
- * `found` 인데 같은 (영역, 주제, 종류)의 조사 기록에 쓸 인용이 남지 않은 확보 목록을 `empty` 로 바꾼다.
+ * `found` 인데 쓸 인용이 남지 않은 확보 목록을 `empty` 로 바꾼다. 근거 주소(`from`)가 있으면 그 자료(조사
+ * 기록·관리자 확인 사본)에 인용이 남았는지만 보고, 없는 옛 형식은 같은 (영역, 주제, 종류)의 found 기록을 본다.
  * 처리 파일(.done.json)은 건드리지 않는다.
  */
-export function scrubNeedResults(dir: string, needsDir: string): Scrubbed {
+export function scrubNeedResults(
+  dir: string,
+  needsDir: string,
+  mirror: readonly ApprovedItem[] = [],
+): Scrubbed {
   const out: Scrubbed = { changed: 0, failed: 0 };
   let names: string[];
   try {
@@ -575,8 +597,14 @@ export function scrubNeedResults(dir: string, needsDir: string): Scrubbed {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") out.failed = 1;
     return out;
   }
+  const records = readRecords(dir);
+  const quotedUrls = new Set(
+    [...records.flatMap((r) => r.sources), ...mirror]
+      .filter((s) => s.quotes.length > 0)
+      .map((s) => s.url),
+  );
   const quoted = new Set(
-    readRecords(dir)
+    records
       .filter((r) => r.result === "found")
       .flatMap((r) =>
         r.sources
@@ -587,8 +615,11 @@ export function scrubNeedResults(dir: string, needsDir: string): Scrubbed {
   for (const n of names) {
     try {
       const need = needSchema.parse(JSON.parse(readFileSync(join(needsDir, n), "utf8")));
-      if (need.lastResult !== "found" || quoted.has(topicKey(need.domain, need.topic, need.gap)))
-        continue;
+      if (need.lastResult !== "found") continue;
+      const kept = need.from?.length
+        ? need.from.some((url) => quotedUrls.has(url))
+        : quoted.has(topicKey(need.domain, need.topic, need.gap));
+      if (kept) continue;
       if (setNeedResult(needsDir, need.key, "empty")) out.changed += 1;
       else out.failed += 1;
     } catch {
@@ -624,7 +655,7 @@ export function forgetNeedTopic(dir: string, key: string, questionId: number): v
   }
   const questions = questionsOf(need.questions) ?? [];
   if (questions.length === 1 && questions[0] === questionId)
-    writeNeed(path, { ...need, topic: "", questions });
+    writeNeed(path, { ...need, topic: "", from: undefined, questions });
 }
 
 // ── 근거 묶음 구역 ──────────────────────────────────────────

@@ -122,6 +122,27 @@ describe("A15: 주제 문구와 요지", () => {
     expect(searchTopic(text, deny)).toBe("");
     expect(gistOf(`${text} 때문에 울어요.`, deny)).toBe("");
   });
+  // 호칭의 앞이나 뒤 낱말이 정해 둔 목록에 없으면 이름일 수 있다. 모두 지어낸 이름이다
+  it.each([
+    "지우에게 친구가 장난쳐요",
+    "친구 지우와 다툼",
+    "동생 지우가 때려요",
+    "친구, 지우가 때려요",
+    "친구지우가 때려요",
+    "지우 형이 때려요",
+    "지우형이 때려요",
+  ])("「%s」는 주제 문구도 요지도 빈 글", (text) => {
+    expect(searchTopic(text, DENY)).toBe("");
+    expect(gistOf(`${text}.`, DENY)).toBe("");
+  });
+  it.each([
+    ["형 장난감 뺏기", "형제 장난감 뺏기"],
+    ["장난감을 친구가 뺏기", "장난감을 또래가 뺏기"],
+    ["놀이터 친구와 다툼", "놀이터 또래와 다툼"],
+  ])("사물·장소 낱말 옆의 「%s」는 남는다", (text, out) => {
+    expect(searchTopic(text, DENY)).toBe(out);
+    expect(gistOf(text, DENY)).toBe(out);
+  });
   it("요지에는 이름이 든 문장이 없고, 목록이 없으면 빈 글", () => {
     const body = "테스트아이가 울어요. 장난감을 자주 던져요.";
     expect(gistOf(body, DENY)).toBe("장난감을 자주 던져요.");
@@ -214,6 +235,65 @@ describe("여러 종류를 한 번에 찾은 기록", () => {
       const q = { domain: "feeding", topic: "다른 문구" };
       expect(researchedRecently([record], { ...q, gap: COMMON }, now, true)).toBe(true);
       expect(researchedRecently([record], { ...q, gap: GAP_KINDS[0] }, now, true)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("확보 목록의 근거 주소", () => {
+  const now = new Date("2030-01-10T00:00:00.000Z");
+  const URL_A = "https://www.cdc.gov/synthetic/a";
+  const source = {
+    url: URL_A,
+    title: "합성",
+    org: "합성 기관",
+    fetchedAt: "2030-01-09T00:00:00.000Z",
+    bodySha256: "0",
+    quotes: ["Synthetic quote."],
+    summary: null,
+    summaryReview: "skipped" as const,
+    dropped: [],
+    useClass: "가" as const,
+  };
+  const approved = {
+    id: 1,
+    url: URL_A,
+    title: "합성",
+    org: "합성 기관",
+    domain: "feeding" as const,
+    gapKind: COMMON,
+    quotes: ["Synthetic quote."],
+    decidedAt: null,
+  };
+  it.each([
+    ["다른 문구의 조사 기록", "found" as const, [source], [], 0],
+    ["시간 초과 기록의 인용", "timeout" as const, [source], [], 0],
+    ["관리자 확인 사본", "found" as const, [], [approved], 0],
+    ["인용이 남지 않음", "found" as const, [{ ...source, quotes: [] }], [], 1],
+  ])("%s", (_n, result, sources, mirror, changed) => {
+    const home = mkdtempSync(join(tmpdir(), "yj-find-from-"));
+    try {
+      const dir = join(home, "research");
+      const needsDir = join(home, "needs");
+      writeRecord(dir, {
+        id: "r1",
+        createdAt: "2030-01-09T00:00:00.000Z",
+        domain: "feeding",
+        gap: COMMON,
+        topic: "점심",
+        queries: [],
+        sources,
+        result,
+        dropped: [],
+        ms: {},
+        firstQuoteMs: null,
+      });
+      const entry = { domain: "feeding", gap: COMMON, topic: "저녁", search: true };
+      recordNeed(needsDir, entry, now);
+      setNeedResult(needsDir, needKey("feeding", "저녁", COMMON), "found", [URL_A]);
+      recordNeed(needsDir, { ...entry, search: false }, now); // 건너뛴 걸림은 근거를 지우지 않는다
+      expect(scrubNeedResults(dir, needsDir, mirror)).toEqual({ changed, failed: 0 });
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

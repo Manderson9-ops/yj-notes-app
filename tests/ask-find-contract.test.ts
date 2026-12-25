@@ -39,6 +39,7 @@ import {
 } from "../tools/ask-worker/prompts.ts";
 import { parseAllowlist } from "../tools/ask-worker/research-fetch.ts";
 import { createResearcher, type Researcher } from "../tools/ask-worker/research.ts";
+import { scrubNeedResults } from "../tools/ask-worker/research-store.ts";
 
 const COMMON = GAP_KINDS[1];
 const HANDLE = GAP_KINDS[0];
@@ -1034,7 +1035,8 @@ describe("꺼 둔 설정·재시작·지름길(검토 지적)", () => {
     failing = bad;
     await w.idle();
     expect([job(w.home, bad).state, job(w.home, good).state]).toEqual(["reporting", "done"]);
-    patchJob(w.home, bad, { createdAt: new Date(2029, 10, 1).toISOString() });
+    // 30일은 보고를 시작한 때부터 센다
+    patchJob(w.home, bad, { reportingAt: new Date(2029, 10, 1).toISOString() });
     await w.idle();
     expect(job(w.home, bad)).toMatchObject({ state: "closed", topic: "" });
   });
@@ -1135,5 +1137,169 @@ describe("로그인 만료와 루프", () => {
     stop.abort();
     await loop;
     expect(job(w.home, id)).toMatchObject({ state: "queued", tries: 0 });
+  });
+});
+
+describe("T-K4 남은 지적", () => {
+  const remove = (id: number) => sessionCall(h, cookie, "DELETE", `/api/ask/${String(id)}`);
+  const readNeeds = (dir: string) =>
+    needs(dir).map(
+      (n) => JSON.parse(n) as { count: number; lastResult: string | null; from?: string[] },
+    );
+
+  it.each([
+    ["삭제", "UPDATE ask_question SET deleted_at = '2030-01-01T00:00:00.000Z'"],
+    ["위급 잠금", "UPDATE ask_question SET red_lock = 1"],
+  ])(
+    "판정 전에 미룬 건: %s 뒤 다시 켜면 닫고 주제 문구를 지운다. 판정은 부르지 않는다",
+    async (_n, change) => {
+      const first = start({ rows: [knowledgeRow()] });
+      first.research.halt?.();
+      const id = await ask();
+      await first.one();
+      await first.settled();
+      expect(job(first.home, id)).toMatchObject({ state: "deferred", topic: TOPIC });
+      await first.research.close?.();
+      h.fake.sqlite.exec(change);
+
+      const next = start({ rows: [knowledgeRow()] });
+      next.research.resume?.();
+      await next.settled();
+      expect(job(next.home, id)).toMatchObject({ state: "closed", topic: "" });
+      clock = new Date(2030, 0, 2, 23);
+      await next.idle();
+      await next.settled();
+      expect(next.calls.judge).toHaveLength(0);
+      expect(serverRows()).toEqual([]);
+    },
+  );
+
+  it("열려 있는 판정 전 건은 다시 켜도 그대로이고 서버에 아무것도 쓰지 않는다", async () => {
+    const first = start({ rows: [knowledgeRow()] });
+    first.research.halt?.();
+    const id = await ask();
+    await first.one();
+    await first.settled();
+    await first.research.close?.();
+    const before = readFileSync(jobFile(first.home, id), "utf8");
+    const next = start();
+    next.research.resume?.();
+    await next.settled();
+    expect(readFileSync(jobFile(next.home, id), "utf8")).toBe(before);
+    expect(serverRows()).toEqual([]);
+  });
+
+  it("줄에서 기다리는 사이에 지운 질문은 판정하지 않고 닫는다", async () => {
+    const searchGate = gate();
+    const world: World = { searchGate };
+    const w = start(world);
+    await ask();
+    await w.one();
+    await until(() => w.calls.search.length === 1);
+    world.rows = [knowledgeRow()];
+    const id = await ask();
+    await w.one();
+    await remove(id);
+    searchGate.open();
+    await w.settled();
+    expect(job(w.home, id)).toMatchObject({ state: "closed", topic: "" });
+    expect(w.calls.judge).toHaveLength(0);
+  });
+
+  it("check 는 설정이 꺼져 있어도 닫힌 질문을 409 로 알리고 아무것도 쓰지 않는다", async () => {
+    const client = createClient({
+      origin: ORIGIN,
+      token: TEST_WORKER_TOKEN,
+      fetchFn: ((url: string, init: RequestInit) =>
+        h.handle(new Request(url, init))) as unknown as typeof fetch,
+    });
+    const id = await ask();
+    const check = () =>
+      client.findReport({
+        questionId: id,
+        turnId: 0,
+        status: "check",
+        code: "ok",
+        domain: "feeding",
+        missing: [],
+        places: [],
+        sources: [],
+      });
+    await expect(check()).resolves.toEqual({ enabled: true });
+    h.fake.sqlite.exec("UPDATE app_setting SET value = '0' WHERE key = 'research_ui'");
+    await expect(check()).resolves.toEqual({ enabled: false });
+    await remove(id);
+    await expect(check()).rejects.toMatchObject({ status: 409 });
+    expect(serverRows()).toEqual([]);
+  });
+
+  it("만료 보고가 503 이면 닫지 않고, 다음 차례에 성공하면 서버는 failed 다", async () => {
+    const first = start({ dailyMax: 0 });
+    const id = await ask();
+    await first.one();
+    await first.settled();
+    await first.research.close?.();
+    patchJob(first.home, id, { createdAt: new Date(2029, 10, 1).toISOString() });
+    const client = createClient({
+      origin: ORIGIN,
+      token: TEST_WORKER_TOKEN,
+      fetchFn: ((url: string, init: RequestInit) =>
+        h.handle(new Request(url, init))) as unknown as typeof fetch,
+    });
+    let down = true;
+    const next = start({
+      dailyMax: 0,
+      find: {
+        findReport: (b) =>
+          down
+            ? Promise.reject(Object.assign(new Error("x"), { status: 503 }))
+            : client.findReport(b),
+      },
+    });
+    next.research.resume?.();
+    await next.settled();
+    await next.idle();
+    expect(job(next.home, id).state).toBe("reporting");
+    down = false;
+    await next.idle();
+    expect(job(next.home, id).state).toBe("done");
+    expect(serverRows()).toMatchObject([{ status: "failed", code: "expired" }]);
+  });
+
+  it("미룰 때 skipped 로 적은 종류는 찾기를 시작하면 null 이 되고 횟수는 그대로다", async () => {
+    const first = start({ dailyMax: 0 });
+    await ask();
+    await first.one();
+    await first.settled();
+    await first.research.close?.();
+    expect(readNeeds(first.home)).toMatchObject([{ count: 1, lastResult: "skipped" }]);
+    const searchGate = gate();
+    const next = start({ searchGate });
+    next.research.resume?.();
+    clock = new Date(2030, 0, 2, 23);
+    await next.idle();
+    await until(() => next.calls.search.length === 1);
+    expect(readNeeds(next.home)).toMatchObject([{ count: 1, lastResult: null }]);
+    searchGate.open();
+    await next.settled();
+    expect(readNeeds(next.home)).toMatchObject([{ lastResult: "found", from: [CDC] }]);
+  });
+
+  it("다른 문구가 찾아 둔 자료로 found 가 된 확보 목록은 시작 정리 뒤에도 found 다", async () => {
+    const world: World = {};
+    const w = start(world);
+    await ask();
+    await w.one();
+    await w.settled();
+    world.expansion = { topic: "저녁 식사" };
+    world.rows = [knowledgeRow()];
+    world.direct = ["F1"];
+    await ask();
+    await w.one();
+    await w.settled();
+    expect(w.calls.search).toHaveLength(1);
+    const needsDir = join(w.home, "needs");
+    expect(scrubNeedResults(join(w.home, "research"), needsDir)).toEqual({ changed: 0, failed: 0 });
+    expect(readNeeds(w.home).map((n) => n.lastResult)).toEqual(["found", "found"]);
   });
 });
