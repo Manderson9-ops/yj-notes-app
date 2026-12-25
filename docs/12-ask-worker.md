@@ -302,12 +302,31 @@ aacap.org | AACAP
 who.int | WHO
 nhs.uk | NHS
 zerotothree.org | ZERO TO THREE
+health.kdca.go.kr | 질병관리청 국가건강정보포털
+i-nuri.go.kr | 교육부 i-누리
+mentalhealth.go.kr | 국가정신건강정보포털
+ncmh.go.kr | 국립정신건강센터
+mogef.go.kr | 성평등가족부
 !publications.aap.org
 !wwwnc.cdc.gov
 !stacks.cdc.gov
 ```
 
-논문 사이트(`ncbi.nlm.nih.gov`, 학술지)는 넣지 않는다. **누구나 글을 올릴 수 있는 하위 도메인(블로그·포럼·위키·올리기 서비스 등)이 있는 기관이면 그 하위 도메인을 `!호스트` 로 뺀다**(T-G2: 관리자 기기 쿠키를 빼앗겨도 받아올 수 있는 범위가 이 목록이다, `04` §3-4 ①). `!` 세 줄은 허용 기관의 하위 도메인 가운데 학술지·논문 보관소를 빼는 것이다. 한국어 기관 사이트도 지금은 넣지 않는다(실측은 영어 안내문만 봤다). 바꾸면 워커를 다시 시작한다.
+논문 사이트(`ncbi.nlm.nih.gov`, 학술지)는 넣지 않는다. **누구나 글을 올릴 수 있는 하위 도메인(블로그·포럼·위키·올리기 서비스 등)이 있는 기관이면 그 하위 도메인을 `!호스트` 로 뺀다**(T-G2: 관리자 기기 쿠키를 빼앗겨도 받아올 수 있는 범위가 이 목록이다, `04` §3-4 ①). `!` 세 줄은 허용 기관의 하위 도메인 가운데 학술지·논문 보관소를 빼는 것이다. 바꾸면 워커를 다시 시작한다.
+
+**자료원 등급** (T-K3, `shared/research-hosts.ts` 와 `tools/ask-worker/research-grade.ts`). 「가」 = 인용·요약 저장, 「나」 = 인용만, 「다」 = 링크만(`11` §3-10).
+
+| 호스트 | 등급 |
+|---|---|
+| `cdc.gov`, `nhs.uk` | 「가」 |
+| `healthychildren.org`, `aap.org`, `aacap.org`, `zerotothree.org` | 「다」 |
+| `who.int` | 글마다. 날짜는 주소의 일-월-연, `datePublished` 의 연-월-일, `datePublished` 의 「일 영어달이름 연」 순서로 읽는다. 2016-11-12 이후면 「가」, 그 전이거나 셋 다 없으면 「다」 |
+| `health.kdca.go.kr`, `i-nuri.go.kr`, `mentalhealth.go.kr`, `ncmh.go.kr`, `mogef.go.kr` | 글마다. 공공누리 0·1·2 유형은 「가」, 3·4 유형은 「나」, 표시가 여럿이면 가장 엄격한 것, 없으면 「다」 |
+| 그 밖 | 「다」 |
+
+**PDF**: 주소가 PDF 면 받아서 글을 뽑는다(`tools/ask-worker/pdf_text.py`, 표준 라이브러리만. 암호화·스캔본은 빈 글). 글마다 정하는 호스트의 PDF 를 바로 받으면 표시가 없어 「다」다. 한국 호스트의 「가」「나」 글이 같은 호스트의 PDF 를 첨부했으면 첫 1개만 받아 본문 뒤에 붙인다(등급과 저장 주소는 링크한 글의 것). 자바스크립트로 내려받는 첨부(`href="#"`)는 따라가지 않는다.
+
+**시작할 때 정리**: 워커는 조사원을 만들기 전에 조사 기록과 관리자 확인 사본에서 「다」 호스트의 인용·요약을 비우고, 그 때문에 쓸 글이 없어진 확보 목록의 `found` 를 `empty` 로 바꾼다(로그는 `step:"scrub"`·`count`, 실패하면 `research_off`·`scrub_error`).
 
 ### 9-3. 도는 자리와 제한
 
@@ -344,7 +363,7 @@ zerotothree.org | ZERO TO THREE
 | `id`, `createdAt` | 조사 id(시각 + 난수), 시작 시각 |
 | `domain`, `gap`, `topic` | 주제 영역, 빈칸 종류, 검사를 통과한 주제 문구(걸리면 빈 값) |
 | `queries` | 넘긴 재료와 모델이 검색 도구에 넘긴 검색어 |
-| `sources[]` | `url`(마지막 주소), `title`, `org`, `fetchedAt`, `bodySha256`, `quotes[]`, `summary`(검토 통과분만, 아니면 null), `summaryReview`, `dropped` |
+| `sources[]` | `url`(마지막 주소), `title`, `org`, `fetchedAt`, `bodySha256`, `quotes[]`, `summary`(검토 통과분만, 아니면 null), `summaryReview`, `dropped`, `useClass`(「가」「나」「다」, T-K3 이전 기록에는 없다). 「다」 출처는 `quotes: []`·`summary: null`, 「나」는 `summary: null` 이다 |
 | `result` | `running` `found` `empty`(찾아봤지만 없음) `timeout` `error` |
 | `dropped` | 이유 코드: `not_allowed` `fetch_failed` `too_short` `off_topic` `quote_mismatch` `summary_check` `summary_review` `timeout` `claude` |
 | `ms` | 걸음별 걸린 시간 |
@@ -353,7 +372,7 @@ zerotothree.org | ZERO TO THREE
 
 `running` 으로 남은 기록(중간에 꺼짐)은 하루 상한에는 세고 30일 규칙에는 넣지 않는다. 읽을 수 없는(깨진) 기록 파일은 묶음에서 뺀다.
 
-받아온 본문 전체는 남기지 않는다(해시만). 정식 DB 로 올릴 때는 그 주소를 다시 받는다. 파일을 지우면 그 주제를 다시 조사할 수 있고, 묶음에서만 빼려면 `hidden` 을 쓴다.
+받아온 본문 전체는 남기지 않는다(해시만). 「다」 글은 인용도 남기지 않는다. 정식 DB 로 올릴 때는 그 주소를 다시 받는다. 파일을 지우면 그 주제를 다시 조사할 수 있고, 묶음에서만 빼려면 `hidden` 을 쓴다.
 
 **확보 목록**: `%USERPROFILE%\.yj-ask\research-needs\`. 열쇠 하나에 파일이 둘까지 있고 쓰는 쪽이 다르다. 열쇠는 30일 규칙의 열쇠(주제 영역 + 주제 문구 + 빈칸 종류)를 SHA-256 으로 바꾼 글자의 앞 16자다. 저장소 안이나 `DATA_DIR` 안이면 쓰지 않는다(`research_off` 로그 `bad_needs_path`). `ASK_RESEARCH=0` 이면 쓰지 않는다.
 
@@ -443,13 +462,13 @@ zerotothree.org | ZERO TO THREE
 2. **가족 요청**(`source='family'`): 서버가 집을 때 질문의 삭제·위급 잠금을 다시 보고 걸리면 `none`·`gone` 으로 끝내므로(`05`) 워커는 그런 요청을 받지 않는다. ⓐ 질문 본문으로 질문 확장을 **다시** 돌린다(답을 쓸 때의 질문 확장과 같은 호출·같은 25초 제한). 실패하면 `code='error'` 로 끝낸다. ⓑ 확장의 `domains`·`topic` 에서 `§9` 와 같은 규칙으로 주제 영역과 검사를 통과한 주제 문구를 만든다(`other` 인데 주제 문구도 없으면 `code='empty'` 로 끝낸다). ⓒ **도구 없는 호출**로 빈칸 종류를 고른다: 입력은 판정 호출과 같은 재료(주제 영역·검사를 통과한 주제 문구·claim 이 준 **카드의 한계 줄**·근거 DB 행은 「(없음)」)이고 출력 틀도 같다. `gap` 값은 쓰지 않고 `kind` 만 쓴다. 한계 줄은 이 호출에만 들어가고 검색어·임시 근거·로그·서버에 남기지 않는다(B2). 호출이 실패하면 빈칸 종류를 첫 번째 값(`GAP_KIND`)으로 둔다. ⓓ 그 (영역, 종류)로 30일 안에 **자료를 찾아 저장한 적**이 있으면(`found` 기록만, 주제 문구가 달라도 센다 — `other` 영역은 주제 문구까지 같아야 하고, 주제 문구가 빈 관리자 주소 조사 기록은 세지 않는다. 빈손·시간 초과는 세지 않는다. 배경 대기줄 `§9` 는 여섯 종류 모두 센다) 확보 목록에 이 질문 번호를 더하고 올린 뒤 `code='recent'` 로 끝낸다(찾지 않는다). 찾기 직전에 `progress` 를 한 번 불러 `409`(질문이 지워짐·잠김·시도 번호 어긋남)면 받아오지도 `finish` 도 하지 않고 `step:"request"`·`code:"aborted"` 로그만 남긴다. `progress`·`finish` 본문에는 claim 이 준 `attempts` 를 되돌려 보낸다. ⓔ 확보 목록에 적고(`questions` 에 이 질문 번호를 더한다) 조사 한 건(`§9` 의 다섯 걸음 중 판정을 뺀 찾기→받아오기→고르기→대조→검토)을 돈다. 검색어 재료는 `04` §3-3 과 같다 — 가족 질문 원문·한계 줄은 들어가지 않는다(B2).
 3. **관리자 주소 넣기**(`source='admin'`): 주소가 허용 목록 밖이면 받아오지 않고 `code='not_allowed'` 로 끝낸다. 안이면 찾기를 건너뛰고 그 주소 하나로 받아오기→고르기→대조→검토. 주제 영역은 관리자가 고른 값, 주제 문구는 비어 있고, 빈칸 종류는 첫 번째 값(`GAP_KIND`)이다.
 4. **한도**: 요청 조사는 서버의 하루 상한(`05`)이 막으므로 워커의 조사 하루 상한(`ASK_RESEARCH_DAILY_MAX`)·판정 하루 상한을 적용하지 않는다(기록 파일은 평소처럼 쌓여 그날 배경 조사 몫에는 센다). 그날 사용량 한도·과부하로 멈춘 날에는 요청도 `code='paused'` 로 끝낸다. 로그인 만료(`auth`)면 `finish` 하지 않고 일시정지로 들어가며(`§4`) 리스가 끝나면 다음 claim 때 `attempts+1` 로 다시 집히고(그 사이 상태는 `working` 그대로), 시도가 3번이면 `none`·`code='error'` 로 끝난다.
-5. **끝내기**: `POST /worker/research/:id/finish` — `code`(`found`·`recent`·`empty`·`timeout`·`error`·`paused`·`not_allowed`), 정해진 주제 영역·빈칸 종류, 통과한 출처(최대 2개: 주소·제목·기관·인용 1~3개·검토를 통과한 요약 또는 null·받아온 시각). 주제 문구·검색어·한계 줄은 보내지 않는다. 업로드가 네트워크 오류로 실패하면 3번까지 다시 보낸다. 임시 근거 파일은 평소처럼 남는다.
+5. **끝내기**: `POST /worker/research/:id/finish` — `code`(`found`·`recent`·`empty`·`timeout`·`error`·`paused`·`not_allowed`), 정해진 주제 영역·빈칸 종류, 통과한 출처(최대 2개: 주소·제목·기관·인용 0~3개·검토를 통과한 요약 또는 null·`useClass`·받아온 시각. 인용이 0개인 것은 「다」뿐이다). 링크만 찾았어도 `code='found'` 이고, 확보 목록에는 `empty` 로 적는다. 주제 문구·검색어·한계 줄은 보내지 않는다. 업로드가 네트워크 오류로 실패하면 3번까지 다시 보낸다. 임시 근거 파일은 평소처럼 남는다.
 6. 로그는 `research_step` 에 `step: "request"`·`code` 만 남긴다(글·주제 문구·번호·주소 없음).
 
 ### 10-3. 미러 파일(관리자가 확인한 자료)
 
 - 워커가 질문·턴(짧은 답·카드)을 집은 **직후**, 근거 묶음을 만들기 전에 `GET /worker/research/approved` 를 부른다(5초 제한). 성공하면 `%USERPROFILE%\.yj-ask\research-approved.json` 을 임시 파일에 쓴 뒤 바꿔 치기로 다시 쓴다. 그래서 관리자가 「근거로 넣기」를 누른 뒤 **워커가 집는 첫 질문의 묶음**에 들어간다(B7). 실패하면 기존 파일을 그대로 쓴다.
-- 파일: `{updatedAt, items:[{id, url, title, org, domain, gapKind, quotes}]}`(요약·질문 번호 없음). 서버가 `enabled:false` 를 주면 빈 목록으로 덮어쓴다(읽기 끄기). 저장소·`DATA_DIR` 안이면 쓰지 않는다(`research_off` 로그 `bad_mirror_path`). 깨진 파일은 빈 것으로 읽는다. 관리자가 「버리기」를 누르거나 정식 DB 로 옮긴 날을 적으면 다음 받기에서 빠진다.
+- 파일: `{updatedAt, items:[{id, url, title, org, domain, gapKind, quotes}]}`(요약·질문 번호 없음). 서버가 `enabled:false` 를 주면 빈 목록으로 덮어쓴다(읽기 끄기). 저장소·`DATA_DIR` 안이면 쓰지 않는다(`research_off` 로그 `bad_mirror_path`). 깨진 파일은 빈 것으로 읽는다. 「다」 호스트의 항목은 읽을 때도 빼고, 워커 시작 때 파일에서도 지운다(T-K3). 관리자가 「버리기」를 누르거나 정식 DB 로 옮긴 날을 적으면 다음 받기에서 빠진다.
 - 응답은 zod 로 엄격하게 다시 검사하고(모양이 틀리면 파일을 바꾸지 않는다), 근거 묶음에 넣을 때 `cleanWeb`·`researchRef` 를 다시 거친다(서버의 정리와 같은 함수).
 - 근거 묶음은 이 파일을 읽어 `11` §3-11 의 구역을 만든다. 같은 구역에 임시 근거(`ASK_RESEARCH_USE=1` 일 때만)가 섞일 때의 순서도 거기에 있다.
 - 평가·`--dry-run` 은 미러를 읽지 않는다.
