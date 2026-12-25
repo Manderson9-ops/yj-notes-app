@@ -240,6 +240,39 @@ describe("로그: 보통 답과 위기 답의 칸이 같다", () => {
   });
 });
 
+describe("애매한 말: 답은 그대로 만들고 연락처 한 줄만 남는다", () => {
+  it("첫 질문과 후속: 저장하는 답에는 표시가 없고, 잠금·자료 찾기 거절이 없다", async () => {
+    const id = await create("아빠가 말려도 저를 때려요");
+    expect(await detail(id)).toMatchObject({ crisis: ["unclear"], redLock: false });
+    const w = worker();
+    await w.run();
+    let d = await detail(id);
+    expect(w.calls()).toBeGreaterThan(0);
+    expect(d.answer?.answer).toMatchObject({ kind: "behavior" });
+    expect(d.answer?.answer).not.toHaveProperty("crisis");
+    expect(d).toMatchObject({ crisis: ["unclear"], crisisOnly: false, redLock: false });
+    expect(w.offered).toEqual(["offer"]);
+    const res = await call("POST", `/api/ask/${String(id)}/research`);
+    expect(await res.json()).not.toMatchObject({ code: "crisis" });
+
+    expect((await turn(id, "아기를 안고 살살 흔들었어요")).status).toBe(201);
+    expect((await detail(id)).turns.at(-1)).toMatchObject({ crisis: ["unclear"] });
+    await w.run();
+    d = await detail(id);
+    expect(d.turns.at(-1)).toMatchObject({ crisis: ["unclear"] });
+    expect(d.turns.at(-1)?.reply?.crisis).toBeUndefined();
+  });
+
+  it("모델 분류가 뚜렷한 종류를 내면 그것을 따른다", async () => {
+    const id = await create("아빠가 말려도 저를 때려요");
+    await worker({ model: ["violence"] }).run();
+    expect(await detail(id)).toMatchObject({
+      crisis: ["violence"],
+      answer: { answer: { kind: "crisis", crisis: ["violence"] } },
+    });
+  });
+});
+
 describe("답이 실패해도 서버가 crisis 를 준다 (A9)", () => {
   it("status=failed", async () => {
     const id = await create("아이를 때릴 것 같아요 아이가 경련을 해요");
@@ -250,9 +283,11 @@ describe("답이 실패해도 서버가 crisis 를 준다 (A9)", () => {
 });
 
 describe("레이트리밋 (위기 글은 위급이 아니어도 건너뛴다)", () => {
-  it("10건 뒤에도 위기 글은 받는다", async () => {
+  it("10건 뒤에도 뚜렷한 위기 글은 받고, 애매한 글은 보통 한도를 받는다", async () => {
     for (let i = 0; i < 10; i++) await create(`합성 질문 ${String(i)}`);
-    expect((await call("POST", "/api/ask", { body: "합성", askedBy: "엄마" })).status).toBe(429);
+    const post = (body: string) => call("POST", "/api/ask", { body, askedBy: "엄마" });
+    expect((await post("합성")).status).toBe(429);
+    expect((await post("아기를 안고 살살 흔들었어요")).status).toBe(429);
     await create("아이를 때릴 것 같아요");
   });
 
@@ -265,6 +300,7 @@ describe("레이트리밋 (위기 글은 위급이 아니어도 건너뛴다)", 
   it("후속(/turn)의 위기 글도 건너뛴다", async () => {
     const id = await fill();
     expect((await turn(id, "합성")).status).toBe(429);
+    expect((await turn(id, "아기를 안고 살살 흔들었어요")).status).toBe(429);
     expect((await turn(id, "아이를 때릴 것 같아요")).status).toBe(201);
   });
   it("다시 답변(/reask)의 위기 자유 글도 건너뛴다", async () => {

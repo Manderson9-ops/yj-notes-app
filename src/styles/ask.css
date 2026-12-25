@@ -59,6 +59,9 @@
 
 /* 답 카드 아래 연락처 줄: 번호마다 누르는 곳 48px */
 .ask-callline {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
   margin-top: var(--space-3);
 }
 
@@ -70,7 +73,6 @@
 .ask-callline-tel {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   min-width: var(--tap);
   min-height: var(--tap);
 }

@@ -404,6 +404,13 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(card.querySelectorAll("h3")).toHaveLength(0);
     expect(card.textContent).not.toContain("아주 흔한 발달 과정");
     expect(card.textContent).not.toContain("1단계");
+    expect(within(card).getByTestId("ask-callline")).toBeInTheDocument();
+  });
+
+  it("답을 읽지 못한 질문에도 연락처 줄이 보인다", async () => {
+    routes["GET /ask/7"] = () => json(200, detail("done"));
+    renderAt("/ask/7");
+    expect(await screen.findByTestId("ask-callline")).toBeInTheDocument();
   });
 
   it("품질 점수가 9.5 미만이면 참고용 안내를 보이고, 이상이거나 없으면 보이지 않는다", async () => {
@@ -464,8 +471,8 @@ describe("AskDetailPage (진행·답변·의견)", () => {
   it("위급 질문은 경고 카드를 먼저 보여 준다", async () => {
     routes["GET /ask/7"] = () => json(200, { ...detail("pending"), redFlag: true });
     renderAt("/ask/7");
-    const warn = await screen.findByText(/119/);
-    expect(warn.closest("[data-tone='serious']")).not.toBeNull();
+    const [warn] = await screen.findAllByText(/119/);
+    expect(warn?.closest("[data-tone='serious']")).not.toBeNull();
   });
 
   it("실패: 안내와 새로 질문하기", async () => {
@@ -479,6 +486,16 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "새로 질문하기" })).toBeInTheDocument();
   });
+
+  it.each(["pending", "failed"] as const)(
+    "첫 답 전(%s)에는 어떤 질문이든 연락처 줄이 보인다",
+    async (st) => {
+      routes["GET /ask/7"] = () => json(200, detail(st));
+      renderAt("/ask/7");
+      const line = await screen.findByTestId("ask-callline");
+      expect(line.querySelector("a[href='tel:109']")).not.toBeNull();
+    },
+  );
 
   it("메모를 보낸다(도움 여부는 표로 따로)", async () => {
     routes["GET /ask/7"] = () =>

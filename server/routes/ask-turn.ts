@@ -4,7 +4,7 @@
 // 위급 후속은 한도·동시 1건·잠금에서 제외한다. 질문·턴 본문은 로그·오류에 쓰지 않는다.
 import { Hono } from "hono";
 import type { AppEnv } from "../app";
-import { detectCrisis } from "../ask/crisis";
+import { isClearCrisis } from "../ask/crisis";
 import { detectRedFlag } from "../ask/redflags";
 import { TURN_ACTIVE, isUniqueViolation, parseCard } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
@@ -254,7 +254,7 @@ async function createTurn(
   ) {
     return errorResponse(409, "not_crisis", "지금 답에는 할 수 없어요.");
   }
-  const crisis = freeText !== undefined && detectCrisis(freeText).kinds.length > 0;
+  const crisis = freeText !== undefined && isClearCrisis(freeText);
   if (redText === null && !crisis && (await rateLimited(db, spec.askedBy, nowMs))) {
     return tooMany();
   }
