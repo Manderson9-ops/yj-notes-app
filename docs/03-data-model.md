@@ -363,7 +363,7 @@ CREATE TABLE evidence_found (
   org TEXT NOT NULL CHECK (length(org) BETWEEN 1 AND 60),
   domain TEXT NOT NULL CHECK (length(domain) BETWEEN 1 AND 24),
   gap_kind TEXT NOT NULL CHECK (length(gap_kind) BETWEEN 1 AND 40),
-  quotes TEXT NOT NULL CHECK (json_valid(quotes) AND json_type(quotes) = 'array' AND length(quotes) <= 2000),   -- 인용 원문 JSON 배열(3개 이하, 각 400자 이하)
+  quotes TEXT NOT NULL CHECK (json_valid(quotes) AND json_type(quotes) = 'array' AND length(quotes) <= 2000),   -- 인용 원문 JSON 배열(3개 이하, 각 400자 이하). 글을 저장하지 않는 자료(링크 자료)는 '[]'
   summary TEXT CHECK (summary IS NULL OR length(summary) <= 300),           -- 워커 검토를 통과한 요약. 관리자 확인 전에는 가족 화면에 나가지 않는다
   status TEXT NOT NULL DEFAULT 'unconfirmed' CHECK (status IN ('unconfirmed','confirmed','discarded')),   -- 확인 전 · 관리자 확인 · 버림
   fetched_at TEXT NOT NULL,                  -- 워커가 받아온 날(ISO UTC)
@@ -400,7 +400,7 @@ CREATE INDEX idx_research_audit_at ON research_audit(at, id);
 - **`ask_need` 에는 글 칸도 열쇠 칸도 없다.** 주제 문구와, 주제 문구로 만든 확보 목록 열쇠(짧은 문구의 해시는 거꾸로 맞혀 볼 수 있다)는 집 PC 밖으로 내보내지 않는다. 화면의 이름은 주제 영역의 한국어 이름과 빈칸 종류의 정해진 문구로 만든다. 어느 열쇠가 어느 질문에 걸렸는지는 워커가 집 PC 의 워커 파일에 질문 번호 목록(`questions`)으로 적어 둔다(`12` §9-5). 한 질문에 (주제 영역, 빈칸 종류)마다 한 행이다.
 - **상태 값**: `ask_research.status` `waiting`→`working`→`done`|`none`(리스가 끝났고 시도가 남았으면 상태는 `working` 그대로 다음 claim 이 `attempts+1` 로 다시 집고, 3번이면 `none`·`code='error'`). `evidence_found.status` `unconfirmed`→`confirmed`|`discarded`, 관리자가 `discarded`↔`confirmed` 를 되돌릴 수 있다(옮긴 뒤에는 못 바꾼다). `ask_need.status` 는 워커가 계산해 올리는 값을 그대로 쓴다(`12` §10-4).
 - **`ask_research.code`**: `found`(찾음) · `recent`(같은 주제를 30일 안에 찾아 다시 찾지 않음) · `empty`(찾아봤지만 없음) · `gone`(요청 뒤에 질문이 지워졌거나 위급 잠금이 되어 집지 않고 끝냄 — 서버만 쓴다) · `timeout` · `error` · `paused`(그날 사용량 한도) · `not_allowed`(주소 넣기에서 허용 목록 밖). `found`·`recent` 는 `status='done'`, 나머지는 `none` 이다.
-- **`evidence_found` 의 글**: `title`·`org`·`quotes`·`summary` 는 웹에서 온 글이다. 서버가 한 줄로 만들고 길이를 자르며 표지 글자·제어·방향 문자를 정리한 뒤 저장한다(`04` §3-4). `url` 은 https·포트 없음·`user@` 없음·IP 모양 호스트 아님·300자 이하이고, 호스트가 서버의 허용 호스트 상수 목록(`shared/research-hosts.ts`, `12` §9-2) 안(제외 줄 밖)일 때만 저장한다. 같은 (주소, 빈칸 종류)는 한 행이다(`UNIQUE`, 다시 올라오면 무시하고 상태를 바꾸지 않는다).
+- **`evidence_found` 의 글**: `title`·`org`·`quotes`·`summary` 는 웹에서 온 글이다. 서버가 한 줄로 만들고 길이를 자르며 표지 글자·제어·방향 문자를 정리한 뒤 저장한다(`04` §3-4). `url` 은 https·포트 없음·`user@` 없음·IP 모양 호스트 아님·300자 이하이고, 호스트가 서버의 허용 호스트 상수 목록(`shared/research-hosts.ts`, `12` §9-2) 안(제외 줄 밖)일 때만 저장한다. 같은 (주소, 빈칸 종류)는 한 행이다(`UNIQUE`). 다시 올라오면 무시하고 상태를 바꾸지 않는다. 다만 인용이 빈(`quotes = '[]'`) `unconfirmed` 행에 인용이 있는 것이 오면 제목·인용·요약·받아온 날을 채운다(T-K3). **링크 자료**(등급 「다」, `12` §9-2)는 `quotes = '[]'`·`summary = NULL` 이고, 「나」 자료는 `summary = NULL` 이다. 등급은 열로 두지 않고 저장할 때 서버가 정한다(`04` §3-4).
 - **등급**: 네 표 모두 가족 등급(S1)으로 다룬다. `ask_need`·`ask_research` 는 질문 번호와 묶이고, `evidence_found` 는 요청을 거쳐 질문과 묶이며, 기기 표시값은 관리자 지정에 쓰인다. 로그·오류 응답·저장소·PR 에 쓰지 않는다(건수·상태만).
 - **설정 값**(`app_setting`, 행이 없으면 꺼짐·기본): `research_ui`(`1` 이면 단추·줄·확인 화면·워커의 요청 집기와 미러 읽기를 켠다), `admin_device_tags`(관리자 기기 표시값, 쉼표로 구분, 5개 이하), `research_show_unconfirmed`(`0` 이면 확인 전 자료를 가족 화면에서 숨긴다). 값 형식은 서버가 읽을 때 검사하고, 틀리면 꺼짐으로 본다(`admin_device_tags` 는 값 전체가 `^[0-9a-f]{12}(,[0-9a-f]{12}){0,4}$` 에 맞아야 하고 하나라도 틀리면 부분 수락 없이 관리자 기기 없음). 바꾸는 명령은 `09` §5-4.
 - 백업 추출(`tools/admin/backup-extract.py`)의 앱 표 목록에 네 표를 `app_feedback_context` 뒤에 더한다(`09` §5-1). 새 표가 모두 외래 키를 쓰지 않으므로 순서 제약은 없다.

@@ -906,6 +906,74 @@ describe("POST /api/evidence-found/:id/decision", () => {
   });
 });
 
+describe("글을 저장하지 않는 자료(T-K3)", () => {
+  const HC = "https://www.healthychildren.org/English/synthetic/example.aspx";
+  const decide = (id: number, decision: string) =>
+    call("POST", `/api/evidence-found/${String(id)}/decision`, { decision });
+
+  it("「다」 호스트의 옛 행은 확인 목록에 인용·요약 없이 나간다", async () => {
+    await turnOn(true);
+    const id = insertFound(insertResearchRow(null));
+    sql("UPDATE evidence_found SET url = ? WHERE id = ?", HC, id);
+    const res = await call("GET", "/api/research/found?status=unconfirmed");
+    const body = await res.json<{ items: { quotes: string[]; summary: string | null }[] }>();
+    expect(body.items).toMatchObject([{ quotes: [], summary: null }]);
+  });
+
+  it("인용이 없거나 「다」 호스트면 「근거로 넣기」는 409 no_quote(확인한 행도), 버리기는 된다", async () => {
+    await turnOn(true);
+    const researchId = insertResearchRow(null);
+    const empty = insertFound(researchId, { quotes: [] });
+    const host = insertFound(researchId, { status: "confirmed" });
+    sql("UPDATE evidence_found SET url = ? WHERE id = ?", HC, host);
+    for (const id of [empty, host]) {
+      const res = await decide(id, "confirm");
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        error: "no_quote",
+        message: "글을 저장하지 않는 자료라 근거로 넣을 수 없어요.",
+      });
+      expect((await decide(id, "discard")).status).toBe(200);
+    }
+    const moved = insertFound(researchId, { quotes: [], moved: "2030-01-02" });
+    expect(await (await decide(moved, "confirm")).json()).toMatchObject({ error: "moved" });
+  });
+
+  it("링크만 찾은 요청은 done/found 로 링크가 보인다", async () => {
+    await turnOn();
+    const qid = await doneQuestion();
+    expect((await request(qid)).status).toBe(201);
+    await workerCall(h, "POST", "/api/worker/research/claim");
+    const [req] = rows<{ id: number }>(h, "SELECT id FROM ask_research");
+    const res = await workerCall(h, "POST", `/api/worker/research/${String(req?.id)}/finish`, {
+      code: "found",
+      domain: "feeding",
+      gapKind: GAP_KINDS[1],
+      sources: [
+        {
+          url: HC,
+          title: "합성 안내문",
+          org: "합성 기관",
+          domain: "feeding",
+          gapKind: GAP_KINDS[1],
+          quotes: [],
+          summary: null,
+          useClass: "다",
+          fetchedAt: "2030-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const detail = await (
+      await call("GET", `/api/ask/${String(qid)}`)
+    ).json<{
+      research: { request: { status: string; code: string }; found: { url: string }[] };
+    }>();
+    expect(detail.research.request).toMatchObject({ status: "done", code: "found" });
+    expect(detail.research.found).toMatchObject([{ url: HC }]);
+  });
+});
+
 describe("POST /api/research/by-url", () => {
   const byUrl = (json: unknown, c = cookie) => call("POST", "/api/research/by-url", json, c);
 

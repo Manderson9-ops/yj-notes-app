@@ -94,7 +94,7 @@ export function FoundItem({
       {movable && (
         <p className="ask-decide">
           {(["confirm", "discard"] as const).map((d) =>
-            sameState(status, d) ? null : (
+            sameState(status, d) || (d === "confirm" && item.quotes.length === 0) ? null : (
               <button
                 key={d}
                 type="button"

@@ -38,8 +38,12 @@ import {
   RESEARCH_DIGEST_FILE,
   NEEDS_DIR,
   RESEARCH_DIR,
+  scrubLinkRecords,
+  scrubNeedResults,
+  type Scrubbed,
 } from "./research-store.ts";
-import { MIRROR_FILE, readMirror, refreshMirror } from "./research-mirror.ts";
+import { MIRROR_FILE, readMirror, refreshMirror, scrubMirror } from "./research-mirror.ts";
+import { pdfParagraphs } from "./research-pdf.ts";
 import type { Logger } from "./logger.ts";
 import { abortableSleep, handleOne, runLoop, type LoopDeps } from "./loop.ts";
 import { createLogger, pruneLogs } from "./logger.ts";
@@ -106,6 +110,34 @@ export function researchDirAllowed(dir: string, dataDir: string): boolean {
   return !isInside(dir, REPO_ROOT) && (dataDir === "" || !isInside(dir, dataDir));
 }
 
+/**
+ * 저장하지 않는 자료의 옛 글을 비운다(조사 기록·확보 목록·관리자 확인 사본). ASK_RESEARCH 값·--once 와 상관없이
+ * main 이 부른다. 하나가 실패해도 다음을 하고, 건수만 남긴다.
+ */
+export function scrubStored(cfg: Pick<WorkerConfig, "home" | "dataDir">, log: Logger): void {
+  const dir = join(cfg.home, RESEARCH_DIR);
+  const needsDir = join(cfg.home, NEEDS_DIR);
+  let count = 0;
+  let failed = 0;
+  const run = (fn: () => Scrubbed): void => {
+    try {
+      const r = fn();
+      count += r.changed;
+      failed += r.failed;
+    } catch {
+      failed += 1;
+    }
+  };
+  if (researchDirAllowed(dir, cfg.dataDir)) {
+    run(() => scrubLinkRecords(dir));
+    if (researchDirAllowed(needsDir, cfg.dataDir)) run(() => scrubNeedResults(dir, needsDir));
+  }
+  if (researchDirAllowed(cfg.home, cfg.dataDir))
+    run(() => ({ changed: scrubMirror(join(cfg.home, MIRROR_FILE)), failed: 0 }));
+  log("research_step", { step: "scrub", count });
+  if (failed > 0) log("research_off", { code: "scrub_error", count: failed });
+}
+
 /** 조사원(ASK_RESEARCH=1 일 때만). 허용 목록이 없거나 경로가 어긋나면 undefined 와 research_off. */
 export function makeResearcher(
   cfg: WorkerConfig,
@@ -119,6 +151,8 @@ export function makeResearcher(
     /** 관리자 확인 사본 파일(판정 입력의 「찾아 둔 기관 자료」 줄). */
     mirrorPath?: string | undefined;
     retryMs?: number;
+    /** 시험용(가짜 claude). 없으면 cfg.claudeBin 으로 만든다. */
+    runClaude?: ClaudeRunner;
   },
 ): Researcher | undefined {
   if (!cfg.research) return undefined;
@@ -130,6 +164,9 @@ export function makeResearcher(
     off("bad_path");
     return undefined;
   }
+  // 확보 목록 폴더도 저장소·DATA_DIR 밖일 때만 쓴다
+  const needsDir = join(cfg.home, NEEDS_DIR);
+  const needsOk = researchDirAllowed(needsDir, cfg.dataDir);
   let listText: string;
   try {
     listText = readFileSync(cfg.researchAllowlist, "utf8");
@@ -149,9 +186,6 @@ export function makeResearcher(
     off("empty_allowlist");
     return undefined;
   }
-  // 확보 목록 폴더도 저장소·DATA_DIR 밖일 때만 쓴다
-  const needsDir = join(cfg.home, NEEDS_DIR);
-  const needsOk = researchDirAllowed(needsDir, cfg.dataDir);
   if (!needsOk) off("bad_needs_path");
   const work = join(cfg.home, "work");
   mkdirSync(work, { recursive: true });
@@ -164,13 +198,15 @@ export function makeResearcher(
     dir,
     digestPath: join(cfg.home, RESEARCH_DIGEST_FILE),
     allow,
-    runClaude: createClaudeRunner({
-      bin: cfg.claudeBin,
-      home: cfg.home,
-      timeoutMs: cfg.researchTimeoutMs,
-      env: researchEnv,
-      killTree: true,
-    }),
+    runClaude:
+      o.runClaude ??
+      createClaudeRunner({
+        bin: cfg.claudeBin,
+        home: cfg.home,
+        timeoutMs: cfg.researchTimeoutMs,
+        env: researchEnv,
+        killTree: true,
+      }),
     model: cfg.researchModel,
     prompts: {
       judge: RESEARCH_JUDGE_PROMPT_FILE,
@@ -179,6 +215,7 @@ export function makeResearcher(
       review: RESEARCH_REVIEW_PROMPT_FILE,
     },
     fetch: o.fetch ?? ((url, init) => fetch(url, init)),
+    pdf: (bytes, signal) => pdfParagraphs(bytes, { pythonBin: cfg.pythonBin, signal }),
     timeoutMs: cfg.researchTimeoutMs,
     dailyMax: cfg.researchDailyMax,
     judgeDailyMax: cfg.researchJudgeDailyMax,
@@ -398,6 +435,7 @@ export async function main(args: string[]): Promise<number> {
     const mirrorPath =
       cfg.research && researchDirAllowed(home, cfg.dataDir) ? mirrorFile : undefined;
     if (cfg.research && !mirrorPath) log("research_off", { code: "bad_mirror_path" });
+    scrubStored({ home, dataDir: cfg.dataDir }, log);
     const pipe = makePipelineDeps(
       cfg,
       { dataDir: cfg.dataDir, cacheDir: join(home, "cache") },

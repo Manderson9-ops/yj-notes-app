@@ -1,6 +1,7 @@
 // 앱 안 자료 찾기(T-G2, ADR-0015)의 공용 정의 한곳 모음: 상수(research-consts)·화면 응답(research-view)·워커 올리기 zod.
 // 화면 번들은 zod 가 필요 없는 것만 가져오려고 research-consts·research-view 를 직접 import 한다.
 import { z } from "zod";
+import { USE_CLASSES } from "./research-hosts.ts";
 import {
   GAP_KINDS,
   NEED_STATUSES,
@@ -28,8 +29,10 @@ export const ResearchSourceSchema = z.strictObject({
   org: oneLine(200),
   domain: domainSchema,
   gapKind: gapKindSchema,
-  quotes: z.array(oneLine(1000)).min(1).max(RESEARCH_QUOTES_MAX),
+  quotes: z.array(oneLine(1000)).max(RESEARCH_QUOTES_MAX),
   summary: z.string().max(1000).nullable(),
+  /** 워커가 정한 이용 조건 등급. 옛 워커는 보내지 않는다. 서버가 다시 정한다. */
+  useClass: z.enum(USE_CLASSES).optional(),
   fetchedAt: z.string().max(40),
 });
 export type ResearchSource = z.infer<typeof ResearchSourceSchema>;

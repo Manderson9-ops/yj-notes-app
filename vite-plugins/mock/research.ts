@@ -35,28 +35,32 @@ interface SeedFound {
   status: EvidenceState;
   domain: TopicDomain;
   gapKind: (typeof GAP_KINDS)[number];
+  linkOnly?: boolean;
 }
 const SEEDS: SeedFound[] = [
   { id: 1, status: "unconfirmed", domain: "feeding", gapKind: GAP_KINDS[1] },
   { id: 2, status: "unconfirmed", domain: "sleep", gapKind: GAP_KINDS[2] },
   { id: 3, status: "confirmed", domain: "feeding", gapKind: GAP_KINDS[0] },
   { id: 4, status: "discarded", domain: "tantrum", gapKind: GAP_KINDS[3] },
+  // 글을 저장하지 않는 자료(링크만): 인용이 없어 「근거로 넣기」 단추가 없다
+  { id: 5, status: "unconfirmed", domain: "discipline", gapKind: GAP_KINDS[0], linkOnly: true },
 ];
 
 function itemOf(s: SeedFound) {
   const decided = s.status === "unconfirmed" ? null : "2020-01-15T06:00:00.000Z";
+  const host = s.linkOnly ? "www.healthychildren.org" : "www.cdc.gov";
   return {
     id: s.id,
     researchId: 100 + s.id,
-    url: `https://www.cdc.gov/synthetic-example-${String(s.id)}`,
-    host: "www.cdc.gov",
+    url: `https://${host}/synthetic-example-${String(s.id)}`,
+    host,
     title: `합성 안내문 제목 ${String(s.id)}`,
     org: "합성 기관",
     domain: s.domain,
     domainLabel: DOMAIN_LABELS[s.domain],
     gapKind: s.gapKind,
-    quotes: ["합성 인용 문장이에요 (합성 예시)"],
-    summary: s.id % 2 === 1 ? "합성 요약이에요 (합성 예시)" : null,
+    quotes: s.linkOnly ? [] : ["합성 인용 문장이에요 (합성 예시)"],
+    summary: !s.linkOnly && s.id % 2 === 1 ? "합성 요약이에요 (합성 예시)" : null,
     status: s.status,
     fetchedAt: "2020-01-15T05:00:00.000Z",
     decidedAt: decided,

@@ -6,6 +6,7 @@ import { parseCard } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { cleanSource } from "../research/sanitize";
 import { researchEnabled } from "../research/settings";
+import { linkOnly } from "../../shared/research-hosts";
 import {
   NeedsUploadSchema,
   RESEARCH_APPROVED_LIMIT,
@@ -211,7 +212,11 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
             `INSERT INTO evidence_found (research_id, url, title, org, domain, gap_kind, quotes, summary, status, fetched_at, created_at)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unconfirmed', ?9, ?10
              WHERE EXISTS (SELECT 1 FROM ask_research WHERE id = ?1 AND status = 'working' AND ${attemptBound(11, 10)})
-             ON CONFLICT (url, gap_kind) DO NOTHING`,
+             ON CONFLICT (url, gap_kind) DO UPDATE SET
+               title = excluded.title, quotes = excluded.quotes,
+               summary = excluded.summary, fetched_at = excluded.fetched_at
+             WHERE evidence_found.quotes = '[]' AND excluded.quotes <> '[]'
+               AND evidence_found.status = 'unconfirmed'`,
           )
           .bind(
             id,
@@ -278,7 +283,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
     const rows = await db
       .prepare(
         `SELECT id, url, title, org, domain, gap_kind, quotes, decided_at FROM evidence_found
-         WHERE status = 'confirmed' AND moved_at IS NULL ORDER BY decided_at DESC, id DESC LIMIT ?1`,
+         WHERE status = 'confirmed' AND moved_at IS NULL AND quotes <> '[]' ORDER BY decided_at DESC, id DESC LIMIT ?1`,
       )
       .bind(RESEARCH_APPROVED_LIMIT)
       .all<{
@@ -300,6 +305,8 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
         continue;
       }
       if (!Array.isArray(quotes)) continue;
+      const texts = quotes.filter((q): q is string => typeof q === "string").slice(0, 3);
+      if (linkOnly(r.url) || texts.length === 0) continue; // 링크 자료는 근거 묶음에 쓸 글이 없다
       items.push({
         id: r.id,
         url: r.url,
@@ -307,7 +314,7 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
         org: r.org,
         domain: r.domain,
         gapKind: r.gap_kind,
-        quotes: quotes.filter((q): q is string => typeof q === "string").slice(0, 3),
+        quotes: texts,
         decidedAt: r.decided_at,
       });
     }
