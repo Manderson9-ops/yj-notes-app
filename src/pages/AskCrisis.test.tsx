@@ -238,6 +238,41 @@ describe("S51 상세", () => {
     expect(screen.queryByRole("button", { name: "양육 질문으로 답 받기" })).toBeNull();
   });
 
+  it("양육 답을 받은 뒤 「이전 답」 시트의 위기 답에도 연락처가 있다", async () => {
+    routes["GET /ask/7"] = () =>
+      json(
+        200,
+        detail({
+          history: [
+            {
+              version: 1,
+              level: null,
+              createdAt: "2020-01-14T00:00:00.000Z",
+              answer: CRISIS_ANSWER,
+            },
+          ],
+        }),
+      );
+    renderAt();
+    await screen.findByRole("article", { name: "2번째 답" });
+    await userEvent.click(screen.getByRole("button", { name: "메뉴" }));
+    await userEvent.click(screen.getByRole("button", { name: "이전 답 보기" }));
+    const old = document.querySelector<HTMLElement>(".ask-old");
+    if (!old) throw new Error("이전 답이 없어요");
+    expect(hrefs(old)).toContain("tel:109");
+  });
+
+  it.each([
+    [["unclear"], "info"],
+    [["violence"], "alert"],
+  ])("안내 색: %s → %s (애매함은 붉은 경고가 아니다)", async (crisis, tone) => {
+    routes["GET /ask/7"] = () => json(200, detail({ crisis }));
+    renderAt();
+    const top = await screen.findByTestId("ask-crisis-top");
+    expect(top.querySelector(".notice")).toHaveAttribute("data-tone", tone);
+    expect(hrefs(top)).toContain("tel:119");
+  });
+
   it("행동 답 카드 맨 아래에 연락처 네 개가 늘 있다", async () => {
     routes["GET /ask/7"] = () => json(200, detail());
     renderAt();

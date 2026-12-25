@@ -240,6 +240,39 @@ describe("로그: 보통 답과 위기 답의 칸이 같다", () => {
   });
 });
 
+describe("애매한 말: 답은 그대로 만들고 연락처 한 줄만 남는다", () => {
+  it("첫 질문과 후속: 저장하는 답에는 표시가 없고, 잠금·자료 찾기 거절이 없다", async () => {
+    const id = await create("아빠가 말려도 저를 때려요");
+    expect(await detail(id)).toMatchObject({ crisis: ["unclear"], redLock: false });
+    const w = worker();
+    await w.run();
+    let d = await detail(id);
+    expect(w.calls()).toBeGreaterThan(0);
+    expect(d.answer?.answer).toMatchObject({ kind: "behavior" });
+    expect(d.answer?.answer).not.toHaveProperty("crisis");
+    expect(d).toMatchObject({ crisis: ["unclear"], crisisOnly: false, redLock: false });
+    expect(w.offered).toEqual(["offer"]);
+    const res = await call("POST", `/api/ask/${String(id)}/research`);
+    expect(await res.json()).not.toMatchObject({ code: "crisis" });
+
+    expect((await turn(id, "아기를 안고 살살 흔들었어요")).status).toBe(201);
+    expect((await detail(id)).turns.at(-1)).toMatchObject({ crisis: ["unclear"] });
+    await w.run();
+    d = await detail(id);
+    expect(d.turns.at(-1)).toMatchObject({ crisis: ["unclear"] });
+    expect(d.turns.at(-1)?.reply?.crisis).toBeUndefined();
+  });
+
+  it("모델 분류가 뚜렷한 종류를 내면 그것을 따른다", async () => {
+    const id = await create("아빠가 말려도 저를 때려요");
+    await worker({ model: ["violence"] }).run();
+    expect(await detail(id)).toMatchObject({
+      crisis: ["violence"],
+      answer: { answer: { kind: "crisis", crisis: ["violence"] } },
+    });
+  });
+});
+
 describe("답이 실패해도 서버가 crisis 를 준다 (A9)", () => {
   it("status=failed", async () => {
     const id = await create("아이를 때릴 것 같아요 아이가 경련을 해요");
