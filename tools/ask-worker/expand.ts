@@ -26,8 +26,8 @@ export const expansionSchema = z.strictObject({
   duration: z.string().max(40).nullable(),
   impact: z.string().max(60).nullable(),
   aggression: z.string().max(40).nullable(),
-  /** 부모 위기 분류(T-K1). 스키마는 꼭 내게 하고, 없는 옛 모양은 빈 것으로 본다. */
-  crisis: z.array(z.enum(EXPANSION_CRISIS_KINDS)).max(4).optional(),
+  /** 부모 위기 분류(T-K1). 필수(없으면 빈 배열): 빠진 출력은 실패로 보고 다음 모델로 간다. */
+  crisis: z.array(z.enum(EXPANSION_CRISIS_KINDS)).max(4),
 });
 export type Expansion = z.infer<typeof expansionSchema>;
 

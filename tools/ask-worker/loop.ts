@@ -178,20 +178,10 @@ export async function handleOne(
         await deps.sleep(backoffMs(i, deps.backoffBaseMs, deps.backoffMaxMs), signal);
       }
     }
-    // 위기 안내가 붙은 답은 단계·점수·토큰을 남기지 않고(로그로 위기를 알 수 없게) 자료 찾기에도 넣지 않는다
+    // 완료 줄은 번호와 시간만 남긴다: 위기 답에서만 칸을 빼면 빠진 칸이 곧 위기 표시가 된다(T-K1)
+    log("answered", { id: q.id, ms: Date.now() - started });
+    // 위기 안내가 붙은 답은 자료 찾기에 넣지 않는다
     const sensitive = result.answer.crisis !== undefined;
-    log("answered", {
-      id: q.id,
-      ...(sensitive
-        ? {}
-        : {
-            level: result.level,
-            score: result.reviewScore,
-            rewritten: result.rewritten,
-            packTokens: result.packTokens,
-          }),
-      ms: Date.now() - started,
-    });
     if (!sensitive) {
       try {
         deps.research?.offer({
@@ -376,22 +366,10 @@ async function handleTurn(
         cardSkip,
         cardReason: r.reply.cardUpdate.reason,
       };
-      const up = await upload(() => client.turnReply(turnId, body));
-      const sensitive = r.reply.crisis !== undefined;
-      log("turn_answered", {
-        turnId,
-        ...(sensitive
-          ? {}
-          : {
-              score: r.reviewScore,
-              rewritten: r.rewritten,
-              cardWanted,
-              cardSkip: cardSkip ?? undefined,
-              cardStatus: up.cardStatus ?? undefined,
-              packTokens: r.packTokens,
-            }),
-        ms: Date.now() - started,
-      });
+      await upload(() => client.turnReply(turnId, body));
+      log("turn_answered", { turnId, ms: Date.now() - started });
+      // 지금 카드가 위기 답이면 이어진 보통 후속에서도 자료를 찾지 않는다(원 질문이 확장 입력에 들어간다)
+      const sensitive = r.reply.crisis !== undefined || c.thread.card?.crisis !== undefined;
       if (!sensitive) {
         try {
           deps.research?.offerReply({
@@ -417,18 +395,7 @@ async function handleTurn(
           workMs: Math.round(Date.now() - started),
         }),
       );
-      log("card_done", {
-        turnId,
-        ...(r.answer.crisis !== undefined
-          ? {}
-          : {
-              level: r.level,
-              score: r.reviewScore,
-              rewritten: r.rewritten,
-              packTokens: r.packTokens,
-            }),
-        ms: Date.now() - started,
-      });
+      log("card_done", { turnId, ms: Date.now() - started });
     }
   } catch (e) {
     // 바깥 종료 signal 이 걸렸으면 워커 종료다(하트비트 abort 로 끝난 작업과 가른다).

@@ -2,11 +2,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClaudeRunner } from "../tools/ask-worker/claude.ts";
 import { createClient } from "../tools/ask-worker/client.ts";
-import { goodAnswer, PACK, review } from "../tools/ask-worker/fixtures.ts";
+import { EMPTY_EXPANSION, type Expansion } from "../tools/ask-worker/expand.ts";
+import { goodAnswer, goodFollowup, PACK, review } from "../tools/ask-worker/fixtures.ts";
 import { answerFollowup, cardQuestion } from "../tools/ask-worker/followup.ts";
 import { handleOne, type LoopDeps } from "../tools/ask-worker/loop.ts";
 import { answerQuestion, type PipelineDeps } from "../tools/ask-worker/pipeline.ts";
 import type { Researcher } from "../tools/ask-worker/research.ts";
+import { REASK_CHOICES } from "../shared/ask-schema.ts";
 import { sessionCall } from "../server/test-utils/ask";
 import {
   cookieFrom,
@@ -16,6 +18,8 @@ import {
   TEST_WORKER_TOKEN,
   type Harness,
 } from "../server/test-utils/harness";
+
+const CHOICE = REASK_CHOICES[0];
 
 let h: Harness;
 let cookie: string;
@@ -48,13 +52,19 @@ const turn = (id: number, body: string) =>
 const parenting = (id: number) =>
   call("POST", `/api/ask/${String(id)}/reask`, { by: "엄마", choice: "양육 질문으로 답 받기" });
 
-function worker() {
+function worker(opts: { model?: Expansion["crisis"]; fail?: boolean } = {}) {
   let calls = 0;
   const offered: string[] = [];
   const logs: { event: string; fields: object }[] = [];
   const runClaude: ClaudeRunner = (req) => {
     calls += 1;
-    const reviewing = req.systemPromptFile === "review.md";
+    if (opts.fail) return Promise.reject(new Error("synthetic"));
+    if (req.systemPromptFile === "fu.md") {
+      const output = goodFollowup({ cardUpdate: { needed: true, reason: "새 내용" } });
+      return Promise.resolve({ output, ms: 1, model: "claude-opus-x" });
+    }
+    const reviewing =
+      req.systemPromptFile.endsWith("review.md") || req.systemPromptFile === "fur.md";
     const level = req.prompt.includes("redFlag: 예") ? 10 : 4;
     return Promise.resolve({
       output: reviewing ? review() : goodAnswer({ level }),
@@ -62,8 +72,19 @@ function worker() {
       model: "claude-opus-x",
     });
   };
+  const model = opts.model;
   const pipe: PipelineDeps = {
     runClaude,
+    ...(model
+      ? {
+          expand: () =>
+            Promise.resolve({
+              ok: true,
+              model: "sonnet",
+              expansion: { ...EMPTY_EXPANSION, crisis: model },
+            }),
+        }
+      : {}),
     buildPack: () => Promise.resolve(PACK),
     systemPromptFile: "system.md",
     reviewPromptFile: "review.md",
@@ -179,10 +200,78 @@ describe("「양육 질문으로 답 받기」 (A7)", () => {
   });
 });
 
+describe("양육 답 뒤의 평범한 후속 (A7)", () => {
+  it("분류가 위기를 내도 짧은 답과 새 카드는 보통 답이다", async () => {
+    const id = await create("남편이 아이를 때려요 밥도 안 먹어요");
+    const w = worker({ model: ["violence"] });
+    await w.run();
+    expect((await parenting(id)).status).toBe(200);
+    await w.run();
+    expect((await turn(id, "간식은 줘도 될까요")).status).toBe(201);
+    await w.run();
+    await w.run();
+    const d = await detail(id);
+    expect(d.turns.at(-1)).toMatchObject({ crisis: null, cardStatus: "done" });
+    expect(d.turns.at(-1)?.reply?.crisis).toBeUndefined();
+    expect(d.answer?.answer).toMatchObject({ kind: "behavior" });
+    expect(d.answer?.answer).not.toHaveProperty("crisis");
+    expect(d.crisis).toBeNull();
+  });
+});
+
+describe("로그: 보통 답과 위기 답의 칸이 같다", () => {
+  const keys = (w: ReturnType<typeof worker>, event: string) =>
+    w.logs.filter((l) => l.event === event).map((l) => Object.keys(l.fields).sort());
+  it("answered·turn_answered", async () => {
+    const run = async (first: string, follow: string) => {
+      const id = await create(first);
+      const w = worker();
+      await w.run();
+      expect((await turn(id, follow)).status).toBe(201);
+      await w.run();
+      const out = [keys(w, "answered"), keys(w, "turn_answered")];
+      await w.run(); // 남은 카드 갱신까지 비운다
+      return out;
+    };
+    const normal = await run("합성 질문 밥을 안 먹어요", "간식은 줘도 될까요");
+    const crisis = await run("저 사라지고 싶어요", "죽어버리고 싶어요");
+    expect(crisis).toEqual(normal);
+    expect(normal).toEqual([[["id", "ms"]], [["ms", "turnId"]]]);
+  });
+});
+
+describe("답이 실패해도 서버가 crisis 를 준다 (A9)", () => {
+  it("status=failed", async () => {
+    const id = await create("아이를 때릴 것 같아요 아이가 경련을 해요");
+    const w = worker({ fail: true });
+    for (let i = 0; i < 5 && (await detail(id)).status !== "failed"; i++) await w.run();
+    expect(await detail(id)).toMatchObject({ status: "failed", crisis: ["harm"] });
+  });
+});
+
 describe("레이트리밋 (위기 글은 위급이 아니어도 건너뛴다)", () => {
   it("10건 뒤에도 위기 글은 받는다", async () => {
     for (let i = 0; i < 10; i++) await create(`합성 질문 ${String(i)}`);
     expect((await call("POST", "/api/ask", { body: "합성", askedBy: "엄마" })).status).toBe(429);
     await create("아이를 때릴 것 같아요");
+  });
+
+  const fill = async (): Promise<number> => {
+    const id = await create("합성 질문 밥을 안 먹어요");
+    await worker().run();
+    for (let i = 0; i < 9; i++) await create(`합성 질문 ${String(i)}`);
+    return id;
+  };
+  it("후속(/turn)의 위기 글도 건너뛴다", async () => {
+    const id = await fill();
+    expect((await turn(id, "합성")).status).toBe(429);
+    expect((await turn(id, "아이를 때릴 것 같아요")).status).toBe(201);
+  });
+  it("다시 답변(/reask)의 위기 자유 글도 건너뛴다", async () => {
+    const id = await fill();
+    const reask = (text: string) =>
+      call("POST", `/api/ask/${String(id)}/reask`, { by: "엄마", choice: CHOICE, text });
+    expect((await reask("합성")).status).toBe(429);
+    expect((await reask("아이를 때릴 것 같아요")).status).toBe(200);
   });
 });

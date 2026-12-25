@@ -71,7 +71,7 @@ export function crisisAnswer(kinds: readonly CrisisKind[]): Answer {
     level: 10,
     levelTitle: levelInfo(10).title,
     levelReason: "지금은 연락이 먼저예요.",
-    summary: "위의 연락처로 바로 전화해요.",
+    summary: "안내된 번호로 바로 전화해요.",
     fromRecords: [],
     evidence: [],
     tryNow: [],

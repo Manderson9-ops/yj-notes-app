@@ -124,8 +124,9 @@ export function cardQuestion(c: ClaimedTurn): PromptQuestion {
     reask: turn.reask,
     thread: threadContext(c),
     emergencyText: turn.redFlag ? turn.body : thread.question.body,
-    // 낱말은 이 턴의 글만 본다(원 질문 것은 이미 안내했다). 모델 분류는 위급 턴일 때만.
-    crisis: { text: turn.body, useModel: turn.redFlag },
+    // 낱말은 이 턴의 글만 본다(원 질문 것은 이미 안내했다). 모델 분류는 위급 턴일 때만,
+    // 「양육 질문」을 누른 질문에서는 원 질문이 분류에 섞이므로 쓰지 않는다.
+    crisis: { text: turn.body, useModel: turn.redFlag && !parentingAsked(c) },
   };
 }
 
@@ -241,7 +242,8 @@ export async function answerFollowup(
     );
   }
   const e = exp?.ok ? exp.expansion : undefined;
-  if (c.thread.card?.kind !== "crisis" && !parentingAsked(c)) {
+  // 지금 카드에 위기 안내가 이미 있으면(위기 답·위급+위기 답) 원 질문을 다시 분류하지 않는다
+  if (c.thread.card?.crisis === undefined && !parentingAsked(c)) {
     const kinds = modelKinds(e);
     if (kinds.length > 0) return crisisResult(kinds);
   }

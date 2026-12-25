@@ -199,6 +199,47 @@ describe("후속 짧은 답·카드(A6·A7)", () => {
     }
   });
 
+  it("지금 카드가 위급+위기 답이어도 평범한 후속은 분류로 덮지 않는다", async () => {
+    const card = { ...goodAnswer(), crisis: ["violence" as const] };
+    const { deps, reqs } = setup([goodFollowup(), review()]);
+    const r = await answerFollowup(
+      withModel(deps, ["violence"]),
+      turnOf("지금은 무엇을 지켜볼까요", { thread: { card } }),
+    );
+    expect(r.reply.crisis).toBeUndefined();
+    expect(reqs).toHaveLength(2);
+  });
+
+  it("「양육 질문」 뒤 위급 후속의 카드는 원 질문을 분류하지 않는다(A7)", async () => {
+    const c = claimTurn({
+      stage: "card",
+      turn: { body: "경련을 해요", redFlag: true },
+      thread: {
+        question: { ...claimTurn().thread.question, body: "사라지고 싶어요" },
+        turns: [
+          { by: "아빠", body: "", reply: null, kind: "reask", reaskReason: REASK_AS_PARENTING },
+        ],
+      },
+    });
+    expect(cardQuestion(c).crisis?.useModel).toBe(false);
+    const { deps } = setup([red10(), review()]);
+    const r = await answerQuestion(withModel(deps, ["self"]), cardQuestion(c));
+    expect(r.answer.kind).toBe("behavior");
+    expect(r.answer).not.toHaveProperty("crisis");
+  });
+
+  it("자해 규칙(17) + 확장 실패 → 위급 답 + unclear", async () => {
+    const { deps } = setup([red10(), review()]);
+    const r = await answerQuestion(
+      {
+        ...deps,
+        expand: () => Promise.resolve({ ok: false, model: "none", expansion: EMPTY_EXPANSION }),
+      },
+      ask("아이가 자해를 해요"),
+    );
+    expect(r.answer.crisis).toEqual(["unclear"]);
+  });
+
   it("지금 카드가 위기 답이면 카드 갱신이 필요해도 만들지 않는다", () => {
     const reply = goodFollowup({ cardUpdate: { needed: true, reason: "새 내용" } });
     const c = claimTurn({ thread: { card: crisisAnswer(["self"]) } });

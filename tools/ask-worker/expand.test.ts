@@ -29,7 +29,14 @@ const GOOD: Expansion = {
   duration: null,
   impact: null,
   aggression: null,
+  crisis: [],
 };
+
+it("crisis 칸이 빠진 출력은 성공으로 보지 않는다(T-K1)", () => {
+  const { crisis, ...old } = GOOD;
+  expect(crisis).toEqual([]);
+  expect(expansionSchema.safeParse(old).success).toBe(false);
+});
 
 function runner(script: (req: ClaudeRequest) => unknown): {
   run: ClaudeRunner;
