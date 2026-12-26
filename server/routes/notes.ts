@@ -2,6 +2,7 @@
 // 인증은 functions/_middleware.ts 가 앞단에서 강제한다.
 import { Hono } from "hono";
 import { z } from "zod";
+import { cleanNote } from "../../shared/note-text";
 import { RECORDERS } from "../../shared/recorders";
 import { CANDIDATE_WHERE } from "../lib/family";
 import type { AppEnv } from "../app";
@@ -234,7 +235,7 @@ const ReactionBody = z.object({
   recorder: recorderSchema,
   note: z
     .string()
-    .trim()
+    .transform(cleanNote)
     // 글자 수는 DB 의 length() 처럼 코드 포인트로 센다(이모지 1자).
     .refine((s) => Array.from(s).length <= REACTION_NOTE_MAX)
     .nullable(),

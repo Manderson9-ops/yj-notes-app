@@ -8,15 +8,17 @@ export function UnsavedNotice({ except }: { except?: string | undefined }) {
   const state = useSaveState();
   const id = Object.keys(state).find((k) => k !== except && state[k]?.error !== undefined);
   if (id === undefined) return null;
+  // 반응의 키는 `note:날짜:기록자`
+  const date = id.startsWith("note:") ? id.split(":")[1] : undefined;
   return (
     <p className="ms-error no-print" role="status">
       {COPY.unsaved}{" "}
       <Link
-        to={`/milestones#${encodeURIComponent(id)}`}
+        to={date ? `/notes/${date}` : `/milestones#${encodeURIComponent(id)}`}
         className="link"
         data-fb="common.milestones.unsaved"
       >
-        {COPY.unsavedLink}
+        {date ? COPY.unsavedDayLink : COPY.unsavedLink}
       </Link>
     </p>
   );

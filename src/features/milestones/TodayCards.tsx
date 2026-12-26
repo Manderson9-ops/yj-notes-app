@@ -1,4 +1,5 @@
 // 홈의 「오늘 하나만」·「N년 전 오늘」 카드. 따로 불러오고 실패하면 조용히 숨긴다(홈의 나머지를 막지 않는다).
+import { useRef } from "react";
 import { Link } from "react-router-dom";
 import { formatShortKo } from "../../lib/dateFormat";
 import { ANSWERS } from "../../lib/milestoneSchemas";
@@ -13,6 +14,7 @@ export default function TodayCards() {
   const q = useHomeToday();
   const { recorder, choose, wasUnset } = useRecorder();
   const { state, save } = useCheckSaver();
+  const pickRef = useRef<HTMLDivElement>(null);
   const data = q.data;
   if (!data) return <UnsavedNotice />;
   const item = data.milestone;
@@ -34,10 +36,10 @@ export default function TodayCards() {
                 {item.text}
               </p>
               {wasUnset && (
-                <>
+                <div ref={pickRef}>
                   <p className="meta">{COPY.pickRecorder}</p>
                   <RecorderChips value={recorder} onChange={choose} fb="home.today.who" />
-                </>
+                </div>
               )}
               <div className="chip-row" role="group" aria-labelledby="home-today-text">
                 {ANSWERS.map((a) => (
@@ -46,9 +48,9 @@ export default function TodayCards() {
                     type="button"
                     className="chip"
                     data-fb="home.today.answer"
-                    disabled={recorder === null}
                     onClick={() => {
                       if (recorder) save(item.id, a, recorder);
+                      else pickRef.current?.querySelector("button")?.focus();
                     }}
                   >
                     {ANSWER_LABEL[a]}

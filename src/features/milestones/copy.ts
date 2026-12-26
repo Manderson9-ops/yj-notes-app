@@ -52,6 +52,7 @@ export const COPY = {
   saving: "저장하고 있어요",
   unsaved: "저장하지 못한 답이 있어요",
   unsavedLink: "그 항목 보기",
+  unsavedDayLink: "그 날 보기",
   askDoctor: "물어볼 것",
   memoHint1: "이 화면에만 있어요.",
   memoHint2: "저장하거나 보내지 않아요.",

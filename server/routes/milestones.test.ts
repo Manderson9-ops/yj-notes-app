@@ -280,6 +280,14 @@ describe("알림장 후보와 가족 반응", () => {
     expect((await day()).reactions.map((r) => r.recorder)).toEqual(["할머니"]);
   });
 
+  it("메모의 제어 문자(줄바꿈 말고)와 폭 없는 공백은 지우고 나서 자르고 센다", async () => {
+    const saved = async (text: string) =>
+      (await react({ recorder: "엄마", note: text })).json<{ note: string | null }>();
+    expect((await saved("\u200B 첫 줄\u0000\n둘째\t줄\uFEFF ")).note).toBe("첫 줄\n둘째줄");
+    expect((await saved("\u200B\u0007 \u200B")).note).toBeNull();
+    expect((await react({ recorder: "엄마", note: `${"가".repeat(200)}\u200B` })).status).toBe(200);
+  });
+
   it("없는 날 404, 200자 넘음·모르는 기록자 422", async () => {
     expect((await react({ recorder: "엄마", note: null }, "2030-04-01")).status).toBe(404);
     expect((await react({ recorder: "엄마", note: "가".repeat(200) })).status).toBe(200);

@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteDaySchema } from "../../lib/notesSchemas";
-import { createQueryClient } from "../../lib/queryClient";
+import { createQueryClient, handleUnauthorized } from "../../lib/queryClient";
 import MilestonesPage from "./MilestonesPage";
 import NoteFamily from "./NoteFamily";
 import SummaryPage from "./SummaryPage";
@@ -327,5 +327,134 @@ describe("다른 가족의 답", () => {
       expect(radio("A", "집에서 봤어요")).toBeChecked();
     });
     expect(within(card("A")).getByTestId("ms-who")).toHaveTextContent("아빠");
+  });
+});
+
+describe("화면을 떠난 뒤의 저장", () => {
+  const day = noteDaySchema.parse({
+    date: "2020-03-02",
+    class: "합성반",
+    ageMonths: 1,
+    items: [],
+    prev: null,
+    next: null,
+  });
+  const on = (client: ReturnType<typeof createQueryClient>, el: React.ReactElement) =>
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{el}</MemoryRouter>
+      </QueryClientProvider>,
+    );
+  const sent = async (n: number) => {
+    await waitFor(() => {
+      expect(writes).toHaveLength(n);
+    });
+  };
+  const heart = () => screen.getByRole("button", { name: "마음 남기기" });
+  const memo = () => screen.getByRole("textbox", { name: "짧은 메모" });
+  const cut = () => Promise.reject(new TypeError("cut")) as unknown as Response;
+
+  it("401 로 지운 뒤 다시 답하면, 늦게 끝난 옛 저장이 새 저장의 표시를 지우지 않는다", async () => {
+    const qc = createQueryClient();
+    const first = on(qc, <MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    first.unmount();
+    handleUnauthorized(qc);
+    on(qc, <MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    writes[0]?.respond(saved("seen"));
+    await sent(2);
+    expect(within(card("A")).getByText("저장하고 있어요")).toBeInTheDocument();
+    expect(radio("A", "아직 못 봤어요")).toBeChecked();
+  });
+
+  it("저장 중 401 이면 다시 들어온 뒤 저장 못한 답을 알린다(이정표 답·반응)", async () => {
+    for (const el of [<MilestonesPage key="m" />, <NoteFamily key="n" day={day} />]) {
+      writes = [];
+      const qc = createQueryClient();
+      const first = on(qc, el);
+      if (el.key === "m") {
+        await screen.findByText("합성 이정표 A");
+        await userEvent.click(radio("A", "집에서 봤어요"));
+      } else await userEvent.click(heart());
+      await sent(1);
+      writes[0]?.respond(json({ error: "unauthorized", message: "x" }, 401));
+      await new Promise((r) => setTimeout(r, 30));
+      first.unmount();
+      const again = on(qc, <TodayCards />);
+      expect(await screen.findByText(UNSAVED, { exact: false })).toBeInTheDocument();
+      again.unmount();
+    }
+  });
+
+  it("응답만 끊긴 저장은 서버 값이 같으면 실패 표시를 거둔다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    const check = { answer: "seen", recorder: "엄마", updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...data, items: [item("A", { check }), item("B")] }));
+    writes[0]?.respond(cut());
+    expect(await within(card("A")).findByTestId("ms-who")).toHaveTextContent("엄마");
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+    expect(radio("A", "집에서 봤어요")).toBeChecked();
+  });
+
+  it("목록에서 빠진 번호(404)는 실패 표시를 남기지 않는다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    stubFetch(() => json({ ...data, items: [item("B")] }));
+    writes[0]?.respond(json({ error: "not_found", message: "x" }, 404));
+    await waitFor(() => {
+      expect(screen.queryByText("합성 이정표 A")).toBeNull();
+    });
+    expect(screen.queryByText(UNSAVED, { exact: false })).toBeNull();
+  });
+
+  it("반응 저장이 화면을 떠난 뒤 실패하면 알리고, 돌아오면 쓴 메모가 있다", async () => {
+    const qc = createQueryClient();
+    const first = on(qc, <NoteFamily day={day} />);
+    await userEvent.type(memo(), "합성 메모");
+    await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+    await sent(1);
+    first.unmount();
+    writes[0]?.respond(json({}, 500));
+    const home = on(qc, <TodayCards />);
+    expect(await screen.findByText(UNSAVED, { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "그 날 보기" })).toHaveAttribute(
+      "href",
+      "/notes/2020-03-02",
+    );
+    home.unmount();
+    on(qc, <NoteFamily day={day} />);
+    expect(memo()).toHaveValue("합성 메모");
+    expect(screen.getByRole("alert")).toHaveTextContent("저장하지 못했어요.");
+  });
+
+  it("저장 중에 다른 사람이 누른 하트도 보낸다", async () => {
+    mount(<NoteFamily day={day} />);
+    await userEvent.click(heart());
+    await userEvent.click(screen.getByRole("radio", { name: "할머니" }));
+    await userEvent.click(heart());
+    await sent(2);
+    expect(writes.map((w) => w.body.recorder)).toEqual(["엄마", "할머니"]);
+  });
+
+  it("홈 답 단추는 기록자가 없어도 눌리고, 누르면 기록자 고르기로 간다", async () => {
+    localStorage.removeItem("yj.recorder");
+    stubFetch(todayOrList);
+    mount(<TodayCards />);
+    const button = await screen.findByRole("button", { name: "집에서 봤어요" });
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(screen.getByRole("radio", { name: "엄마" })).toHaveFocus();
+    expect(writes).toHaveLength(0);
   });
 });

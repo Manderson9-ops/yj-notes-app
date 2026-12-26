@@ -6,6 +6,7 @@ import { RECORDERS } from "../../shared/recorders.ts";
 import type { Answer, Check, MilestoneItem } from "../../src/lib/milestoneSchemas.ts";
 import type { NoteMilestone, NoteReaction } from "../../src/lib/notesSchemas.ts";
 import type { MockContext, MockModule } from "./index.ts";
+import { cleanNote } from "../../shared/note-text.ts";
 import { MOCK_DAYS, firstLineOf } from "./notesData.ts";
 
 /**
@@ -104,7 +105,7 @@ export async function handleReaction(req: IncomingMessage, date: string, ctx: Mo
     ctx.send(204, undefined, headers);
     return;
   }
-  const note = body && "note" in body && typeof body.note === "string" ? body.note.trim() : "";
+  const note = body && "note" in body && typeof body.note === "string" ? cleanNote(body.note) : "";
   const saved = { recorder, note: note === "" ? null : note, updatedAt: new Date().toISOString() };
   store.reactions.set(date, [...others, saved]);
   ctx.send(200, saved, headers);

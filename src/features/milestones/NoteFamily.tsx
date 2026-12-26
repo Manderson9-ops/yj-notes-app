@@ -1,69 +1,38 @@
 // 알림장 상세 아래: 이 날 글에서 고른 이정표 후보와 가족 반응(앱 안에만 남는다).
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { Recorder } from "../../../shared/recorders";
 import { HeartIcon } from "../../components/icons";
-import { api, errorLine } from "../../lib/api";
-import {
-  REACTION_NOTE_MAX,
-  noteReactionSchema,
-  type NoteDay,
-  type NoteReaction,
-} from "../../lib/notesSchemas";
+import { REACTION_NOTE_MAX, type NoteDay, type NoteReaction } from "../../lib/notesSchemas";
+import { reactionKey, useReactionSaver } from "./api";
 import { COPY, PLAIN } from "./copy";
 import { LABELS } from "./labels";
 import { RecorderChips, useRecorder } from "./RecorderPick";
+import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
 
-interface Change {
-  recorder: Recorder;
-  /** false 면 취소(지우기) */
-  on: boolean;
-  note: string | null;
-}
-
 function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[] }) {
-  const qc = useQueryClient();
   const { recorder, choose } = useRecorder();
+  const { state, save } = useReactionSaver(date);
   /** 기록자별로 쓰던 메모 */
   const [texts, setTexts] = useState<Partial<Record<Recorder, string>>>({});
-  const send = useMutation({
-    // 연결이 끊겨도 멈춰 있지 않고 실패를 알린다.
-    networkMode: "always",
-    mutationFn: async ({ recorder: who, on, note }: Change): Promise<NoteReaction | null> => {
-      if (on) {
-        return api("PUT", `/notes/${date}/reaction`, {
-          body: { recorder: who, note },
-          schema: noteReactionSchema,
-        });
-      }
-      await api("DELETE", `/notes/${date}/reaction?recorder=${encodeURIComponent(who)}`);
-      return null;
-    },
-    onSuccess: async (saved, change) => {
-      const key = ["notes", "day", date];
-      await qc.cancelQueries({ queryKey: key });
-      qc.setQueryData<NoteDay>(key, (old) => {
-        if (!old) return old;
-        const others = old.reactions.filter((r) => r.recorder !== change.recorder);
-        return { ...old, reactions: saved ? [...others, saved] : others };
-      });
-      // 저장하는 동안 더 쓴 메모는 남긴다.
-      setTexts((t) =>
-        t[change.recorder]?.trim() === (change.note ?? "")
-          ? { ...t, [change.recorder]: undefined }
-          : t,
-      );
-    },
-  });
 
+  const key = recorder === null ? undefined : reactionKey(date, recorder);
+  const saving = key === undefined ? undefined : state[key];
+  const sent = saving?.reaction;
+  const error = saving?.error;
+  const pending = sent !== undefined && error === undefined;
   const mine = reactions.find((r) => r.recorder === recorder);
-  const pressed =
-    send.isPending && send.variables.recorder === recorder ? send.variables.on : !!mine;
-  const text = (recorder && texts[recorder]) ?? mine?.note ?? "";
+  const pressed = pending ? sent.on : !!mine;
+  // 보내는 중이거나 실패한 메모는 화면을 다시 열어도 칸에 있다.
+  const text = (recorder && texts[recorder]) ?? (sent?.on ? (sent.note ?? "") : (mine?.note ?? ""));
   const change = (on: boolean, note: string | null) => {
-    if (recorder && !send.isPending) send.mutate({ recorder, on, note });
+    // 같은 사람의 연타는 한 번만 보낸다(다른 사람의 누름은 막지 않는다).
+    if (!recorder || pending) return;
+    save(recorder, on, note, () => {
+      // 저장하는 동안 더 쓴 메모는 남긴다.
+      setTexts((t) => (t[recorder]?.trim() === (note ?? "") ? { ...t, [recorder]: undefined } : t));
+    });
   };
 
   return (
@@ -85,7 +54,7 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           data-fb="note.react.heart"
           onClick={() => {
             // 취소할 때는 저장돼 있던 메모를 넘긴다: 그와 다른(쓰던) 글은 칸에 남는다.
-            change(!mine, mine ? mine.note : text.trim() || null);
+            change(!pressed, pressed ? (mine?.note ?? null) : text.trim() || null);
           }}
         >
           <HeartIcon />
@@ -110,7 +79,7 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
         <button
           type="button"
           className="btn"
-          disabled={recorder === null || send.isPending || text.trim() === (mine?.note ?? "")}
+          disabled={recorder === null || pending || text.trim() === (mine?.note ?? "")}
           data-fb="note.react.save"
           onClick={() => {
             change(true, text.trim() || null);
@@ -119,9 +88,10 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           {LABELS.saveMemo}
         </button>
       </div>
-      {send.isError && (
+      <UnsavedNotice except={error === undefined ? undefined : key} />
+      {error && (
         <p className="ms-error" role="alert">
-          {COPY.saveFailed} {errorLine(send.error)}
+          {error}
         </p>
       )}
       {reactions.length === 0 ? (
