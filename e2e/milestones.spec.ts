@@ -1,0 +1,195 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { settle, stableShot, tallViewport } from "./helpers";
+
+// T-U1: 가족이 함께 보는 화면(홈 「오늘」 카드, 이정표, 검진용 한 장, 알림장 후보·반응). FAKE mock API 의 합성 자료만.
+
+const THEMES = ["basic", "crayon", "forest"] as const;
+/** 판정 낱말·퍼센트(인계서 §1). 상담 안내 글에는 없어야 한다. */
+const VERDICT = /정상|지연|늦|빠르|통과|미달|%|점수\s*\d/;
+
+async function login(page: Page) {
+  // 검진용 한 장의 「만든 날」이 그림에 들어가므로 시각을 고정한다.
+  await page.clock.setFixedTime(new Date("2020-05-03T03:00:00.000Z"));
+  await page.goto("/");
+  for (const d of "0000") await page.getByRole("button", { name: d, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "홈" })).toBeVisible();
+}
+
+async function prefs(page: Page, theme = "basic", large = false, recorder = true) {
+  await page.addInitScript(
+    ([t, l, r]) => {
+      localStorage.setItem("yj.theme", t ?? "basic");
+      if (l === "1") localStorage.setItem("yj.largeText", "1");
+      if (r === "1") localStorage.setItem("yj.recorder", "엄마");
+    },
+    [theme, large ? "1" : "0", recorder ? "1" : "0"],
+  );
+}
+
+async function seriousViolations(page: Page) {
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  return results.violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`);
+}
+
+async function noHorizontalOverflow(page: Page) {
+  expect(
+    await page.evaluate(
+      "document.documentElement.scrollWidth - document.documentElement.clientWidth",
+    ),
+  ).toBeLessThanOrEqual(0);
+}
+
+const item = (page: Page, name: RegExp) => page.getByRole("article", { name });
+
+test("홈: 채운 주 버튼은 하나, 오늘 하나에 답하면 한 줄로 바뀐다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  const card = page.getByRole("region", { name: "오늘 하나만" });
+  await expect(card).toBeVisible();
+  await expect(page.locator("main .btn-primary")).toHaveCount(1);
+  await expect(page.locator("main .btn-primary")).toHaveText("오늘 기록하기");
+  await expect(page.getByRole("link", { name: /1년 전 오늘/ })).toBeVisible();
+  await expect(card.getByRole("link", { name: /CDC/ })).toHaveCount(0);
+  await card.getByRole("button", { name: "아직 못 봤어요" }).click();
+  await expect(card.getByText("오늘은 답했어요")).toBeVisible();
+  await card.getByRole("link", { name: "이정표 모두 보기" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "발달 이정표" })).toBeVisible();
+});
+
+test("이정표 답은 다른 브라우저 문맥에서도 보인다", async ({ page, browser }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones");
+  const first = item(page, /그림책의 물건 이름/);
+  await first.getByRole("radio", { name: "집에서 봤어요" }).click();
+  await expect(first.getByTestId("ms-who")).toContainText("엄마");
+
+  // 두 번째 기기: 같은 목업 서버 저장소(쿠키)를 본다.
+  const other = await browser.newContext();
+  await other.addCookies(await page.context().cookies());
+  await other.addInitScript(() => {
+    localStorage.setItem("yj.recorder", "아빠");
+  });
+  const second = await other.newPage();
+  await second.goto("/milestones");
+  const same = item(second, /그림책의 물건 이름/);
+  await expect(same.getByRole("radio", { name: "집에서 봤어요" })).toBeChecked();
+  await expect(same.getByTestId("ms-who")).toContainText("엄마");
+  const cleared = second.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().includes("/api/milestones/"),
+  );
+  await same.getByRole("button", { name: "답 지우기" }).click();
+  await cleared;
+  await expect(same.getByRole("radio", { name: "집에서 봤어요" })).not.toBeChecked();
+  await other.close();
+  await page.reload();
+  await expect(first.getByRole("radio", { name: "집에서 봤어요" })).not.toBeChecked();
+});
+
+test("나이 칩은 주소에 남고 상담 안내는 늘 보인다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones");
+  await expect(page.getByRole("radio", { name: "30개월" })).toBeChecked();
+  await expect(page.getByTestId("ms-consult")).toContainText("발달 선별검사를 대신하지 않아요");
+  await page.getByRole("radio", { name: "36개월" }).click();
+  await expect(page).toHaveURL(/\?age=36$/);
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "36개월" })).toBeChecked();
+  await expect(page.getByTestId("ms-consult")).toBeVisible();
+});
+
+test("검진용 한 장: 판정 낱말·퍼센트 0, 인쇄하면 A4 한 장", async ({ page }, info) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/library/checkups");
+  await page.getByRole("link", { name: "검진 때 가져갈 한 장" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "아직 답하지 않았어요" })).toBeVisible();
+  for (const name of ["집에서 봤어요", "아직 못 봤어요", "잘 모르겠어요", "물어볼 것"])
+    await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toMatch(VERDICT);
+  await page.getByRole("textbox", { name: "물어볼 것" }).fill("합성 질문: 잠드는 시간");
+  if (info.project.name === "mobile-chromium") {
+    await stableShot(page, "milestones-summary-basic-light", true);
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator(".shell-header")).toBeHidden();
+    await expect(page.locator(".tabbar")).toBeHidden();
+    await expect(page.getByRole("button", { name: "인쇄하기" })).toBeHidden();
+    await expect(page.locator(".ms-print-memo")).toHaveText("합성 질문: 잠드는 시간");
+    const pdf = (await page.pdf({ format: "A4" })).toString("latin1");
+    expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
+  }
+});
+
+test("알림장 후보 칩은 그 이정표로 가고, 반응은 남기고 취소한다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/notes/2020-03-05");
+  await expect(page.getByText("낱말이 비슷해서 고른 후보예요.")).toBeVisible();
+  const heart = page.getByRole("button", { name: "마음 남기기" });
+  await heart.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("textbox", { name: "짧은 메모" }).fill("합성 메모");
+  await page.getByRole("button", { name: "메모 남기기" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "합성 메모" })).toContainText("엄마");
+  await page.reload();
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
+  await heart.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
+
+  await page
+    .getByRole("link", { name: /두 발을|다른 것처럼/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/milestones\?age=30#MS-30-4$/);
+  await expect(page.locator("#MS-30-4")).toBeFocused();
+  await expect(page.locator("#MS-30-4")).toBeInViewport();
+});
+
+for (const large of [false, true]) {
+  for (const theme of THEMES) {
+    for (const scheme of ["light", "dark"] as const) {
+      test.describe(`가족 화면 ${theme} ${scheme}${large ? " 큰 글씨" : ""}`, () => {
+        test.use({ colorScheme: scheme });
+        test.setTimeout(90_000);
+        test("axe 0, 터치 48px, 가로 넘침 없음", async ({ page }, info) => {
+          await prefs(page, theme, large, false);
+          await login(page);
+          const check = async (name: string) => {
+            await settle(page);
+            await noHorizontalOverflow(page);
+            for (const loc of await page.locator("main :is(.chip, .btn, .ms-chip, a.card)").all()) {
+              const box = await loc.boundingBox();
+              if (box) expect(box.height, name).toBeGreaterThanOrEqual(47.5);
+            }
+            await tallViewport(page);
+            expect(await seriousViolations(page), name).toEqual([]);
+            if (info.project.name === "mobile-chromium" && !large && scheme === "light")
+              await stableShot(page, `${name}-${theme}-${scheme}`, true);
+            await page.setViewportSize({ width: 360, height: 740 });
+          };
+          await expect(page.getByRole("region", { name: "오늘 하나만" })).toBeVisible();
+          await check("home-today");
+          await page.goto("/milestones");
+          await expect(item(page, /두 발을 모아/)).toBeVisible();
+          await check("milestones");
+          await page.goto("/milestones/summary");
+          await expect(page.getByRole("button", { name: "인쇄하기" })).toBeVisible();
+          await check("milestones-summary-empty-recorder");
+          await page.goto("/notes/2020-03-05");
+          await expect(page.getByRole("heading", { level: 2, name: "가족 반응" })).toBeVisible();
+          await page.getByRole("radio", { name: "할머니" }).click();
+          await page.getByRole("button", { name: "마음 남기기" }).click();
+          await expect(page.getByRole("listitem").filter({ hasText: "할머니" })).toBeVisible();
+          await check("note-family");
+        });
+      });
+    }
+  }
+}

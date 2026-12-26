@@ -18,7 +18,7 @@ function renderPreview() {
 }
 
 describe("DesignPreview", () => {
-  it("shows the theme picker and all twelve sample sections", () => {
+  it("shows the theme picker and all thirteen sample sections", () => {
     renderPreview();
     expect(screen.getByRole("heading", { level: 1, name: "디자인 미리보기" })).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "화면 테마" })).toBeInTheDocument();
@@ -30,6 +30,7 @@ describe("DesignPreview", () => {
       "기록 입력",
       "알림장 검색",
       "자료",
+      "발달 이정표",
       "물어보기",
       "집 PC 상태",
       "대화",

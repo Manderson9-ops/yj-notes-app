@@ -4,6 +4,7 @@ import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
 import { Skeleton, markSeen } from "../components/motion";
 import { ArrowLeftIcon } from "../components/notesIcons";
+import NoteFamily from "../features/milestones/NoteFamily";
 import { ageLabel, formatDateKo, formatShortKo, timeKo } from "../lib/dateFormat";
 import { segmentsByTerm } from "../lib/highlight";
 import { useNoteDay } from "../lib/notesApi";
@@ -201,6 +202,7 @@ export default function NoteDetailPage() {
           const order = same.length > 1 ? same.indexOf(r) + 1 : null;
           return <Report key={r.reportId} report={r} term={term} order={order} />;
         })}
+        <NoteFamily day={day} />
         {nav("이전·다음 날 (아래)")}
       </div>
     </Screen>

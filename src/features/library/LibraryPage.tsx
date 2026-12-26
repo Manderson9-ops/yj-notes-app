@@ -6,6 +6,8 @@ import "./library.css";
 import { useCheckups, useReports, type ReportMeta } from "./api";
 import { displayTitles, formatKoDate } from "./format";
 import { LoadError } from "./LoadError";
+import { COPY as MS_COPY } from "../milestones/copy";
+import { LABELS as MS_LABELS } from "../milestones/labels";
 import { VerifyBadge } from "./VerifyBadge";
 import { useMemo } from "react";
 
@@ -32,6 +34,10 @@ export default function LibraryPage() {
       <section aria-labelledby="lib-health">
         <h2 id="lib-health">건강 기록</h2>
         <div className="card-stack">
+          <Link to="/milestones" className="card doc-card" data-fb="library.milestones">
+            <strong className="doc-title">{MS_LABELS.title}</strong>
+            <span className="meta">{MS_COPY.libraryMeta}</span>
+          </Link>
           <Link to="/library/checkups" className="card doc-card" data-fb="library.checkups">
             <strong className="doc-title">검진 결과</strong>
             <span className="meta">

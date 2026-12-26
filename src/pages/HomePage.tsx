@@ -7,6 +7,7 @@ import { QueryError } from "../components/QueryError";
 import { Screen } from "../components/Screen";
 import { ThemeDecor } from "../components/decor/ThemeDecor";
 import { daysSince, formatDateKo, formatYmdKo, seoulDateOf } from "../lib/dateFormat";
+import TodayCards from "../features/milestones/TodayCards";
 import { FEEDBACK_SECTION_ID } from "../features/feedback/FeedbackSettings";
 import { COPY } from "../lib/ask/copy";
 import { COPY as FB_COPY } from "../lib/feedback/copy";
@@ -21,7 +22,8 @@ import {
 } from "../lib/syncText";
 import "../styles/notes.css";
 
-// S10 홈. 맨 위는 가장 최근 알림장(조부모의 첫 질문 「오늘 뭐 했나」), 그 바로 아래 「오늘 기록하기」, 이어서 지난 알림장,
+// S10 홈. 맨 위는 가장 최근 알림장(조부모의 첫 질문 「오늘 뭐 했나」), 그 바로 아래 「오늘 기록하기」(채운 단추는 이것 하나), 이어서 지난 알림장,
+// 「오늘 하나만」·「작년 오늘」 카드(따로 불러온다),
 // 맨 아래는 사실 숫자만: 판정 문구 없음(P1).
 // 14일 넘게 동기화가 없으면 주의색 안내(docs/06 §4).
 const STALE_DAYS = 14;
@@ -45,7 +47,7 @@ export default function HomePage() {
     <Screen fb="home">
       <h1 className="sr-only">홈</h1>
       <div className="home-ask">
-        <Link to="/ask" className="btn-primary btn-lg" data-fb="home.ask">
+        <Link to="/ask" className="btn btn-lg" data-fb="home.ask">
           물어보기
         </Link>
       </div>
@@ -166,6 +168,8 @@ function HomeBody({ data }: { data: NonNullable<ReturnType<typeof useOverview>["
           </>
         )}
       </section>
+
+      <TodayCards />
 
       <section aria-labelledby="home-sync" className="home-facts">
         <h2 id="home-sync">자료 현황</h2>

@@ -77,6 +77,14 @@ export function FeedbackIcon() {
   );
 }
 
+export function HeartIcon() {
+  return (
+    <Icon>
+      <path d="M12 20S3.5 15 3.5 9A4.6 4.6 0 0 1 12 6.5 4.6 4.6 0 0 1 20.5 9c0 6-8.5 11-8.5 11z" />
+    </Icon>
+  );
+}
+
 export function BackspaceIcon() {
   return (
     <Icon>

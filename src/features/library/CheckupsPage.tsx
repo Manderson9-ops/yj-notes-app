@@ -8,6 +8,8 @@ import { Skeleton } from "../../components/motion";
 import { useCheckups, type Checkup } from "./api";
 import { formatKoDate, measureInfo } from "./format";
 import { LoadError } from "./LoadError";
+import { PLAIN as MS_PLAIN } from "../milestones/copy";
+import "../milestones/milestones.css";
 import { ScrollRegion } from "./ScrollRegion";
 
 function CheckupCard({ c }: { c: Checkup }) {
@@ -112,6 +114,11 @@ export default function CheckupsPage() {
         ← 자료
       </Link>
       <h1>검진</h1>
+      <p>
+        <Link to="/milestones/summary" className="btn ms-bodyfont" data-fb="checkups.summary">
+          {MS_PLAIN.summaryTitle}
+        </Link>
+      </p>
       <div data-tone="serious">
         {q.isPending ? (
           <Skeleton card />
