@@ -68,6 +68,27 @@ function fake(written: unknown, checked: unknown) {
 const run = (i: ReviseInput, written: unknown, checked: unknown) =>
   reviseAnswer(i, fake(written, checked).deps, new AbortController().signal);
 
+describe("고친 답의 새 칸(T-K6 A14)", () => {
+  it("첫 답의 forAsker·oneLine·homeAsk 를 두고, 출처는 고친 답이 쓰는 ref 만 싣는다", async () => {
+    const base = {
+      ...fixtureAnswer(),
+      oneLine: "합성 한 문장이에요",
+      homeAsk: "합성 되묻는 말이에요",
+      sources: [
+        { ref: "안 쓰는 ref", mode: "brief" as const, status: "sealed" as const, org: "합성 기관" },
+      ],
+    };
+    const out = await run(input({ base }), action("조금만 담아 줘요"), review(["tryNow.1"]));
+    if (out.result !== "revised") throw new Error(out.result);
+    expect(out.answer).toMatchObject({
+      forAsker: base.forAsker,
+      oneLine: base.oneLine,
+      homeAsk: base.homeAsk,
+    });
+    expect(out.answer.sources?.map((s) => s.ref)).toEqual([REF]);
+  });
+});
+
 describe("열린 자리와 합치기(A4·A5)", () => {
   const base = fixtureAnswer();
 

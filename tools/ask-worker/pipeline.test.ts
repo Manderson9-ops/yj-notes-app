@@ -366,6 +366,19 @@ describe("답의 출처(T-K6)", () => {
     expect(r.answer.sources?.map((s) => s.ref)).toEqual(["SYN-IV-01"]);
     expect(reqs[1]?.prompt).not.toContain("합성 제목");
   });
+
+  it("A14: 출처를 붙여도 위기 종류는 남는다", async () => {
+    // 위급(경련)과 위기 낱말이 함께면 보통 답을 쓰고 위기 종류를 덧붙인다
+    const { deps } = setup([goodAnswer({ level: 10 }), review()]);
+    deps.buildPack = () => Promise.resolve({ ...PACK, sources });
+    const r = await answerQuestion(deps, {
+      ...q,
+      redFlag: true,
+      body: "아이가 경련을 해요. 저는 죽고 싶어요",
+    });
+    expect(r.answer.crisis?.length).toBeGreaterThan(0);
+    expect(r.answer.sources?.map((s) => s.ref)).toEqual(["SYN-IV-01"]);
+  });
 });
 
 describe("가족 의견·다시 답변 (T-Q3)", () => {
