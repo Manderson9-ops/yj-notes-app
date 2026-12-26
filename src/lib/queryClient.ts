@@ -18,8 +18,17 @@ export function createQueryClient(): QueryClient {
   return client;
 }
 
+/** 저장 중인 값·저장하지 못한 표시(features/milestones). 다시 들어온 뒤 알려야 해서 401 에도 남긴다. */
+export const saveKey = ["milestone-save"] as const;
+
+export function handleLogout(client: QueryClient): void {
+  client.removeQueries({ queryKey: saveKey });
+  handleUnauthorized(client);
+}
+
 export function handleUnauthorized(client: QueryClient): void {
-  client.removeQueries({ predicate: (q) => q.queryKey[0] !== sessionQueryKey[0] });
+  const kept: unknown[] = [sessionQueryKey[0], saveKey[0]];
+  client.removeQueries({ predicate: (q) => !kept.includes(q.queryKey[0]) });
   // pinLength 는 서버 설정이라 로그아웃·401 뒤에도 유지한다(잃으면 PIN 화면이 자동 전송 방식에서 '확인' 방식으로 바뀐다).
   client.setQueryData<Session>(sessionQueryKey, (old) =>
     old?.pinLength === undefined

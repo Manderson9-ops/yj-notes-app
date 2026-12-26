@@ -234,6 +234,7 @@ const NAMES: Readonly<Record<string, string>> = {
   "note.react.memo": "반응 메모 칸",
   "note.react.save": "메모 남기기 단추",
   "note.react.list": "남긴 사람 목록",
+  "common.milestones.dismiss": "저장 알림 닫기",
   "common.milestones.unsaved": "저장 못한 답 링크",
   "shell.header.feedback": "앱 의견 버튼",
   "shell.header.settings": "설정 링크",

@@ -49,6 +49,9 @@ export default function SummaryPage() {
         </Link>
         <h1 className="ms-bodyfont">{PLAIN.summaryTitle}</h1>
         <UnsavedNotice />
+        {items.some((i) => state[i.id]?.error !== undefined) && (
+          <p className="ms-print-only">{COPY.unsaved}</p>
+        )}
         {saving && (
           <p className="meta no-print" role="status">
             {COPY.saving}

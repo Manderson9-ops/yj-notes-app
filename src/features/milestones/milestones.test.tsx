@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteDaySchema } from "../../lib/notesSchemas";
-import { createQueryClient, handleUnauthorized } from "../../lib/queryClient";
+import { createQueryClient, handleLogout, handleUnauthorized } from "../../lib/queryClient";
 import MilestonesPage from "./MilestonesPage";
 import NoteFamily from "./NoteFamily";
 import SummaryPage from "./SummaryPage";
@@ -252,7 +252,8 @@ describe("화면을 옮겨도 남는 저장 상태", () => {
       "/milestones#A",
     );
     await userEvent.click(screen.getByRole("link", { name: "검진 때 가져갈 한 장" }));
-    expect(screen.getByText(UNSAVED, { exact: false })).toBeInTheDocument();
+    // 화면 알림과 인쇄용 한 줄
+    expect(screen.getAllByText(UNSAVED, { exact: false })).toHaveLength(2);
     await userEvent.click(screen.getByRole("link", { name: "그 항목 보기" }));
     await userEvent.click(radio("A", "집에서 봤어요"));
     expect(screen.queryByText(UNSAVED, { exact: false })).toBeNull();
@@ -470,5 +471,150 @@ describe("화면을 떠난 뒤의 저장", () => {
     await userEvent.click(button);
     expect(screen.getByRole("radio", { name: "엄마" })).toHaveFocus();
     expect(writes).toHaveLength(0);
+  });
+
+  const gone = async () => {
+    await waitFor(() => {
+      expect(screen.queryByText(UNSAVED, { exact: false })).toBeNull();
+    });
+  };
+  /** 이정표 A 의 답 저장을 500 으로 실패시키고 화면을 닫는다. */
+  const failA = async (qc: ReturnType<typeof createQueryClient>) => {
+    const view = on(qc, <MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    const n = writes.length;
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(n + 1);
+    writes.at(-1)?.respond(json({}, 500));
+    await within(card("A")).findByRole("alert");
+    view.unmount();
+  };
+
+  it("저장 실패 알림은 닫을 수 있다", async () => {
+    const qc = createQueryClient();
+    await failA(qc);
+    on(qc, <TodayCards />);
+    const close = await screen.findByRole("button", { name: "닫기" });
+    expect(close).toHaveAttribute("data-fb", "common.milestones.dismiss");
+    await userEvent.click(close);
+    await gone();
+  });
+
+  it.each([
+    [
+      "서버 값이 보내려던 값과 같으면",
+      [
+        item("A", {
+          check: { answer: "seen", recorder: "아빠", updatedAt: "2020-03-02T00:00:00.000Z" },
+        }),
+      ],
+    ],
+    ["그 번호가 목록에 없으면", [item("B")]],
+  ])("다시 읽은 %s 실패 표시를 거둔다", async (_, items) => {
+    const qc = createQueryClient();
+    await failA(qc);
+    stubFetch(() => json({ ...data, items }));
+    on(qc, <MilestonesPage />);
+    await gone();
+  });
+
+  it("다시 읽은 반응이 보내려던 것과 같으면 실패 표시를 거둔다", async () => {
+    const qc = createQueryClient();
+    const first = on(qc, <NoteFamily day={day} />);
+    await userEvent.click(heart());
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    first.unmount();
+    const mine = { recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" };
+    on(qc, <NoteFamily day={{ ...day, reactions: [{ ...mine, recorder: "엄마" }] }} />);
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
+  it("조회의 401 에도 못 저장한 표시는 남고, 로그아웃에서는 지워진다", async () => {
+    const qc = createQueryClient();
+    await failA(qc);
+    handleUnauthorized(qc);
+    const home = on(qc, <TodayCards />);
+    expect(await screen.findByText(UNSAVED, { exact: false })).toBeInTheDocument();
+    home.unmount();
+    handleLogout(qc);
+    on(qc, <TodayCards />);
+    await new Promise((r) => setTimeout(r, 30));
+    await gone();
+  });
+
+  it("저장 중에 로그아웃하면 늦은 실패가 표시를 되살리지 않는다", async () => {
+    const qc = createQueryClient();
+    const first = on(qc, <MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    first.unmount();
+    handleLogout(qc);
+    writes[0]?.respond(json({ error: "unauthorized", message: "x" }, 401));
+    await new Promise((r) => setTimeout(r, 30));
+    on(qc, <TodayCards />);
+    await new Promise((r) => setTimeout(r, 30));
+    await gone();
+  });
+
+  it("검진용 한 장은 그 월령에 못 저장한 답이 있으면 종이에도 알린다", async () => {
+    const qc = createQueryClient();
+    await failA(qc);
+    const { container } = on(qc, <SummaryPage />);
+    await screen.findByText("합성 이정표 B");
+    expect(container.querySelector(".ms-summary .ms-print-only")).toHaveTextContent(UNSAVED);
+  });
+
+  it("응답만 끊긴 메모는 서버처럼 다듬어 비교한다", async () => {
+    mount(<NoteFamily day={day} />);
+    await userEvent.click(memo());
+    await userEvent.paste("합성\t메모");
+    await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+    await sent(1);
+    const mine = { recorder: "엄마", note: "합성 메모", updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...day, reactions: [mine] }));
+    writes[0]?.respond(cut());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("올해가 아닌 후보·답한 날짜에는 연도를 보인다", async () => {
+    const check = { answer: "seen", recorder: "엄마", updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...data, items: [item("A", { check, candidates: ["2020-03-03"] })] }));
+    mount(<MilestonesPage />);
+    expect(await screen.findByTestId("ms-who")).toHaveTextContent("2020년 3월 2일");
+    expect(screen.getByRole("link", { name: /알림장 후보/ })).toHaveTextContent("2020년 3월 3일");
+  });
+
+  it("반응을 저장하는 동안 저장하고 있다고 알리고, 두 번째 누름은 보내지 않는다", async () => {
+    mount(<NoteFamily day={day} />);
+    await userEvent.click(heart());
+    expect(screen.getByRole("status")).toHaveTextContent("저장하고 있어요");
+    await userEvent.click(heart());
+    await sent(1);
+    writes[0]?.respond(
+      json({ recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("저장하고 있어요")).toBeNull();
+    });
+    expect(writes).toHaveLength(1);
+  });
+
+  it("반응 실패 알림에는 기록자 이름이 있다", async () => {
+    const qc = createQueryClient();
+    const first = on(qc, <NoteFamily day={day} />);
+    await userEvent.click(screen.getByRole("radio", { name: "할머니" }));
+    await userEvent.click(heart());
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    first.unmount();
+    on(qc, <TodayCards />);
+    expect(await screen.findByText(UNSAVED, { exact: false })).toHaveTextContent("(할머니)");
   });
 });

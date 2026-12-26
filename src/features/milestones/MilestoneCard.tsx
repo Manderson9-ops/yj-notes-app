@@ -1,11 +1,15 @@
 // 이정표 한 항목: 글·출처·알림장 후보·가족의 답. 상태는 부모가 준다(미리보기에서도 쓴다).
 import { Link } from "react-router-dom";
 import { ChipRadioGroup } from "../../components/ChipRadioGroup";
-import { formatShortKo, seoulDateOf } from "../../lib/dateFormat";
+import { formatShortKo, formatYmdKo, seoulDateOf } from "../../lib/dateFormat";
 import { ANSWERS, type Answer, type MilestoneItem } from "../../lib/milestoneSchemas";
 import { ANSWER_LABEL, COPY } from "./copy";
 import { LABELS } from "./labels";
 import "./milestones.css";
+
+/** 올해가 아니면 연도를 붙인다 */
+const dayLabel = (date: string) =>
+  date.startsWith(seoulDateOf(Date.now()).slice(0, 4)) ? formatShortKo(date) : formatYmdKo(date);
 
 const OPTIONS = ANSWERS.map((value) => ({ value, label: ANSWER_LABEL[value] }));
 
@@ -54,7 +58,7 @@ export function MilestoneCard({
         <div className="chip-row">
           {item.candidates.map((d) => (
             <Link key={d} to={`/notes/${d}`} className="ms-chip" data-fb="milestones.candidate">
-              {COPY.candidate} · {formatShortKo(d)}
+              {COPY.candidate} · {dayLabel(d)}
             </Link>
           ))}
         </div>
@@ -87,7 +91,7 @@ export function MilestoneCard({
           ) : (
             item.check && (
               <span className="meta" data-testid="ms-who">
-                {item.check.recorder} · {formatShortKo(seoulDateOf(item.check.updatedAt))}
+                {item.check.recorder} · {dayLabel(seoulDateOf(item.check.updatedAt))}
               </span>
             )
           )}

@@ -244,6 +244,14 @@ test("저장 실패는 화면을 옮겨도 보이고 그 항목으로 간다", a
   const target = item(page, /그림책의 물건 이름/);
   await expect(target).toBeFocused();
   await expect(target).toBeInViewport();
+  const close = page.getByRole("button", { name: "닫기" });
+  expect((await close.boundingBox())?.height).toBeGreaterThanOrEqual(48);
+  await noHorizontalOverflow(page);
+  // 아래 탭에 반쯤 가린 칩이 걸리지 않게 화면을 길게 편 뒤 본다.
+  const size = page.viewportSize();
+  await tallViewport(page);
+  expect(await seriousViolations(page)).toEqual([]);
+  if (size) await page.setViewportSize(size);
   fail = false;
   await target.getByRole("radio", { name: "집에서 봤어요" }).click();
   await expect(unsaved).toHaveCount(0);

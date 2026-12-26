@@ -283,8 +283,12 @@ describe("알림장 후보와 가족 반응", () => {
   it("메모의 제어 문자(줄바꿈 말고)와 폭 없는 공백은 지우고 나서 자르고 센다", async () => {
     const saved = async (text: string) =>
       (await react({ recorder: "엄마", note: text })).json<{ note: string | null }>();
-    expect((await saved("\u200B 첫 줄\u0000\n둘째\t줄\uFEFF ")).note).toBe("첫 줄\n둘째줄");
+    expect((await saved("\u200B 첫 줄\u0000\n둘째\t줄\uFEFF ")).note).toBe("첫 줄\n둘째 줄");
     expect((await saved("\u200B\u0007 \u200B")).note).toBeNull();
+    for (const blank of ["\u3164", "\u2800", "\u00AD", "\u2060", "\u200D", "\u180E"])
+      expect((await saved(` ${blank}${blank} `)).note).toBeNull();
+    const family = "👨\u200D👩\u200D👧 왔어";
+    expect((await saved(family)).note).toBe(family);
     expect((await react({ recorder: "엄마", note: `${"가".repeat(200)}\u200B` })).status).toBe(200);
   });
 

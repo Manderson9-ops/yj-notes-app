@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import type { Recorder } from "../../../shared/recorders";
 import { HeartIcon } from "../../components/icons";
 import { REACTION_NOTE_MAX, type NoteDay, type NoteReaction } from "../../lib/notesSchemas";
-import { reactionKey, useReactionSaver } from "./api";
+import { reactionKey, useReactionSaver, useSettleReactions } from "./api";
 import { COPY, PLAIN } from "./copy";
 import { LABELS } from "./labels";
 import { RecorderChips, useRecorder } from "./RecorderPick";
@@ -14,6 +14,7 @@ import "./milestones.css";
 function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[] }) {
   const { recorder, choose } = useRecorder();
   const { state, save } = useReactionSaver(date);
+  useSettleReactions(date, reactions);
   /** 기록자별로 쓰던 메모 */
   const [texts, setTexts] = useState<Partial<Record<Recorder, string>>>({});
 
@@ -89,6 +90,11 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
         </button>
       </div>
       <UnsavedNotice except={error === undefined ? undefined : key} />
+      {pending && (
+        <p className="meta" role="status">
+          {COPY.saving}
+        </p>
+      )}
       {error && (
         <p className="ms-error" role="alert">
           {error}

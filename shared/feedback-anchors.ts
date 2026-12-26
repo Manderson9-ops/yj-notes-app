@@ -321,6 +321,10 @@ export const FEEDBACK_ANCHORS = {
   "note.react.memo": { label: "반응 메모 칸", src: "src/features/milestones/NoteFamily.tsx" },
   "note.react.save": { label: "메모 남기기 단추", src: "src/features/milestones/NoteFamily.tsx" },
   "note.react.list": { label: "남긴 사람 목록", src: "src/features/milestones/NoteFamily.tsx" },
+  "common.milestones.dismiss": {
+    label: "저장 알림 닫기",
+    src: "src/features/milestones/UnsavedNotice.tsx",
+  },
   "common.milestones.unsaved": {
     label: "저장 못한 답 링크",
     src: "src/features/milestones/UnsavedNotice.tsx",

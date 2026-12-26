@@ -1,5 +1,5 @@
 // 이정표·홈 「오늘」·가족 반응 API 클라이언트(docs/05). 저장은 항목(반응은 날·사람)마다 차례로 보내 늦게 누른 값이 마지막이 되게 한다.
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorLine } from "../../lib/api";
 import {
@@ -17,8 +17,9 @@ import {
   type NoteDay,
   type NoteReaction,
 } from "../../lib/notesSchemas";
-import { handleUnauthorized } from "../../lib/queryClient";
-import type { Recorder } from "../../../shared/recorders";
+import { handleUnauthorized, saveKey } from "../../lib/queryClient";
+import { cleanNote } from "../../../shared/note-text";
+import { RECORDERS, type Recorder } from "../../../shared/recorders";
 import { COPY } from "./copy";
 
 export const milestonesKey = ["milestones"] as const;
@@ -26,9 +27,19 @@ export const homeTodayKey = ["home", "today"] as const;
 
 // 다른 가족이 바꾼 답은 화면을 다시 볼 때 새로 읽는다.
 export function useMilestones() {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: milestonesKey,
-    queryFn: () => api("GET", "/milestones", { schema: milestonesSchema }),
+    queryFn: async () => {
+      const list = await api("GET", "/milestones", { schema: milestonesSchema });
+      // 못 저장한 답이 서버에 이미 있거나 번호가 목록에서 빠졌으면 알림을 거둔다.
+      dropFailed(qc, (id, { failed }) => {
+        if (failed === undefined) return false;
+        const item = list.items.find((i) => i.id === id);
+        return !item || (item.check?.answer ?? null) === failed;
+      });
+      return list;
+    },
     refetchOnWindowFocus: "always",
   });
 }
@@ -65,17 +76,53 @@ export interface Saving {
   draft?: { answer: Answer | null } | undefined;
   /** 보낸 가족 반응. 실패해도 남겨 쓰던 메모를 칸에 되돌린다 */
   reaction?: { on: boolean; note: string | null } | undefined;
+  /** 저장하지 못한 이정표 답 */
+  failed?: Answer | null | undefined;
   error?: string | undefined;
 }
 type SaveState = Partial<Record<string, Saving>>;
 
-// 저장 중인 값·실패는 화면이 아니라 조회 캐시에 둔다(어느 화면으로 가도 보이고, 로그아웃에서는 함께 지워진다).
-// `milestonesKey` 아래에 두면 위의 끊기·다시 읽기에 걸리므로 따로 둔다.
-const saveKey = ["milestone-save"] as const;
-
+// 저장 중인 값·실패는 화면이 아니라 조회 캐시에 둔다(어느 화면으로 가도 보이고, 로그아웃에서는 지워진다).
+// `milestonesKey` 아래에 두면 위의 끊기·다시 읽기에 걸리므로 따로 둔다(`saveKey`).
 export function useSaveState(): SaveState {
   const { data } = useQuery<SaveState>({ queryKey: saveKey, queryFn: skipToken, gcTime: Infinity });
   return data ?? {};
+}
+
+function dropFailed(qc: QueryClient, done: (key: string, entry: Saving) => boolean) {
+  qc.setQueryData<SaveState>(
+    saveKey,
+    (old) =>
+      old &&
+      Object.fromEntries(
+        Object.entries(old).filter(([k, s]) => !(s?.error !== undefined && done(k, s))),
+      ),
+  );
+}
+
+/** 저장 실패 알림을 닫는다 */
+export function useDismiss() {
+  const qc = useQueryClient();
+  return (key: string) => {
+    dropFailed(qc, (k) => k === key);
+  };
+}
+
+/** 서버의 반응이 보낸 것과 같은가(메모는 서버와 같게 다듬어 견준다) */
+const sameReaction = (found: NoteReaction | undefined, on: boolean, note: string | null) =>
+  !!found === on && (!on || (found?.note ?? "") === cleanNote(note ?? ""));
+
+/** 다시 읽은 반응이 못 저장한 것과 같으면 알림을 거둔다 */
+export function useSettleReactions(date: string, reactions: NoteReaction[]) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    dropFailed(qc, (key, { reaction }) => {
+      const who = RECORDERS.find((r) => reactionKey(date, r) === key);
+      if (!who || !reaction) return false;
+      const found = reactions.find((r) => r.recorder === who);
+      return sameReaction(found, reaction.on, reaction.note);
+    });
+  }, [qc, date, reactions]);
 }
 
 /** 가족 반응의 저장 키(이정표 답의 키는 번호 그대로다) */
@@ -105,16 +152,11 @@ function enqueue(
       await run();
       if (latest()) put(undefined);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        // 다시 들어온 뒤에도 못 저장한 것을 알 수 있게 저장 상태만 되살린다.
-        const kept = qc.getQueryData<SaveState>(saveKey);
-        handleUnauthorized(qc);
-        qc.setQueryData<SaveState>(saveKey, kept);
-      }
-      // 뒤에 누른 값이 있으면 그 결과가 정한다.
-      if (latest()) {
+      if (e instanceof ApiError && e.status === 401) handleUnauthorized(qc);
+      // 뒤에 누른 값이 있으면 그 결과가 정한다. 항목이 없으면 그사이 로그아웃한 것이다.
+      if (latest() && qc.getQueryData<SaveState>(saveKey)?.[key]) {
         const error = `${COPY.saveFailed} ${errorLine(e) ?? ""}`;
-        put({ seq, reaction: value.reaction, error });
+        put({ seq, reaction: value.reaction, failed: value.draft?.answer, error });
       }
     }
   });
@@ -178,9 +220,9 @@ export function useReactionSaver(date: string) {
         if (e instanceof ApiError && e.status === 401) throw e;
         // 답만 끊겼을 수 있다(이정표 답과 같다).
         const now = await api("GET", `/notes/${date}`, { schema: noteDaySchema }).catch(() => null);
-        const found = now?.reactions.find((r) => r.recorder === recorder) ?? null;
-        if (!now || !!found !== on || (found?.note ?? null) !== (on ? note : null)) throw e;
-        reaction = found;
+        const found = now?.reactions.find((r) => r.recorder === recorder);
+        if (!now || !sameReaction(found, on, note)) throw e;
+        reaction = found ?? null;
       }
       const key = ["notes", "day", date];
       await qc.cancelQueries({ queryKey: key });
