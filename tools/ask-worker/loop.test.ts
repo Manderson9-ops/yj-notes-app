@@ -67,6 +67,7 @@ function make(opts: {
   const claims = [...(opts.claims ?? [])];
   const answerErrors = [...(opts.answerErrors ?? [])];
   const client: AskClient = {
+    familyLogs: () => Promise.resolve([]),
     claim() {
       rec.calls.push("claim");
       const c = claims.shift();

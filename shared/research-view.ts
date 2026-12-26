@@ -53,7 +53,7 @@ export const revisionSchema = z.object({
     z.object({
       ref: z.string(),
       tag: z.string(),
-      /** 관리자가 뺀 자료면 null(링크를 그리지 않는다). */
+      /** 관리자가 뺀 자료이거나 숨긴 확인 전 자료면 null(링크를 그리지 않는다). */
       url: z.string().nullable(),
       quote: z.string().nullable(),
     }),

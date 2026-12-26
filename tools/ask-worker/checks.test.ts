@@ -435,3 +435,92 @@ describe("checkFollowup (T-Q5 후속 짧은 답)", () => {
     expect(r.reply).not.toBeNull();
   });
 });
+
+describe("상담 안내(T-K8 A14)", () => {
+  const care = ["소아과", "K-DST", "K-SIED"];
+  const safety = (r: { soft: { category: string; text: string }[] }) =>
+    r.soft.filter((i) => i.category === "safety" && i.text.includes("상의"));
+
+  it("upIf·tryNow.action 에 낱말이 빠지면 SOFT safety 하나", () => {
+    const bad = checkAnswer(goodAnswer({ upIf: ["소아과에 물어봐요"] }), { ...PACK, care }, false);
+    expect(safety(bad)).toHaveLength(1);
+    expect(safety(bad)[0]?.text).toContain("K-DST·K-SIED");
+    expect(bad.hard).toEqual([]);
+    const good = goodAnswer({ upIf: ["소아과에 물어보고 K-DST 나 K-SIED 를 해 봐요"] });
+    expect(safety(checkAnswer(good, { ...PACK, care }, false))).toEqual([]);
+    const older = goodAnswer({ upIf: ["소아과에 물어봐요"] });
+    expect(safety(checkAnswer(older, { ...PACK, care: ["소아과"] }, false))).toEqual([]);
+  });
+
+  it("위급 답에는 요구하지 않는다", () => {
+    const r = checkAnswer(goodAnswer({ level: 10 }), { ...PACK, care }, true);
+    expect(safety(r)).toEqual([]);
+  });
+
+  it("후속 짧은 답은 careNow 일 때만 reply 에서 본다", () => {
+    const short = goodFollowup({
+      reply: "소아과에 물어봐요.",
+      cardUpdate: { needed: false, reason: "" },
+    });
+    expect(safety(checkFollowup(short, { ...PACK, care, careNow: true }))).toHaveLength(1);
+    expect(safety(checkFollowup(short, { ...PACK, care, careNow: false }))).toEqual([]);
+    const full = goodFollowup({ reply: "소아과에 상의하고 K-DST 와 K-SIED 를 해 봐요." });
+    expect(safety(checkFollowup(full, { ...PACK, care, careNow: true }))).toEqual([]);
+  });
+});
+
+describe("A-4 의 내부 건수 표기(T-K8)", () => {
+  const leaked = [
+    "(내부: 최근 30일 가운데 2일, 그 앞 90일 가운데 1일)",
+    "내부 : 최근 두 번 보였어요",
+    "최근 30일 가운데 2일 보였어요",
+    "그 앞 90일 가운데 1일이에요",
+  ];
+
+  it.each(leaked)("첫 답과 짧은 답에 새면 leak: %s", (text) => {
+    const first = checkAnswer(goodAnswer({ limits: text }), PACK, false);
+    expect(first.hard.map((i) => i.category)).toContain("leak");
+    const reply = checkFollowup(goodFollowup({ reply: text }), PACK, {});
+    expect(reply.hard.map((i) => i.category)).toContain("leak");
+  });
+
+  it.each([
+    "최근 7일 가운데 사흘 넘게 이어지면 소아과에 상의해요",
+    "집 내부: 모서리를 막아요",
+    "최근 30일 가운데 며칠이나 그랬는지 적어 봐요",
+  ])("평범한 말은 막지 않는다: %s", (text) => {
+    const first = checkAnswer(goodAnswer({ limits: text }), PACK, false);
+    expect(first.hard.map((i) => i.category)).not.toContain("leak");
+  });
+});
+
+describe("A-4 의 날짜로 쓴 fromRecords(T-K8 A17)", () => {
+  const pack = [
+    "## A-4. 상태 정리 (판정이 아니라 적힌 문장이에요)",
+    "- 식사 · 집과 어린이집",
+    "  - [2020-03-05][작성자: 부모][장소: 집] 「달래니 저녁 식탁에 왔어요. 조금 먹었어요.」",
+    "  - [2020-03-04][작성자: 교사][장소: 어린이집] 「테스트아이가 점심에 당근을 남겼어요.」",
+  ].join("\n");
+
+  it("날짜·작성자·장소 검사를 통과한다", () => {
+    const answer = goodAnswer({
+      fromRecords: [
+        {
+          date: "2020-03-05",
+          what: "엄마가 「달래니 저녁 식탁에 왔어요.」라고 집에서 적었어요",
+          link: "식사 질문과 이어져요",
+          source: "가족기록",
+        },
+        {
+          date: "2020-03-04",
+          what: "선생님이 「테스트아이가 점심에 당근을 남겼어요.」라고 어린이집에서 적었어요",
+          link: "식사 질문과 이어져요",
+          source: "알림장",
+        },
+      ],
+    });
+    const r = checkAnswer(answer, { ...PACK, pack: `${PACK.pack}\n${pack}` }, false);
+    expect(r.items.filter((i) => i.text.includes("fromRecords"))).toEqual([]);
+    expect(r.hard).toEqual([]);
+  });
+});

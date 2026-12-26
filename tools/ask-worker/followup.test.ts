@@ -134,6 +134,29 @@ describe("answerFollowup: 짧은 답 파이프라인", () => {
     expect(r2.dbRows).toBeUndefined();
   });
 
+  it("짧은 답 단계와 카드 단계는 같은 글을 풀고, 그 단계의 풀기 결과를 근거 묶음에 넘긴다(T-K8)", async () => {
+    const concern = { kind: "not_yet", now: true } as const;
+    const exp = { domains: ["language"], topic: "말", concern } as unknown as Expansion;
+    const bodies: string[] = [];
+    const given: unknown[] = [];
+    const { deps } = setup([], {
+      buildPack: (_q, _s, e) => {
+        given.push(e?.concern);
+        return Promise.reject(new Error("여기까지"));
+      },
+    });
+    deps.expand = (q) => {
+      bodies.push(q.body);
+      return Promise.resolve({ expansion: exp, model: "none", ok: true });
+    };
+    const c = claimTurn();
+    await expect(answerFollowup(deps, c)).rejects.toThrow("여기까지");
+    await expect(answerQuestion(deps, cardQuestion(c))).rejects.toThrow("여기까지");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toBe(bodies[1]);
+    expect(given).toEqual([concern, concern]);
+  });
+
   it("9.5 미만이면 지적만 고치는 재작성 1회 후 재검토(이전 지적 전달)", async () => {
     const { deps, reqs } = setup([
       goodFollowup(),

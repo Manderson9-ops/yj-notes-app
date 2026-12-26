@@ -1,7 +1,9 @@
 """물어보기 워커용 근거 묶음(context pack) 생성기 (T-Q §7). 읽기 전용.
 
-입력(stdin JSON): {"question": str, "ageMonths"?: int}
+입력(stdin JSON): {"question": str, "ageMonths"?: int, "expansion"?: {...}, "familyLogs"?: [...],
+  "redFlag"?: true(위급: 상담 안내·집에 묻는 한 줄을 만들지 않는다)}
 출력(stdout JSON): {"pack": str, "refs": [str], "tokens": int, "runId": str, "cacheHit": bool, "timingMs": {...}}
+  + 있을 때만 "homeAsk": str, "care": [str], "careNow": bool, "stateNote": "missing"|"broken"|"stale"
 오류: stdout {"error": "<code>"} + 종료코드 2 (질문·자료 내용은 오류에 싣지 않는다).
 
 읽는 곳(전부 읽기 전용, 이 저장소로 복사하지 않는다):
@@ -10,6 +12,7 @@
   DATA_DIR/evidence/ops_master_evidence.db    행동 근거 DB (sqlite, mode=ro)
   DATA_DIR/evidence/query_behavior.py         SYNONYM_MAP/tokenize 재사용(없으면 내장 최소 사전)
   <ingest 루트>/<최신 run>/*.sql              최신 ingest export (note_day 등)
+  <ingest 루트>/../state/child-state.json      밤에 만든 상태 정리 표(--state-file·YJ_STATE_FILE 로 바꿈)
 캐시: <cache-dir>/child-<runId>.json (export run id 가 바뀔 때만 다시 만든다).
 """
 
@@ -29,6 +32,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import child_state
 import context_search as cs
 
 sys.dont_write_bytecode = True  # DATA_DIR 에 __pycache__ 를 만들지 않는다
@@ -560,6 +564,25 @@ def milestone_lines(data_dir: Path, age: int | None, topics: list[str]) -> tuple
     return month, out
 
 
+def milestone_texts(data_dir: Path, refs: list[str]) -> dict[str, str]:
+    """이정표 ref → 이정표 글. 근거 DB 이정표 표의 `milestone_ko`, 그 칸이 없으면 지식 보기의 글."""
+    db = data_dir / "evidence" / "ops_master_evidence.db"
+    if not refs or not db.exists():
+        return {}
+    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        marks = ",".join("?" for _ in refs)
+        sql = f"SELECT item_id, say FROM v_knowledge WHERE item_id IN ({marks})"
+        out = {str(i): str(s or "") for i, s in _rows(conn, sql, tuple(refs))}
+        for ref in refs:
+            ko = _table(conn, "milestones", "evidence_id", ref).get("milestone_ko")
+            if ko:
+                out[ref] = str(ko)
+    finally:
+        conn.close()
+    return {ref: clip(text, 120) for ref, text in out.items() if text.strip()}
+
+
 def search_guide(data_dir: Path, kws: list[str], limit: int = GUIDE_SECTIONS) -> list[tuple[str, str]]:
     root = data_dir / "guide"
     if not root.is_dir() or not kws:
@@ -591,6 +614,9 @@ def build_pack(
     birth: date | None = None,
     expansion: dict | None = None,
     gestation_weeks: int | None = None,
+    state_file: Path | None = None,
+    family_logs: list | None = None,
+    emergency: bool = False,
 ) -> dict:
     t0 = time.perf_counter()
     timing: dict[str, int] = {}
@@ -640,6 +666,31 @@ def build_pack(
         have = {r for r, _ in guide}
         guide.extend(x for x in search_guide(data_dir, all_kws) if x[0] not in have)
     timing["searchMs"] = round((time.perf_counter() - t2) * 1000)
+
+    day = today or date.today()
+    ms_refs = [r for r, _t in ms_items if r]
+    state, state_note = child_state.load_state(
+        state_file or ingest_root.parent / "state" / "child-state.json", day
+    )
+    concern = child_state.read_concern(exp.get("concern"))
+    # 위급 질문에는 상담 안내(조건부 포함)와 집에 묻는 한 줄이 없다. concern 만 지우면 조건부 줄이 대신 켜진다
+    care, care_now = ([], False) if emergency else child_state.care_for(concern, age)
+    maybe = not emergency and child_state.care_maybe(concern, topics, question, bool(ms_refs))
+    state_text, state_refs, state_items = child_state.render(
+        state or [],
+        child_state.family_rows(family_logs, day),
+        ms_refs if state else [],
+        milestone_texts(data_dir, ms_refs),
+        topics,
+        question,
+        care,
+        child_state.care_words(age) if maybe else [],
+        est_tokens,
+    )
+    # 조건부 안내가 실린 답에서는 되묻지 않는다(한 답에 상담 안내와 함께 나가지 않게)
+    ask = (
+        None if maybe or emergency else child_state.home_ask(state_items, question, exp.get("asks"), concern)
+    )
     dinner = cs.dinner_log_fact(guide)
 
     refs: list[str] = list(summary.get("refs", []))
@@ -704,6 +755,7 @@ def build_pack(
                 a_text,
                 sev_text,
                 fact_text,
+                state_text,
                 render(search_part),
                 render(ev_part),
                 render(ms_part),
@@ -723,11 +775,13 @@ def build_pack(
         refs.extend(r for r, _t in sec if r)
     if dinner:
         refs.append(dinner[0])
+    refs.extend(state_refs)  # A-4 에 남은 이정표 ref 는 근거 줄이 빠져도 인용할 수 있어야 한다
     parts = [
         head,
         a_text,
         *([sev_text] if sev_text else []),
         *([fact_text] if fact_text else []),
+        *([state_text] if state_text else []),
         render(search_part),
     ]
     if any(r for r, _t in ev_part):
@@ -748,6 +802,9 @@ def build_pack(
         "cacheHit": hit,
         "timingMs": timing,
         "topics": topics,
+        **({"homeAsk": ask} if ask else {}),
+        **({"care": care, "careNow": care_now} if care else {}),
+        **({"stateNote": state_note} if state_note else {}),
         "search": {
             "total": search["total"],
             "shown": len(search_part) - 2,
@@ -805,10 +862,11 @@ def _cut(text: str, n: int) -> str:
 
 def _table(conn: sqlite3.Connection, table: str, key: str, value: str) -> dict:
     """한 줄을 칸 이름 → 값으로. 표나 칸이 없으면 빈 dict(시험용 DB 는 칸이 적다)."""
-    cols = [r[1] for r in _rows(conn, f"PRAGMA table_info({table})")]
+    # _rows 와 달리 오류를 삼키지 않는다: source_cards 가 그 ref 를 「바깥 기관」 링크로 둔다
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
     if key not in cols:
         return {}
-    got = _rows(conn, f"SELECT {', '.join(cols)} FROM {table} WHERE {key} = ?", (value,))
+    got = conn.execute(f"SELECT {', '.join(cols)} FROM {table} WHERE {key} = ?", (value,)).fetchall()
     return dict(zip(cols, got[0], strict=True)) if got else {}
 
 
@@ -904,28 +962,47 @@ def _source_card(conn: sqlite3.Connection, ref: str) -> dict | None:
         use_class = _use_class({"use_class": terms.get("use_class") or "논문"}, paper=False)
         src = {**terms, "title": WHO_TITLE}
         return _card(ref, src, use_class, WHO_ORG, WHO_URL, quote, str(terms.get("license_text") or ""))
-    return None
+    return _unnamed_card(ref)
 
 
-def _from_source(ref: str, src: dict, quote: str, paper: bool) -> dict | None:
+def _unnamed_card(ref: str) -> dict:
+    """출처를 붙이지 못한 근거. 항목이 없으면 화면이 요약(point)을 그대로 보이므로 링크 항목으로 둔다."""
+    return {"ref": ref, "mode": "link", "status": "sealed", "org": "바깥 기관"}
+
+
+def _from_source(ref: str, src: dict, quote: str, paper: bool) -> dict:
     if not src:
-        return None
+        return _unnamed_card(ref)
     use_class = _use_class(src, paper)
     org = _org(src, use_class)
     if not org:
-        return None
+        return _unnamed_card(ref)
     return _card(ref, src, use_class, org, _source_url(src), quote, str(src.get("license_text") or ""))
 
 
+# 가족 기록·검진·안내서의 ref: 바깥 출처가 없다
+OWN_REF_PREFIXES = ("checkup:", "guide:", "note:", "FAMILY-", "EMERG-")
+
+
+def _safe_card(conn: sqlite3.Connection, ref: str) -> dict | None:
+    if ref.startswith(OWN_REF_PREFIXES):
+        return None
+    try:
+        return _source_card(conn, ref)
+    except Exception:
+        return _unnamed_card(ref)
+
+
 def source_cards(data_dir: Path, refs: list[str]) -> dict[str, dict]:
-    """ref 마다의 출처 칸. 못 읽으면 빈 dict(답 재료는 그대로 낸다)."""
+    """ref 마다의 출처 칸. DB 를 열지 못하면 빈 dict(답 재료는 그대로 낸다)."""
     db = data_dir / "evidence" / "ops_master_evidence.db"
     if not db.exists():
         return {}
     try:
         conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
         try:
-            cards = ((ref, _source_card(conn, ref)) for ref in refs)
+            conn.execute("SELECT 1 FROM sqlite_master").fetchone()  # 깨진·잠긴 파일은 여기서 걸린다
+            cards = ((ref, _safe_card(conn, ref)) for ref in refs)
             return {ref: card for ref, card in cards if card}
         finally:
             conn.close()
@@ -971,6 +1048,9 @@ def main(argv: list[str] | None = None) -> int:
         "--ingest-root", default=os.environ.get("YJ_INGEST_ROOT") or str(Path(local) / "yj-notes" / "ingest")
     )
     ap.add_argument("--cache-dir", default=str(Path.home() / ".yj-ask" / "cache"))
+    # 상태 정리 표(선택). 없으면 --ingest-root 의 형제 폴더 state/child-state.json.
+    # ingest 폴더를 옮기면 밤 수집이 쓰는 자리와 어긋나므로 함께 적는다.
+    ap.add_argument("--state-file", default=os.environ.get("YJ_STATE_FILE", ""))
     ap.add_argument("--max-tokens", type=int, default=MAX_TOKENS)
     # 생년월일(YYYY-MM-DD, 선택): 있으면 월령을 이것으로 계산한다. 없으면 가장 최근 알림장 월령에서 계산한다.
     ap.add_argument("--birth-date", default=os.environ.get("YJ_CHILD_BIRTH_DATE", ""))
@@ -1015,6 +1095,9 @@ def main(argv: list[str] | None = None) -> int:
             parse_date(args.birth_date),
             req.get("expansion") if isinstance(req.get("expansion"), dict) else None,
             parse_weeks(args.gestation_weeks),
+            Path(args.state_file) if args.state_file else None,
+            req.get("familyLogs") if isinstance(req.get("familyLogs"), list) else None,
+            req.get("redFlag") is True,
         )
     except LookupError:
         print(json.dumps({"error": "no_export"}))

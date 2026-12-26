@@ -249,7 +249,9 @@ export async function answerFollowup(
     if (kinds.length > 0) return crisisResult(kinds);
   }
   pq = { ...pq, isBehavior: e?.isBehaviorQuestion, topic: e?.topic, scope: e?.scope, short: true };
-  const packed = await stage("pack", () => deps.buildPack(text, signal, e));
+  // 위급 턴·위급 잠금, 그리고 모델이 10단계로 올린 카드 밑의 대화에는 상담 안내를 싣지 않는다
+  const emergency = c.turn.redFlag || c.redLock || cardLevelOf(pq) === 10;
+  const packed = await stage("pack", () => deps.buildPack(text, signal, e, emergency));
   if (e) {
     try {
       hooks.onPlanned?.({ expansion: e, pack: packed.pack });

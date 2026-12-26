@@ -3,6 +3,7 @@ import { parseCard } from "../ask/turns";
 import { discardedAmong } from "./discarded";
 import { REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
+import { showUnconfirmed } from "./settings";
 import { NHS_LICENSE } from "../../shared/research-hosts";
 import type { Revision } from "../../shared/research-view";
 
@@ -90,10 +91,13 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
         .map((s) => s.url),
     ),
   );
-  const shown = (s: Stored) =>
-    removed.has(s.url)
-      ? { ref: s.ref, tag: REVISE_COPY.removed, url: null, quote: null }
-      : { ref: s.ref, tag: tag(s), url: s.url, quote: s.quote };
+  // 「확인 전 자료 숨기기」를 켜면 확인 전 출처는 꼬리표만 남긴다(hide-sources.ts 와 같은 규칙)
+  const hide = !(await showUnconfirmed(db));
+  const shown = (s: Stored) => {
+    if (removed.has(s.url)) return { ref: s.ref, tag: REVISE_COPY.removed, url: null, quote: null };
+    if (hide && !confirmed.has(s.url)) return { ref: s.ref, tag: tag(s), url: null, quote: null };
+    return { ref: s.ref, tag: tag(s), url: s.url, quote: s.quote };
+  };
   const tag = (s: Stored) => {
     const host = hostOf(s.url);
     const org = host === "nhs.uk" || host.endsWith(".nhs.uk") ? NHS_LICENSE : s.org;

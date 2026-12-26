@@ -7,7 +7,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createClient, type FindClient, type ResearchClient, type ReviseClient } from "./client.ts";
+import {
+  createClient,
+  type AskClient,
+  type FindClient,
+  type ResearchClient,
+  type ReviseClient,
+} from "./client.ts";
 import { REVISE_TIMEOUT_MS } from "./revise.ts";
 import type { ReviseOptions } from "./revise-job.ts";
 import { FIND_DIR } from "./find-store.ts";
@@ -15,6 +21,7 @@ import { buildDigest, DIGEST_FILE, writeDigest } from "./digest.ts";
 import { createHistoryCache } from "./family.ts";
 import { parseHistory, parseReask } from "./inject.ts";
 import type { HistoryItem } from "../../shared/ask-schema.ts";
+import type { FamilyLogItem } from "../../shared/family-logs.ts";
 import { hostAllowed } from "../../shared/research-hosts.ts";
 import {
   createClaudeRunner,
@@ -323,6 +330,10 @@ export function makePipelineDeps(
   researchDir?: string,
   /** 관리자 확인 자료 미러 파일(있으면 「새로 찾은 자료(관리자 확인)」를 먼저 붙인다). 평가·--dry-run 은 넘기지 않는다. */
   mirrorPath?: string,
+  /** 상태 정리 표를 못 쓸 때 까닭 코드를 남긴다. */
+  log?: Logger,
+  /** 가족 기록(T-K8). 운영 워커만 넘긴다(평가·--dry-run 은 넘기지 않는다). */
+  getFamilyLogs?: () => Promise<FamilyLogItem[]>,
 ): PipelineDeps {
   const tempDir =
     researchDir && researchDirAllowed(researchDir, pack.dataDir) ? researchDir : undefined;
@@ -374,8 +385,10 @@ export function makePipelineDeps(
       ),
     emergencyMd: loadEmergencyMd(),
     today: () => process.env.YJ_TODAY ?? new Date().toISOString().slice(0, 10),
-    buildPack: (question, signal, expansion) =>
-      buildPack(
+    buildPack: async (question, signal, expansion, redFlag) => {
+      // 가져오기에 실패해도 가족 기록 없이 답한다
+      const familyLogs = await getFamilyLogs?.().catch(() => []);
+      const out = await buildPack(
         {
           pythonBin: cfg.pythonBin,
           dataDir: pack.dataDir,
@@ -387,7 +400,12 @@ export function makePipelineDeps(
         question,
         signal,
         expansion,
-      ),
+        familyLogs,
+        redFlag,
+      );
+      if (out.stateNote) log?.("state_unavailable", { code: out.stateNote });
+      return out;
+    },
     systemPromptFile: SYSTEM_PROMPT_FILE,
     reviewPromptFile: REVIEW_PROMPT_FILE,
     answerSchemaJson: cliSchemaJson(readFileSync(ANSWER_SCHEMA_FILE, "utf8")),
@@ -401,6 +419,34 @@ export function makePipelineDeps(
       reviewModel: cfg.followupReviewModel,
     },
   };
+}
+
+/** 운영 워커의 파이프라인 배선. 가족 기록은 60초 캐시하고, 못 받으면 코드 한 줄만 남기고 없이 답한다. */
+export function makeLivePipeline(
+  cfg: WorkerConfig,
+  o: {
+    home: string;
+    client: Pick<AskClient, "familyLogs">;
+    log: Logger;
+    getHistory: () => Promise<HistoryItem[]>;
+    mirrorPath?: string | undefined;
+  },
+): PipelineDeps {
+  const familyLogs = createHistoryCache<FamilyLogItem>(() =>
+    o.client.familyLogs().catch((e: unknown) => {
+      o.log("family_logs_unavailable");
+      throw e;
+    }),
+  );
+  return makePipelineDeps(
+    cfg,
+    { dataDir: cfg.dataDir, cacheDir: join(o.home, "cache") },
+    o.getHistory,
+    cfg.researchUse ? join(o.home, RESEARCH_DIR) : undefined,
+    o.mirrorPath,
+    o.log,
+    () => familyLogs.get(),
+  );
 }
 
 /** 합성 DATA_DIR 픽스처를 임시 폴더에 만든다(fixture_builder.py). */
@@ -433,6 +479,7 @@ async function dryRun(args: string[]): Promise<number> {
   const cfgFile = opt(args, "--config");
   const cfg = loadConfig({ requireToken: false, ...(cfgFile ? { file: cfgFile } : {}) });
   process.env.YJ_TODAY = "2020-03-06"; // 합성 픽스처 날짜에 맞춘다(월령 계산)
+  delete process.env.YJ_STATE_FILE; // 합성 시험이 실제 상태 정리 표를 읽지 않게
   const fx = makeFixture(cfg.pythonBin);
   const cacheDir = join(fx.root, "cache");
   // 시험용 주입: --history <json>(가족 결과) / --reask <json>(다시 답변). 합성 자료만 쓴다.
@@ -520,13 +567,13 @@ export async function main(args: string[]): Promise<number> {
       cfg.research && researchDirAllowed(home, cfg.dataDir) ? mirrorFile : undefined;
     if (cfg.research && !mirrorPath) log("research_off", { code: "bad_mirror_path" });
     scrubStored({ home, dataDir: cfg.dataDir }, log);
-    const pipe = makePipelineDeps(
-      cfg,
-      { dataDir: cfg.dataDir, cacheDir: join(home, "cache") },
-      () => history.get(),
-      cfg.researchUse ? join(home, RESEARCH_DIR) : undefined,
+    const pipe = makeLivePipeline(cfg, {
+      home,
+      client,
+      log,
+      getHistory: () => history.get(),
       mirrorPath,
-    );
+    });
     // --once 는 한 건만 처리하고 끝나므로 조사하지 않는다
     const research = flag(args, "--once")
       ? undefined

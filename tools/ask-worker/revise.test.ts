@@ -82,7 +82,6 @@ describe("고친 답의 새 칸(T-K6 A14)", () => {
     if (out.result !== "revised") throw new Error(out.result);
     expect(out.answer).toMatchObject({
       forAsker: base.forAsker,
-      oneLine: base.oneLine,
       homeAsk: base.homeAsk,
     });
     expect(out.answer.sources?.map((s) => s.ref)).toEqual([REF]);
@@ -108,10 +107,21 @@ describe("고친 답의 새 칸(T-K6 A14)", () => {
     ]);
   });
 
+  it("첫 할 일이 첫 답과 달라지면 oneLine 을 뺀다", () => {
+    const base = { ...fixtureAnswer(), oneLine: "합성 안심 문장이에요" };
+    const passed = new Set(["tryNow.1"]);
+    const changed = mergeRevision(base, draft(action("조금만 담아 줘요")), passed, ctx());
+    expect(changed.tryNow[0]?.action).toBe("조금만 담아 줘요");
+    expect(changed.oneLine).toBeUndefined();
+    const same = draft(action(base.tryNow[0]!.action));
+    expect(mergeRevision(base, same, passed, ctx()).oneLine).toBe(base.oneLine);
+  });
+
   it("단계가 오르면 첫 답의 oneLine 을 빼고, 그대로면 둔다", () => {
     const base = { ...fixtureAnswer(), oneLine: "합성 안심 문장이에요" };
+    // 첫 할 일은 그대로 두고 단계만 올린다
     const d = draft({
-      ...action("조금만 담아 줘요"),
+      ...action(base.tryNow[0]!.action),
       level: 7,
       levelReason: { text: "곧 상담하는 것이 좋아요", uses: ["tryNow.1"] },
     });
@@ -262,6 +272,51 @@ describe("열린 자리와 합치기(A4·A5)", () => {
     const next = mergeRevision(full, d, new Set(["upIf.1", "summary"]), ctx({ placed }));
     expect(next).toEqual(full);
     expect([...placed]).toEqual([]);
+  });
+});
+
+describe("상담 안내 줄은 고쳐 써도 남는다(T-K8)", () => {
+  const care = "소아과에 상의하고 K-DST·K-SIED 를 받아 봐요";
+  const base = fixtureAnswer();
+
+  it("upIf 3줄이 차 있으면 상담 안내가 아닌 옛 줄을 밀어낸다", () => {
+    const full = { ...base, upIf: ["가", "나", care] };
+    const d = draft({ upIf: [{ text: "새 신호", source: "N1" }] });
+    const next = mergeRevision(full, d, new Set(["upIf.1"]), ctx({ earlier: new Set(["upIf.1"]) }));
+    expect(next.upIf).toEqual(["새 신호", "가", care]);
+  });
+
+  it("세 줄이 모두 소아과 줄이어도 더 이른 상담 줄이 맨 앞에 들어가고 상담 낱말은 남는다", () => {
+    const full = {
+      ...base,
+      upIf: [
+        "사흘 넘게 이어지면 소아과에 상의해요",
+        "다치면 소아과에 가요",
+        "먹지 못하면 소아과에 물어봐요",
+      ],
+    };
+    const d = draft({ upIf: [{ text: "하루만 이어져도 상의해요", source: "N1" }] });
+    const placed = new Set<string>();
+    const at = ctx({ earlier: new Set(["upIf.1"]), placed });
+    expect(mergeRevision(full, d, new Set(["upIf.1"]), at).upIf).toEqual([
+      "하루만 이어져도 상의해요",
+      "사흘 넘게 이어지면 소아과에 상의해요",
+      "다치면 소아과에 가요",
+    ]);
+    expect(placed).toEqual(new Set(["upIf.1"]));
+    // 도구 이름이 든 줄이 있으면 그 줄을 잠근다
+    const tool = { ...full, upIf: [full.upIf[0]!, full.upIf[1]!, care] };
+    expect(mergeRevision(tool, d, new Set(["upIf.1"]), at).upIf).toEqual([
+      "하루만 이어져도 상의해요",
+      "사흘 넘게 이어지면 소아과에 상의해요",
+      care,
+    ]);
+  });
+
+  it("상담 안내가 든 할 일 자리는 열지 않는다", () => {
+    const first = base.tryNow[0]!;
+    const tryNow = [{ ...first, action: care, basis: "일반 권고" }, ...base.tryNow.slice(1)];
+    expect(openSlots({ ...base, tryNow }, [], []).has(1)).toBe(false);
   });
 });
 

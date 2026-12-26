@@ -154,9 +154,25 @@
 | POST | `/worker/ask/:id/answer` | `{level, answer, reviewScore(0~10), model, workMs}` → `200 {status:"done", totalMs}`. `422`: 스키마 위반·`level` 불일치(`level_mismatch`)·60KB 초과(`too_large`)·금지어(`forbidden_word`)·위급 질문인데 10단계가 아님(`redflag_level`). `409`: 진행 중이 아님·이미 답 있음 |
 | POST | `/worker/ask/:id/fail` | `{code: [a-z0-9_]{1,40}}` → `200 {status}`: 시도가 남으면 `pending`, 아니면 `failed` |
 | GET | `/worker/ask/history?limit=60` | `200 {items:[{id, body, askedBy, createdAt, level, tryNowActions:[string], votes:[{by,helpful,reason,updatedAt}], notes:[{by,note,createdAt}]}]}` — 최근 끝난(`done`) 행동 질문(최신순, `limit` 1~100 정수 아니면 `400`). **본문이 들어 있어 Bearer 전용·`Cache-Control: no-store`·로그 금지**, 응답은 **200KB 상한**(넘으면 오래된 항목부터 뺀다). 질문당 표 12·메모 10개까지. 워커가 claim 직후 받아 60초 캐시해 관련 이전 질문을 고른다(`11` §7, `04` §3-2) |
+| GET | `/worker/family-logs?days=120` | `200 {items:[{type, on:"YYYY-MM-DD", values}]}` — 가족 기록의 고정 칸(T-K8, 아래 「가족 기록 읽기」). `days` 는 1~180 정수(기본 120), 틀리면 `400`. 읽기 전용, 워커 생존 표시는 갱신하지 않는다 |
 | GET | `/worker/ping` | `204`(생존 표시 갱신) |
 | POST | `/worker/sync/start` | `{startedAt: ISO8601(Z 또는 +09:00 같은 오프셋 표기, UTC 로 바꿔 저장)}` → `200 {id}`. `422`: 형식 위반·여분 키·서버 시각 −2일/+10분 밖. 이 호출이 90일 지난 `sync_run` 행을 지운다 |
 | POST | `/worker/sync/:id/finish` | `{status:'ok'|'no_new'|'failed', stage?, code?, newReports?, newComments?, lastNoteDate?}` → `204`. zod 엄격(여분 키 거절): `stage` ∈ fetch·merge·build·verify·media·downstream·commit·ingest·report, `code` `^[a-z0-9_]{1,40}$`(`failed` 는 필수, `ok`·`no_new` 는 `needs_reading`·`guide_asof_due` 만), 건수 정수 0~10000(`no_new` 는 `newReports` 0), `lastNoteDate` YYYY-MM-DD. 진행 중(`running`)인 행만 한 번 끝낼 수 있다: 두 번째 보고·이미 끝난 행은 `409`, 없는 id 는 `404`, 검증 실패는 `422`. 본문·이름은 받지 않는다 |
+
+#### 가족 기록 읽기 (T-K8)
+
+`GET /worker/family-logs` 는 한국 시간 오늘까지 `days` 일 안의 지우지 않은 기록을 최신 순 500건까지 읽어 **아래 칸만** 내보낸다(정본 `shared/family-logs.ts`).
+
+| `type` | 칸과 값 |
+|---|---|
+| `meal` | `came`(바로 옴·달래서 옴·안 옴), `amount`(많이·조금·안 먹음), `tantrum_min`, `aggression`(물건 던짐·사람 때림), `snack_before`(조금·많이), `sick`(O) |
+| `cry` | `trigger`(밴드·잠자리·식사·분리), `minutes`, `soothed_by`(안아줌·주의 돌림·스스로), `place`(집·외출) |
+| `skin_pick` | `when`(영상·차·잠자리), `hand_state`(거스러미·건조·상처) |
+| `bandage_step` | `step`(0~5), `result`(성공·한 칸 내림·중단) |
+
+- 목록에 없는 값과 0~120(`step` 은 0~5) 밖의 숫자는 그 칸만 뺀다. 남은 칸이 없거나 `payload` 가 깨진 기록은 건너뛴다. 다만 `skin_pick` 은 칸이 없어도 `values: {}` 로 보낸다(뜯은 날이라는 사실이 내용이다).
+- 메모, 자유 글, 적은 사람, 기기, 번호, 시각, 기분, 「없음」·「기타」·「정상」 값은 내보내지 않는다.
+- 응답이 100 KiB 를 넘으면 오래된 것부터 버린다. 내용은 로그와 오류에 쓰지 않는다.
 
 #### 대화 턴 (T-Q5)
 
@@ -274,7 +290,7 @@
 | POST | `/worker/ask/revise/:id/progress` | `{attempts}` → `204`(리스 5분 연장) / `409` |
 | POST | `/worker/ask/revise/:id/finish` | `{attempts, result:"revised"\|"kept"\|"failed"\|"release", code, answer?, model?, workMs?, sources?, holds}` → `200 {status}`. `sources` = `[{ref, org, url, grade, use:"basis"\|"brief", quote}]`, `holds` = `[{url, code}]`. `409`: 시도·리스·질문 상태가 안 맞음(`closed`), 보낸 출처가 관리자가 버린 주소(`closed`, 행은 `kept`·`discarded`) 또는 지금 답의 판이 바뀜·활성 턴 처리 중(`stale`, 행은 `waiting` 으로 돌아가고 시도 하나를 돌려준다). `422`: 아래 서버 검사 위반(행은 `failed` 규칙) |
 
-- `revised` 의 서버 검사: 답 스키마·크기·금지어, `kind="behavior"`, `fromRecords` 가 지금 답과 같음, 단계가 지금 답 이상 9 이하, `basis`·근거 ref 가 지금 답의 값·「일반 권고」·`sources[].ref` 가운데 하나, `use="brief"`·「다」 등급·글을 저장하지 않는 호스트의 ref 는 할 일의 근거가 아님, 주소가 허용 호스트, 출처의 ref 가 앞 판 출처나 함께 보낸 출처와 같으면 주소도 같음. 상세의 `revisions[].sources[].url` 은 관리자가 버린 자료면 `null`(꼬리표 「관리자가 뺀 자료」, 발췌 `null`). 보류(`holds`)는 아직 정하지 않은(`unconfirmed`) 행에만 건다. 바뀜(`change`·`changed`)은 서버가 다시 계산한다. 가족의 카드 갱신 횟수는 올리지 않는다.
+- `revised` 의 서버 검사: 답 스키마·크기·금지어, `kind="behavior"`, `fromRecords` 가 지금 답과 같음, 단계가 지금 답 이상 9 이하, `basis`·근거 ref 가 지금 답의 값·「일반 권고」·`sources[].ref` 가운데 하나, `use="brief"`·「다」 등급·글을 저장하지 않는 호스트의 ref 는 할 일의 근거가 아님, 주소가 허용 호스트, 출처의 ref 가 앞 판 출처나 함께 보낸 출처와 같으면 주소도 같음. 상세의 `revisions[].sources[].url` 은 관리자가 버린 자료면 `null`(꼬리표 「관리자가 뺀 자료」, 발췌 `null`). `research_show_unconfirmed=0` 이면 확인 전 출처도 `url`·`quote` 가 `null` 이고, 답(`answer`·`history`)의 `sources` 에서 `unconfirmed` 항목은 주소·제목·발췌가 없는 `link` 다. 보류(`holds`)는 아직 정하지 않은(`unconfirmed`) 행에만 건다. 바뀜(`change`·`changed`)은 서버가 다시 계산한다. 가족의 카드 갱신 횟수는 올리지 않는다.
 - `GET /ask/:id` 에 `revisions:[{version, afterTurnId, lines, changed, sources:[{ref, tag, url, quote}]}]`(끝난 것만. `sources` 는 그 판에서 넣은 출처와, 앞 판의 출처 가운데 그 판의 답이 아직 할 일·근거에 쓰는 것. 사이에 가족의 다시 답변이 끼면 이어받지 않는다). `find.status` 에 `revising` 을 더한다(고치는 중, 30분 안. 정식 DB 를 못 읽어 쉬는 동안은 `found`). `GET /ask` 목록의 `note` 는 미뤘다가 찾아 고친 건이면 「답을 고쳤어요」.
 - `GET /research/found` 항목에 선택 칸 `hold`(서버가 만든 화면 문구). `POST /evidence-found/:id/decision` 은 같은 묶음에서 보류를 지운다.
 

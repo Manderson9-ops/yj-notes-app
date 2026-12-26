@@ -4,7 +4,13 @@ import { checkAnswer } from "./checks.ts";
 import type { ExpandResult } from "./expand.ts";
 import { goodAnswer, PACK, review } from "./fixtures.ts";
 import { hist } from "./hist-fixture.ts";
-import { answerQuestion, PipelineError, reviewRequest, type PipelineDeps } from "./pipeline.ts";
+import {
+  answerQuestion,
+  attachHomeAsk,
+  PipelineError,
+  reviewRequest,
+  type PipelineDeps,
+} from "./pipeline.ts";
 
 // 권장 단계 4(남을 때림 → 최소 4)가 되도록 한 질문: 합성 답(4단계)과 단계가 같아야 한다
 const q = { body: "테스트아이가 친구를 때려요 밥도 안 먹어요", askedBy: "테스트", redFlag: false };
@@ -531,5 +537,50 @@ describe("검토 입력(T-K6 A7)", () => {
     expect(prompt).toContain(answer.summary);
     for (const hidden of ["합성 검토 기관", "example.org/review-only", "합성 되묻는 말이에요"])
       expect(prompt).not.toContain(hidden);
+  });
+});
+
+describe("집에 묻는 한 줄(T-K8 A13)", () => {
+  const ask = "「합성 이정표」: 알림장에는 이 모습이 안 적혀 있어요. 집에서는 어떤가요?";
+  const run = async (info: Record<string, unknown>, answer = goodAnswer(), redFlag = false) => {
+    const { deps, reqs } = setup([answer, review()]);
+    deps.buildPack = () => Promise.resolve({ ...PACK, ...info });
+    const r = await answerQuestion(deps, { ...q, redFlag });
+    return { answer: r.answer, reqs };
+  };
+
+  it("코드가 만든 글을 답에 붙인다. 검토 입력에는 없고 sources 는 그대로다", async () => {
+    const { answer, reqs } = await run({ homeAsk: ask });
+    expect(answer.homeAsk).toBe(ask);
+    expect(reqs.every((r) => !r.prompt.includes("합성 이정표」:"))).toBe(true);
+  });
+
+  it("위급·상담 안내·금지어·표 없음에서는 붙이지 않는다", async () => {
+    expect((await run({})).answer).not.toHaveProperty("homeAsk");
+    expect((await run({ homeAsk: ask, care: ["소아과"] })).answer).not.toHaveProperty("homeAsk");
+    expect((await run({ homeAsk: "정상 범위인가요" })).answer).not.toHaveProperty("homeAsk");
+    const red = await run({ homeAsk: ask }, goodAnswer({ level: 10 }), true);
+    expect(red.answer).not.toHaveProperty("homeAsk");
+  });
+
+  it("행동 답이 아니면 붙이지 않는다", () => {
+    const other = { ...goodAnswer(), kind: "not_behavior" as const };
+    expect(attachHomeAsk(other, { homeAsk: ask }, q)).not.toHaveProperty("homeAsk");
+  });
+
+  it("앞 턴이 있는 질문(글 없는 「다시 답변」)에는 다시 묻지 않는다", async () => {
+    const thread = { question: { by: "테스트", body: q.body }, card: null, turns: [] };
+    const { deps } = setup([goodAnswer(), review()]);
+    deps.buildPack = () => Promise.resolve({ ...PACK, homeAsk: ask });
+    const r = await answerQuestion(deps, { ...q, thread });
+    expect(r.answer).not.toHaveProperty("homeAsk");
+  });
+
+  it("모델이 10단계로 올린 답에는 붙이지 않고 상담 안내도 요구하지 않는다", () => {
+    const top = goodAnswer({ level: 10 });
+    expect(attachHomeAsk(top, { homeAsk: ask }, q)).not.toHaveProperty("homeAsk");
+    const care = ["소아과", "K-DST", "K-SIED"];
+    const issues = checkAnswer(top, { ...PACK, care }, false).issues;
+    expect(issues.filter((i) => i.includes("K-DST"))).toEqual([]);
   });
 });

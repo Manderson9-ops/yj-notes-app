@@ -306,3 +306,48 @@ describe("client: 턴 claim·턴 경로 (T-Q5)", () => {
     ).toBe("conflict");
   });
 });
+
+describe("familyLogs(T-K8)", () => {
+  const item = { type: "meal", on: "2020-03-05", values: { came: "바로 옴", tantrum_min: 3 } };
+  const ok = (body: string, status = 200) => new Response(body, { status });
+
+  it("GET /api/worker/family-logs 의 items 를 돌려준다", async () => {
+    const f = fakeFetch([ok(JSON.stringify({ items: [item] }))]);
+    expect(await createClient({ ...opts, fetchFn: f.fn }).familyLogs()).toEqual([item]);
+    expect(f.calls[0]?.url).toBe("https://app.example.test/api/worker/family-logs");
+    expect(f.calls[0]?.init.method).toBe("GET");
+  });
+
+  it("모양이 틀리거나 200,000자를 넘으면 502, 옛 서버는 404", async () => {
+    for (const body of ["x", JSON.stringify({ items: [item], pad: "a".repeat(200_000) })]) {
+      const f = fakeFetch([ok(body)]);
+      await expect(createClient({ ...opts, fetchFn: f.fn }).familyLogs()).rejects.toMatchObject({
+        status: 502,
+      });
+    }
+    const f = fakeFetch([ok("{}", 404)]);
+    await expect(createClient({ ...opts, fetchFn: f.fn }).familyLogs()).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it("모양이 다른 항목은 그것만 버린다", async () => {
+    const items = [{ ...item, type: "mood" }, { ...item, on: "어제" }, null, item];
+    const f = fakeFetch([ok(JSON.stringify({ items }))]);
+    expect(await createClient({ ...opts, fetchFn: f.fn }).familyLogs()).toEqual([item]);
+  });
+
+  it("2초 안에 답이 없으면 끊는다", async () => {
+    const fn = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          reject(new Error("aborted"));
+        });
+      })) as unknown as typeof fetch;
+    const started = Date.now();
+    await expect(createClient({ ...opts, fetchFn: fn }).familyLogs()).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});

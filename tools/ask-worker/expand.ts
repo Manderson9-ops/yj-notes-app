@@ -15,6 +15,8 @@ export { TOPIC_DOMAINS };
 /** 확장이 고를 수 있는 위기 종류(unclear 는 코드만 붙인다). */
 const EXPANSION_CRISIS_KINDS = ["shaken", "violence", "self", "harm"] as const;
 
+export const CONCERN_KINDS = ["none", "not_yet", "lost"] as const;
+
 export const expansionSchema = z.strictObject({
   keywords: z.array(z.string().min(1).max(20)).max(12),
   synonyms: z.array(z.string().min(1).max(20)).max(20),
@@ -32,6 +34,11 @@ export const expansionSchema = z.strictObject({
   asks: z.array(z.enum(GAP_KINDS)).max(6).catch([]).optional(),
   /** 병명 판단·약·결과지 해석을 묻는가. */
   scope: z.enum(["none", "part", "all"]).catch("none").optional(),
+  /** 아이가 아직 못 하는가·하던 것을 못 하게 됐는가(T-K8). 읽지 못하면 이 칸만 버린다. */
+  concern: z
+    .strictObject({ kind: z.enum(CONCERN_KINDS), now: z.boolean() })
+    .optional()
+    .catch(undefined),
 });
 export type Expansion = z.infer<typeof expansionSchema>;
 
@@ -51,6 +58,7 @@ export const EXPANSION_JSON_SCHEMA = {
     "crisis",
     "asks",
     "scope",
+    "concern",
   ],
   properties: {
     keywords: {
@@ -77,6 +85,15 @@ export const EXPANSION_JSON_SCHEMA = {
     },
     asks: { type: "array", maxItems: 6, items: { type: "string", enum: [...GAP_KINDS] } },
     scope: { type: "string", enum: ["none", "part", "all"] },
+    concern: {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "now"],
+      properties: {
+        kind: { type: "string", enum: [...CONCERN_KINDS] },
+        now: { type: "boolean" },
+      },
+    },
   },
 } as const;
 

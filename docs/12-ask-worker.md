@@ -9,6 +9,7 @@
 |---|---|
 | `tools/ask-worker/worker.ts` | 루프(10초마다 claim). `--once`, `--dry-run` |
 | `tools/ask-worker/context.py` | 근거 묶음 생성(읽기 전용, ≤16k 토큰) |
+| `tools/ask-worker/child_state.py` | 상태 정리 표·가족 기록 → 근거 묶음의 `A-4. 상태 정리` 구역, `homeAsk`·상담 안내(T-K8, §2). 아직 못 함·하던 것을 못 함은 질문 풀기의 `concern` 칸이 정한다(`11` §3-14) |
 | `tools/ask-worker/prompts/system.md` | 작성 규칙(10단계·금지어·인용 규칙) |
 | `tools/ask-worker/prompts/review.md` | 검토 채점표(10점) |
 | `tools/ask-worker/answer.schema.json` | 답변 JSON 스키마(draft 2020-12). 앱의 `shared/ask-schema.ts` 와 같은 내용 |
@@ -93,7 +94,19 @@ DATA_DIR=<DATA_DIR 경로>
 ```
 
 `DATA_DIR` 는 읽기 전용으로만 쓴다(알림장·guide·근거 DB). 최신 ingest export 는
-`%LOCALAPPDATA%\yj-notes\ingest\<최신 run>` 에서 읽는다(`YJ_INGEST_ROOT` 로 바꿀 수 있음).
+`%LOCALAPPDATA%\yj-notes\ingest\<최신 run>` 에서 읽는다(`YJ_INGEST_ROOT` 로 바꿀 수 있음). ingest 폴더를 옮기면 `YJ_STATE_FILE` 도 함께 적는다.
+
+**상태 정리 표(T-K8)**: 밤 수집이 만드는 `state/child-state.json` 을 읽기만 한다. 경로는 `context.py --state-file`, 없으면 환경변수 `YJ_STATE_FILE`, 그것도 없으면 ingest 폴더의 형제 `state/child-state.json` 이다(`YJ_INGEST_ROOT` 처럼 `worker.env` 가 아니라 워커를 띄우는 환경변수다). 이 파일에는 알림장 문장이 있으므로 로그·커밋에 옮기지 않는다. 가족 기록은 워커가 `GET /api/worker/family-logs` 로 받아(제한 2초, 60초 캐시) `context.py` 에 stdin 으로 넘긴다. 위급이면 stdin 에 `redFlag: true` 를 더해 상담 안내(조건부 포함)와 `homeAsk` 없이 묶음을 만든다(`11` §3-14). `--dry-run` 과 평가는 가족 기록을 받지 않고, `--dry-run` 은 `YJ_STATE_FILE` 도 지운다.
+
+| 일 | 워커가 하는 것 |
+|---|---|
+| 질문 풀기 실패, 또는 `concern` 칸이 없거나 틀림 | `homeAsk` 를 만들지 않고 상담 안내를 강제하지 않는다. 조건이 맞으면 A-4 에 조건부 안내 한 줄만 싣는다(`11` §3-14) |
+| 표 없음 · 깨짐(JSON·형식·앞선 날짜) · 7일 넘게 지남 | 표 없이 답하고 로그에 `state_unavailable` 한 줄(`code` = `missing`·`broken`·`stale`, 경로·글 없음). `homeAsk` 는 만들지 않는다 |
+| 가족 기록을 받지 못함(옛 서버 404 포함) | 앞에 받은 값, 없으면 가족 기록 없이 답한다. 로그에 `family_logs_unavailable` 한 줄(내용 없음) |
+| 가족 기록 응답에서 모양이 다른 항목 | 그 항목만 버린다 |
+| 표의 줄 날짜가 `asOf` 보다 뒤 | 그 줄만 버린다(전 문장 날짜가 그 줄 날짜보다 뒤면 전 문장만 뺀다) |
+
+**배포 순서: 서버 먼저, 그다음 워커.**
 파일 권한은 본인 계정만 읽도록 두는 것을 권한다: `icacls "%USERPROFILE%\.yj-ask\worker.env" /inheritance:r /grant:r "%USERNAME%:F"`.
 
 claude 호출은 구독 로그인만 쓰며 `ANTHROPIC_API_KEY` 류 환경변수는 자식 프로세스에서 제거한다(API 과금 방지).
@@ -213,6 +226,14 @@ node tools/ask-worker/worker.ts --dry-run --history <history.json> --reask <reas
 - `--history <json>`: 합성 가족 결과 주입. **`HistoryItem[]` 또는 `{"items": HistoryItem[]}`** (= `GET /api/worker/ask/history` 응답과 같다). `HistoryItem` = `{"id": 12, "body": "…", "askedBy": "엄마", "createdAt": "2020-03-01T00:00:00.000Z", "level": 4, "tryNowActions": ["…", "…"], "votes": [{"by": "할머니", "helpful": false, "reason": "…"|null, "updatedAt": "…"}], "notes": [{"by": "엄마", "note": "…", "createdAt": "…"}]}`. 워커의 관련 질문 고르기·묶음 구역·검사가 그대로 돈다(질문 확장이 고른 주제·낱말과 본문 겹침 기준).
 - `--reask <json>`: 다시 답변 상황 주입. **한 덩어리 `{"reason": "이미 해 봤어요 · 자유 글", "by": "엄마", "count": 1, "previousAnswer": <Answer>}`**(모든 문항에 적용; `by`·`count` 는 생략하면 `"가족"`·`1`) 또는 **문항별 `{"g01": {…위 덩어리…}, "g02": {…}}`**(골든 `id` 키, 없는 문항은 처음 질문으로). `reason` 은 「선택지」 또는 「선택지 · 자유 글」: 너무 일반적이에요 / 이미 해 봤어요 / 우리 상황과 달라요 / 더 자세히 알고 싶어요. `previousAnswer` 는 `AnswerSchema`(`shared/ask-schema.ts`)를 만족해야 하고 `null` 도 된다(이전 답을 불러오지 못한 경우).
 - 형식 검증은 `tools/ask-worker/inject.ts`(zod). 이 파일들은 합성·평가용이며 실제 가족 자료는 저장소 밖에 둔다.
+
+### 5-4. `concern` 칸 평가 (T-K8, 관리자)
+
+```powershell
+node tools/ask-worker/concern-eval.ts --repeat 3
+```
+
+합성 문장(`concern-fixtures.ts`)을 워커와 같은 풀기 호출(`ASK_EXPAND_MODEL`, 실패하면 다른 모델)로 진짜 모델에 물어 문장마다 맞은 횟수와 합계(놓침·헛울림·`now` 틀림·칸 없음)를 낸다. 통과 기준은 `lost` 놓침 0, 전체 정답 95% 이상이고 아니면 종료 코드 1 이다. 질문 풀기 지시문(`prompts/expand.md`)이나 풀기 모델을 바꾸면 다시 돌린다. CI 에서는 돌리지 않는다.
 
 ## 6. 리드타임 측정
 
@@ -486,7 +507,7 @@ CSS 파일이나 class 로 숨긴 표시는 알 수 없어 보이는 것으로 �
 
 ### 9-9. 답에 출처 붙이기와 배포 순서 (T-K6)
 
-흐름: `context.py`(`source_cards`: ref 마다 근거 DB 를 읽기 전용으로 조회) → `pack.ts` 의 `sources` → 찾은 자료 구역의 출처를 합침 → 검사·검토가 끝난 답에 `attachSources` → 업로드 → 서버 검증 → 화면(`11` §3-13). 근거 DB 를 못 읽거나 칸이 없으면 출처 없이 답은 그대로 만든다.
+흐름: `context.py`(`source_cards`: ref 마다 근거 DB 를 읽기 전용으로 조회) → `pack.ts` 의 `sources` → 찾은 자료 구역의 출처를 합침 → 검사·검토가 끝난 답에 `attachSources` → 업로드 → 서버 검증 → 화면(`11` §3-13). 근거 DB 를 열지 못하면 출처 없이 답은 그대로 만든다. ref 하나의 출처를 붙이지 못하면(조회 오류, 출처 줄 없음, 기관 이름 빔) 그 ref 만 「바깥 기관」 `link` 항목이 된다(`11` §3-13).
 
 배포: **앱(서버+화면)을 먼저** 올려 옛 답이 그대로 보이는지 확인한 뒤 집 PC 워커를 바꾼다(§3-1). 옛 서버는 새 칸이 든 답을 거절한다.
 되돌리기: **워커를 먼저** 되돌린다. 새 칸이 든 답이 이미 저장돼 있으면 서버의 답 스키마(`shared/ask-schema.ts`) 변경은 남긴다.

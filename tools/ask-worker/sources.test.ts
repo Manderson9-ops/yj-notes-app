@@ -50,7 +50,9 @@ describe("찾은 자료의 표시 방식", () => {
   });
 
   it("확인 받은 자료는 등급대로", () => {
-    expect(found({ confirmed: true }).mode).toBe("brief");
+    // 등급 표시가 없으면 「다」: healthychildren.org 만 요약을 보인다
+    expect(found({ confirmed: true }).mode).toBe("link");
+    expect(found({ confirmed: true, url: "https://www.healthychildren.org/x" }).mode).toBe("brief");
     expect(found({ confirmed: true, grade: "나" }).mode).toBe("excerpt");
     expect(found({ confirmed: true, grade: "다" }).mode).toBe("link");
     expect(

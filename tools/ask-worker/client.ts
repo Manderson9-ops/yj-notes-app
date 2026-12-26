@@ -22,6 +22,12 @@ import {
   type ReviseClaim,
   type ReviseFinish,
 } from "../../shared/research-schema.ts";
+import {
+  FAMILY_LOG_READ_MAX,
+  familyLogItemSchema,
+  familyLogsEnvelopeSchema,
+  type FamilyLogItem,
+} from "../../shared/family-logs.ts";
 import type { Answer } from "./answer-schema.ts";
 
 export class ApiError extends Error {
@@ -152,11 +158,14 @@ export interface ReviseClient {
 }
 
 export const APPROVED_TIMEOUT_MS = 5_000;
+export const FAMILY_LOGS_TIMEOUT_MS = 2_000;
 
 export interface AskClient {
   claim(signal?: AbortSignal): Promise<ClaimedQuestion | ClaimedTurn | null>;
   /** 최근 끝난 질문과 가족 의견(GET /api/worker/ask/history). 본문이 있으니 로그에 쓰지 않는다. */
   history(limit?: number, signal?: AbortSignal): Promise<HistoryItem[]>;
+  /** 최근 가족 기록의 고정 칸(GET /api/worker/family-logs, T-K8). 내용은 로그에 쓰지 않는다. */
+  familyLogs(signal?: AbortSignal): Promise<FamilyLogItem[]>;
   progress(id: number, status: ProgressStatus): Promise<void>;
   answer(id: number, body: AnswerUpload): Promise<void>;
   fail(id: number, code: string): Promise<void>;
@@ -254,6 +263,30 @@ export function createClient(
       const parsed = HistoryResponseSchema.safeParse(json);
       if (!parsed.success) throw new ApiError(502);
       return parsed.data.items;
+    },
+    async familyLogs(signal) {
+      const res = await call(
+        "/api/worker/family-logs",
+        "GET",
+        undefined,
+        signal,
+        FAMILY_LOGS_TIMEOUT_MS,
+      );
+      let json: unknown;
+      try {
+        const text = await res.text();
+        if (text.length > FAMILY_LOG_READ_MAX) throw new ApiError(502);
+        json = JSON.parse(text);
+      } catch {
+        throw new ApiError(502);
+      }
+      const parsed = familyLogsEnvelopeSchema.safeParse(json);
+      if (!parsed.success) throw new ApiError(502);
+      // 모양이 다른 항목은 그것만 버린다(서버가 먼저 바뀌어도 나머지는 쓴다)
+      return parsed.data.items.flatMap((raw) => {
+        const item = familyLogItemSchema.safeParse(raw);
+        return item.success ? [item.data] : [];
+      });
     },
     async progress(id, status) {
       await call(`/api/worker/ask/${id}/progress`, "POST", { status });

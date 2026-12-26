@@ -7,9 +7,13 @@ import type { Draft } from "./revise-schema.ts";
 
 const baseRef = (ref: string): string => ref.split("#")[0] ?? ref;
 
+/** 상담 안내(T-K8)가 든 줄. 고쳐 쓰면서 지우지 않는다. */
+const CARE_WORDS = /소아과|K-DST|K-SIED/;
+const CARE_TOOL_WORDS = /K-DST|K-SIED/;
+
 /**
  * 바꿀 수 있는 할 일 자리(1부터). 「일반 권고」이거나 직접 답이 아니라고 판정한 줄, 그리고 단계 틀의 빈자리.
- * 직접 답인 줄과 어느 쪽에도 없는 줄은 잠근다.
+ * 직접 답인 줄과 어느 쪽에도 없는 줄, 상담 안내가 든 줄은 잠근다.
  */
 export function openSlots(
   base: Pick<Answer, "level" | "tryNow">,
@@ -21,6 +25,7 @@ export function openSlots(
   const slots = new Set<number>();
   base.tryNow.forEach((t, i) => {
     const ref = baseRef(t.basis);
+    if (CARE_WORDS.test(`${t.action} ${t.say ?? ""}`)) return;
     if (t.basis === GENERAL_BASIS || (open.has(ref) && !locked.has(ref))) slots.add(i + 1);
   });
   const max = LEVEL_TEMPLATES[base.level]?.tryNow[1] ?? base.tryNow.length;
@@ -54,7 +59,10 @@ const LINES_MAX = 3;
 
 const addLines = (base: readonly string[], first: string[], last: string[]): string[] => {
   const front = [...new Set(first)].filter((t) => !base.includes(t));
-  const head = [...front, ...base].slice(0, LINES_MAX);
+  // 3줄이 넘쳐도 상담 안내 줄 하나는 남긴다. 하나만 잠가야 더 이른 상담을 말하는 새 줄이 늘 들어간다
+  const care = base.find((t) => CARE_TOOL_WORDS.test(t)) ?? base.find((t) => t.includes("소아과"));
+  let room = care === undefined ? LINES_MAX : LINES_MAX - 1;
+  const head = [...front, ...base].filter((t) => t === care || room-- > 0);
   return [...new Set([...head, ...last])].slice(0, LINES_MAX);
 };
 
@@ -89,6 +97,8 @@ export function mergeRevision(
       if (added) next.tryNow.push(added);
     }
   const actionRefs = new Set(used);
+  // 첫 답의 한 문장은 첫 할 일을 두고 한 말일 수 있어, 첫 할 일이 달라지면 뺀다
+  if (next.tryNow[0]?.action !== base.tryNow[0]?.action) delete next.oneLine;
 
   const passedLines = (name: "avoid" | "upIf", early: boolean): string[] =>
     draft[name].flatMap((l, i) => {

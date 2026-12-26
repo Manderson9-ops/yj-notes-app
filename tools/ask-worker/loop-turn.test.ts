@@ -102,6 +102,7 @@ function make(opts: {
   let progressN = 0;
   const reject = (e: Error | undefined) => (e ? Promise.reject(e) : Promise.resolve());
   const client: AskClient = {
+    familyLogs: () => Promise.resolve([]),
     claim() {
       rec.calls.push("claim");
       const c = claims.shift();

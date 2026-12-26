@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { FamilyLogItem } from "../../shared/family-logs.ts";
 import type { Expansion } from "./expand.ts";
 
 export const CONTEXT_PY = join(dirname(fileURLToPath(import.meta.url)), "context.py");
@@ -27,6 +28,14 @@ export interface PackResult {
   search: SearchSummary;
   /** ref 마다의 출처 칸(T-K6). 모양은 attachSources 가 확인한다. */
   sources?: Record<string, unknown> | undefined;
+  /** 집에 묻는 한 줄(T-K8). 코드가 만든다. */
+  homeAsk?: string | undefined;
+  /** 상담 안내가 필요할 때 답에 있어야 할 낱말. */
+  care?: string[] | undefined;
+  /** 후속 짧은 답에서도 care 를 요구하는가. */
+  careNow?: boolean | undefined;
+  /** 상태 정리 표를 못 쓴 까닭. */
+  stateNote?: "missing" | "broken" | "stale" | undefined;
 }
 
 /** 키워드 전수 검색 요약(결정적 검사용): 걸린 글 총 건수·날짜·낱말별 건수, 근거 DB 의 실천(INT-*) ref. */
@@ -52,6 +61,10 @@ const packSchema = z.object({
   timingMs: z.record(z.string(), z.number()),
   topics: z.array(z.string()),
   sources: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  homeAsk: z.string().optional(),
+  care: z.array(z.string()).optional(),
+  careNow: z.boolean().optional(),
+  stateNote: z.enum(["missing", "broken", "stale"]).optional(),
   search: z.object({
     total: z.number(),
     shown: z.number(),
@@ -82,6 +95,8 @@ export function buildPack(
   question: string,
   signal?: AbortSignal,
   expansion?: Expansion,
+  familyLogs?: readonly FamilyLogItem[],
+  redFlag?: boolean,
 ): Promise<PackResult> {
   const args = [CONTEXT_PY, "--data-dir", o.dataDir, "--cache-dir", o.cacheDir];
   if (o.ingestRoot) args.push("--ingest-root", o.ingestRoot);
@@ -120,7 +135,14 @@ export function buildPack(
       }
     });
     child.stdin.on("error", () => undefined);
-    child.stdin.end(JSON.stringify({ question, ...(expansion ? { expansion } : {}) }));
+    child.stdin.end(
+      JSON.stringify({
+        question,
+        ...(expansion ? { expansion } : {}),
+        ...(familyLogs ? { familyLogs } : {}),
+        ...(redFlag ? { redFlag: true } : {}),
+      }),
+    );
   });
 }
 

@@ -183,6 +183,23 @@ describe("보고 전이표(A20)", () => {
 });
 
 describe("상세의 find(A4·A5·A16)", () => {
+  it("찾기 보고(T-K4)는 첫 답의 homeAsk 를 지우지 않는다(T-K8)", async () => {
+    const id = await question(false);
+    await workerCall(h, "POST", "/api/worker/ask/claim");
+    const homeAsk = "「합성 이정표」: 알림장에는 이 모습이 안 적혀 있어요. 집에서는 어떤가요?";
+    const uploaded = await workerCall(
+      h,
+      "POST",
+      `/api/worker/ask/${String(id)}/answer`,
+      workerAnswerBody(5, { homeAsk }),
+    );
+    expect(uploaded.status).toBe(200);
+    const stored = rows(h, "SELECT answer_json FROM ask_answer");
+    for (const s of ["searching", "found"] as const) await report(body(id, s));
+    expect(rows(h, "SELECT answer_json FROM ask_answer")).toEqual(stored);
+    expect((await detail(id)).answer).toMatchObject({ answer: { homeAsk } });
+  });
+
   it("found 는 링크와 정한 글을 보이고 답은 바뀌지 않는다", async () => {
     const id = await question();
     const before = (await detail(id)).answer;
