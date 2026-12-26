@@ -55,7 +55,7 @@ function namedPlace(token: string, next: string): boolean {
 
 /** 첫 자리의 낱말로 흔히 오는 어찌씨·매김말(이름으로 보지 않는다). */
 const LEADING_WORDS = new Set(
-  `자주 매일 매번 가끔 항상 늘 계속 다시 갑자기 요즘 최근 아침 점심 저녁 밤에 낮에 혼자 같이 함께 먼저 자꾸 점점 조금 너무 많이 잘 안 못 더 덜 또 왜 꼭 잠시 한번 하루 주말 평일 새벽 오전 오후 종일 내내 좋은 많은 작은 적은 같은 싫은 낮은 높은 늦은 잦은 젖은 낮선 나오는 세우는 처음 마지막 특히 유독 거의 전혀 별로 아직 이미 벌써 금방 바로 서로 따로 모두 전부 일부 이상 이하 정도 부쩍 훨씬 가장 제일 보통 대신 직접 억지로`.split(
+  `자주 매일 매번 가끔 항상 늘 계속 다시 갑자기 요즘 최근 아침 점심 저녁 밤에 낮에 혼자 같이 함께 먼저 자꾸 점점 조금 너무 많이 잘 안 못 더 덜 또 왜 꼭 잠시 한번 하루 주말 평일 새벽 오전 오후 종일 내내 좋은 많은 작은 적은 같은 싫은 낮은 높은 늦은 잦은 느린 빠른 여린 굽은 마른 비만 통통한 젖은 낮선 나오는 세우는 처음 마지막 특히 유독 거의 전혀 별로 아직 이미 벌써 금방 바로 서로 따로 모두 전부 일부 이상 이하 정도 부쩍 훨씬 가장 제일 보통 대신 직접 억지로`.split(
     /\s+/,
   ),
 );
@@ -84,10 +84,22 @@ function mayBeSubject(token: string): boolean {
 
 /** 문구 맨 앞에 홀로 선 두세 글자 모르는 낱말(`하준 떼쓰기`). */
 function mayBeLeading(token: string, rest: number): boolean {
-  if (rest === 0 || !/^[가-힣]{2,3}$/.test(token) || knownWithJosa(token)) return false;
+  if (rest === 0 || !/^[가-힣]{2,3}$/.test(token)) return false;
+  // 「하은」처럼 앞 한 글자가 모르는 말이면 끝의 「은」을 조사로 보지 않는다
+  const nameLike =
+    /^[가-힣]은$/.test(token) &&
+    !LEADING_WORDS.has(token) &&
+    !known(token) &&
+    !known(token.slice(0, 1));
+  if (!nameLike && knownWithJosa(token)) return false;
   return !/(?:요|다|게|며|던|히|듯|기|져|해|워|려|고|면|할|될|운|한|인|른|쁜|을|를|에)$/.test(
     token,
   );
+}
+
+/** 아는 낱말 사이에 홀로 선 모르는 두 글자 낱말(`하은 식습관`, `밤에 하준 깸`). */
+function mayBeAlone(token: string, rest: number): boolean {
+  return token.length === 2 && mayBeLeading(token, rest);
 }
 
 /** 이름이나 동네로 보이는 낱말이 있는가. */
@@ -99,6 +111,7 @@ export function looksNamed(text: string): boolean {
       namedParent(t) ||
       namedPlace(t, tokens[i + 1] ?? "") ||
       mayBeSubject(t) ||
-      (i === 0 && mayBeLeading(t, tokens.length - 1)),
+      (i === 0 && mayBeLeading(t, tokens.length - 1)) ||
+      mayBeAlone(t, tokens.length - 1),
   );
 }
