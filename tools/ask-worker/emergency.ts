@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RULE_CHOKE_CONTEXT } from "../../server/ask/redflags.ts";
 
 export const EMERGENCY_FILE = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -54,6 +55,9 @@ const RULE_SECTIONS: Record<number, readonly string[]> = {
   35: ["H"],
   36: ["G"],
   37: [],
+  // 숨 신호를 가르는 표시(redflags.ts 38·39)
+  38: ["A"],
+  39: ["B"],
 };
 
 /** 맞는 처치 절이 없을 때의 일반 안내. 붙는 ref 가 없으므로 근거는 「일반 권고」다. */
@@ -63,7 +67,10 @@ const GENERAL = [
   "2. 아이 곁에서 숨 쉬는 모습과 반응을 지켜보고, 상황에 맞지 않는 처치를 지어내지 않아요.",
 ].join("\n");
 
-export const RULE_NUMBERS_WITH_SECTIONS = Object.keys(RULE_SECTIONS).map(Number);
+/** 낱말 규칙 번호만(38·39 는 절을 가르는 표시라 뺀다). */
+export const RULE_NUMBERS_WITH_SECTIONS = Object.keys(RULE_SECTIONS)
+  .map(Number)
+  .filter((n) => n < RULE_CHOKE_CONTEXT);
 
 export function sectionsForRules(rules: readonly number[]): string[] {
   const set = new Set<string>();
