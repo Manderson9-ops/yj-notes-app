@@ -13,6 +13,7 @@ import {
   registerWorkerTurnRoutes,
   turnClaimResponse,
 } from "./worker-turn";
+import { registerWorkerFamilyRoutes } from "./worker-family";
 import { registerWorkerFeedbackRoutes } from "./worker-feedback";
 import { registerWorkerFindRoutes } from "./worker-find";
 import { registerWorkerResearchRoutes } from "./worker-research";
@@ -56,6 +57,7 @@ registerWorkerFeedbackRoutes(workerRoutes);
 registerWorkerResearchRoutes(workerRoutes);
 registerWorkerFindRoutes(workerRoutes);
 registerWorkerReviseRoutes(workerRoutes);
+registerWorkerFamilyRoutes(workerRoutes);
 
 async function readJson(req: Request): Promise<unknown> {
   try {
