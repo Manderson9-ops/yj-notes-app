@@ -72,6 +72,10 @@ interface Queues {
 }
 
 const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** 시간이 아니라 조건을 기다린다(부하가 커도 하트비트 횟수가 모자라지 않게). */
+const until = async (done: () => boolean) => {
+  while (!done()) await sleepMs(2);
+};
 
 function make(opts: {
   claims: (ClaimedQuestion | ClaimedTurn | null | Error)[];
@@ -80,8 +84,8 @@ function make(opts: {
   heartbeatMs?: number;
   /** 하트비트(setInterval)의 progress 만 이 함수로 판정한다. */
   progressAlways?: (n: number) => Error | undefined;
-  /** 확정 요청(/reply·/card)이 응답하기까지 걸리는 시간. */
-  confirmDelayMs?: number;
+  /** 확정 요청(/reply·/card)은 그사이 하트비트가 이만큼 더 온 뒤에 응답한다. */
+  confirmBeats?: number;
 }): { deps: LoopDeps; rec: Rec; ac: AbortController } {
   const rec: Rec = {
     calls: [],
@@ -102,6 +106,10 @@ function make(opts: {
   };
   let progressN = 0;
   const reject = (e: Error | undefined) => (e ? Promise.reject(e) : Promise.resolve());
+  const beats = (n: number) => {
+    const from = rec.progress.length;
+    return until(() => rec.progress.length >= from + n);
+  };
   const client: AskClient = {
     familyLogs: () => Promise.resolve([]),
     claim() {
@@ -127,14 +135,14 @@ function make(opts: {
     async turnReply(id, body) {
       rec.calls.push(`turnReply:${String(id)}`);
       rec.replies.push(body);
-      await sleepMs(opts.confirmDelayMs ?? 0);
+      await beats(opts.confirmBeats ?? 0);
       await reject(q.reply.shift());
       return { cardStatus: body.cardWanted ? "pending" : "none" };
     },
     async turnCard(id, body) {
       rec.calls.push(`turnCard:${String(id)}`);
       rec.cards.push(body);
-      await sleepMs(opts.confirmDelayMs ?? 0);
+      await beats(opts.confirmBeats ?? 0);
       await reject(q.card.shift());
     },
     turnFail(id, stage, code) {
@@ -413,13 +421,10 @@ describe("카드 단계", () => {
   });
 
   it("하트비트 progress 는 claim 의 stage 로 고정된다(카드 claim 은 늘 {stage:card})", async () => {
-    const hold = async () => {
-      await sleepMs(40);
-    };
     const c = make({
       claims: [card()],
       heartbeatMs: 5,
-      turn: { card: async () => (await hold(), CARD) },
+      turn: { card: async () => (await until(() => c.rec.progress.length >= 2), CARD) },
     });
     await handleOne(c.deps, c.ac.signal);
     expect(c.rec.progress.length).toBeGreaterThanOrEqual(2);
@@ -427,7 +432,7 @@ describe("카드 단계", () => {
     const r = make({
       claims: [reply()],
       heartbeatMs: 5,
-      turn: { reply: async () => (await hold(), REPLY) },
+      turn: { reply: async () => (await until(() => r.rec.progress.length >= 2), REPLY) },
     });
     await handleOne(r.deps, r.ac.signal);
     expect(r.rec.progress.length).toBeGreaterThanOrEqual(2);
@@ -555,7 +560,7 @@ describe("업로드 응답 표(턴 행)", () => {
       claims: [reply()],
       heartbeatMs: 5,
       progressAlways: (n) => (n % 2 ? new ApiError(503) : new NetworkError()),
-      turn: { reply: async () => (await sleepMs(40), REPLY) },
+      turn: { reply: async () => (await until(() => rec.progress.length >= 3), REPLY) },
     });
     await handleOne(deps, ac.signal);
     expect(rec.replies).toHaveLength(1);
@@ -568,7 +573,7 @@ describe("업로드 응답 표(턴 행)", () => {
       claims: [reply()],
       heartbeatMs: 5,
       progressAlways: () => new ApiError(409),
-      confirmDelayMs: 40, // /reply 응답을 기다리는 동안 하트비트가 여러 번 409 를 받는다
+      confirmBeats: 2, // /reply 응답 전에 하트비트가 409 를 두 번 더 받는다
       turn: { reply: () => Promise.resolve(REPLY) },
     });
     await handleOne(deps, ac.signal);
@@ -583,7 +588,7 @@ describe("업로드 응답 표(턴 행)", () => {
       claims: [reply()],
       heartbeatMs: 5,
       progressAlways: () => new ApiError(409),
-      confirmDelayMs: 40,
+      confirmBeats: 2, // /reply 응답 전에 하트비트가 409 를 두 번 더 받는다
       errors: { reply: [new ApiError(503)] },
     });
     await handleOne(deps, ac.signal);
