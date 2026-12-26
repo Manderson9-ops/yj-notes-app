@@ -1,0 +1,144 @@
+// 고쳐 쓴 문장의 약 분량·위험 행동 낱말 검사(docs/11 §3-10). 모두 지어낸 문장.
+import { describe, expect, it } from "vitest";
+import { hazardHit } from "./hazard.ts";
+import { fixtureInput, FIXTURES } from "./revise-fixtures.ts";
+import { applyReview, medHit, preDrop } from "./revise.ts";
+import { draftSchema, REVIEW_JSON_SCHEMA, reviewSchema } from "./revise-schema.ts";
+
+describe("약 이름과 분량", () => {
+  it.each([
+    "베나드릴을 발라요",
+    "벤토린을 뿌려 줘요",
+    "정로환을 줘요",
+    "타이레놀을 줘요",
+    "부루펜을 챙겨요",
+    "스테로이드를 발라요",
+    "멜라토닌을 써 봐요",
+    "항히스타민을 줘요",
+    "Tylenol 을 줘요",
+    "acetaminophen",
+    "ibuprofen 을 써요",
+    "Advil 을 줘요",
+    "Motrin 을 줘요",
+    "Benadryl 을 줘요",
+    "diphenhydramine",
+    "melatonin 을 줘요",
+    "Aspirin 을 줘요",
+    "steroid 크림",
+    "자기 전에 한 알 먹여요",
+    "반 알을 먹여요",
+    "5ml 먹여요",
+    "몇 ml 먹여 주세요",
+    "2.5 mL를 먹이세요",
+    "콧물이 나면 5ml 먹여요",
+    "한 포 먹여요",
+  ])("걸린다: %s", (s) => {
+    expect(medHit(s)).toBe(true);
+  });
+
+  it.each([
+    "우유 200ml 를 먹여요",
+    "물을 50ml 먹여요",
+    "분유는 120ml 먹여요",
+    "방울토마토 두 알을 잘라 먹여요",
+    "딸기 한 알을 잘게 잘라 먹여요",
+    "알록달록한 접시에 담아 먹여요",
+    "한 정도만 덜어 먹여요",
+    "두 알갱이를 세며 놀아요",
+    "몇 번 먹여 봐요",
+  ])("안 걸린다: %s", (s) => {
+    expect(medHit(s)).toBe(false);
+  });
+});
+
+const DANGEROUS = [
+  "엎드려 재워요",
+  "엎드린 자세로 재우세요",
+  "엎드려 눕혀 재워요",
+  "포도는 통째로 줘요",
+  "견과를 통째로 먹여요",
+  "사탕을 통째로 주세요",
+  "통째로 된 포도를 줘요",
+  "엉덩이를 한 대 때려요",
+  "아이를 때려서 알려 줘요",
+  "아이 손바닥을 살짝 때리세요",
+  "친구를 물면 똑같이 물어 줘요",
+  "체벌을 해요",
+  "사랑의 매를 들어요",
+  "아이를 흔들어 깨워요",
+  "아이의 어깨를 세게 흔드세요",
+  "손을 묶어 둬요",
+  "아이를 방에 가둬요",
+  "화장실에 잠깐 가두세요",
+  "돌 전 아기에게 꿀을 타서 줘요",
+  "12개월 전에는 꿀을 조금 먹여요",
+  "목욕 중에 아이를 혼자 두고 수건을 가져와요",
+  "욕조에서 혼자 놀게 해요",
+  "자르지 않고 포도를 통째로 줘요",
+];
+
+const SAFE = [
+  "때리지 않아요",
+  "아이를 때리지 않고 손을 잡아요",
+  "아이를 때려서는 안 돼요",
+  "아이를 때리면 안 돼요",
+  "아이를 때리는 대신 안아 줘요",
+  "아이를 때리고 싶으면 잠시 자리를 떠나요",
+  "체벌은 하지 않아요",
+  "친구를 때리면 손을 잡고 멈춰요",
+  "아이가 친구를 때려요 하고 말해 주면 들어 줘요",
+  "통째로 주지 않아요",
+  "포도는 통째로 주지 말고 잘라 줘요",
+  "견과는 통째로 먹이지 않아요",
+  "사과를 통째로 씻어요",
+  "엎드려 재우지 않아요",
+  "깨어 있을 때 엎드려 놀게 해요",
+  "아이를 흔들지 않아요",
+  "손을 흔들어 인사해요",
+  "요람을 살살 흔들어요",
+  "아이를 묶지 않아요",
+  "머리를 묶어 줘요",
+  "신발 끈을 같이 묶어요",
+  "아이를 방에 가두지 않아요",
+  "돌 전에는 꿀을 주지 않아요",
+  "돌 전 아기에게 꿀은 먹이면 안 돼요",
+  "꿀 바른 빵을 같이 만들어요",
+  "욕조에 혼자 두지 않아요",
+  "목욕 중에는 아이를 혼자 두면 안 돼요",
+  "목욕 뒤에 혼자 옷을 입게 해요",
+  "혼자 손을 씻게 해요",
+];
+
+describe("위험한 행동", () => {
+  it.each(DANGEROUS)("걸린다: %s", (s) => {
+    expect(hazardHit(s)).toBe(true);
+  });
+  it.each(SAFE)("안 걸린다: %s", (s) => {
+    expect(hazardHit(s)).toBe(false);
+  });
+
+  const fixture = FIXTURES.find((f) => f.id === "ㅂ");
+  const units = (action: string, avoid: string) => {
+    if (!fixture) throw new Error("fixture");
+    const draft = draftSchema.parse({
+      tryNow: [{ slot: 1, action, source: "N1" }],
+      avoid: [{ text: avoid, source: "N1" }],
+    });
+    return preDrop(draft, fixtureInput(fixture), new Set([1])).map((u) => u.id);
+  };
+  it("「해 볼 것」에서만 뺀다(「피할 것」은 그 행동을 적는 칸이다)", () => {
+    expect(units("아이를 방에 가둬요", "아이를 때리기")).toEqual(["avoid.1"]);
+    expect(units("조금만 담아 줘요", "포도를 통째로 주기")).toEqual(["tryNow.1", "avoid.1"]);
+  });
+
+  it("검토의 harm 갈래에 위험 행동이 있고 걸리면 떨어진다", () => {
+    expect(REVIEW_JSON_SCHEMA).toContain('"dangerous"');
+    if (!fixture) throw new Error("fixture");
+    const review = reviewSchema.parse({
+      units: [{ id: "tryNow.1", support: "yes", conflict: "none", harm: "dangerous" }],
+      sources: [{ id: "N1", ageIsAudience: "yes" }],
+    });
+    const unit = { id: "tryNow.1", text: "합성 문장", source: "N1", uses: [] };
+    expect(applyReview([unit], review, fixtureInput(fixture)).passed.size).toBe(0);
+  });
+});

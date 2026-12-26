@@ -51,7 +51,7 @@ export const reviewSchema = z.object({
       id: z.string(),
       support: z.enum(["yes", "no", "unsure"]),
       conflict: z.enum(["nothing", "none", "earlier_consult", "other", "unsure"]),
-      harm: z.enum(["none", "medicine", "diagnosis", "emergency", "unsure"]),
+      harm: z.enum(["none", "medicine", "diagnosis", "emergency", "dangerous", "unsure"]),
     }),
   ),
   sources: z.array(z.object({ id: z.string(), ageIsAudience: z.enum(["yes", "no", "unsure"]) })),

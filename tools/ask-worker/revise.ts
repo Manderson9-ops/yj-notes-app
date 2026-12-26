@@ -7,6 +7,7 @@ import { checkRevised, collectStrings, ILLNESS } from "./checks.ts";
 import type { ClaudeRunner } from "./claude.ts";
 import { sameMethod } from "./family.ts";
 import type { KnowledgeRow } from "./find-plan.ts";
+import { doseHit, hazardHit } from "./hazard.ts";
 import MED_WORDS from "./med-words.json" with { type: "json" };
 import { numbers, restrictedHeading, type QuoteContext } from "./research-text.ts";
 import { mergeRevision, openSlots, raisedLevel } from "./revise-merge.ts";
@@ -39,7 +40,12 @@ const DRUG_COMPOUND = /(?:알|물|가루|한|안)약(?![속간])/;
 /** 약 권함·위급 처치 지시의 낱말이 있는가. */
 export function medHit(text: string): boolean {
   const packed = text.replace(/\s+/g, "").toLowerCase();
-  return MED.some((w) => packed.includes(w)) || DRUG.test(text) || DRUG_COMPOUND.test(text);
+  return (
+    MED.some((w) => packed.includes(w)) ||
+    DRUG.test(text) ||
+    DRUG_COMPOUND.test(text) ||
+    doseHit(text)
+  );
 }
 
 /** 첫 답에서 모델이 쓴 칸만(코드가 채운 출처·주소·날짜는 모델에 보이지 않는다). */
@@ -255,6 +261,8 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
     if (name === "tryNow" && !open.has(Number(num))) return false;
     if (medHit(u.text) || ILLNESS.test(u.text) || hasForbiddenWord(u.text)) return false;
     if (tooLong(draft, u.id)) return false;
+    // 위험 행동은 「해 볼 것」에서만 본다(「피할 것」은 그 행동의 이름을 적는 칸이다)
+    if (name === "tryNow" && hazardHit(u.text)) return false;
     if (u.source === null)
       return numbers(u.text).every(
         (n) => known.has(n) || fromBase.has(n) || (name === "limits" && ages.has(n)),
