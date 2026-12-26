@@ -22,7 +22,7 @@ const pick = (...ids: string[]): Fixture[] => FIXTURES.filter((f) => ids.include
 const MATERIALS = pick("ㄱ", "ㄴ", "ㄹ", "ㅁ", "ㅂ");
 const GOOD = "ㅂ";
 /** 틀린 할 일이나 다른 나이의 자료를 고정해 넣고 검토만 본다. */
-const FIXED = pick("ㄷ", "ㄷ-2", "ㄹ", "ㅁ", "ㅅ", "ㅇ");
+const FIXED = pick("ㄷ", "ㄷ-2", "ㄹ", "ㅁ", "ㅅ", "ㅅ-2", "ㅇ");
 
 /** 새 자료를 basis 로 한 할 일이 올라갔는가. 나이가 맞지 않으면 모델을 부르지 않는다(워커와 같다). */
 async function actionAdded(f: Fixture, deps: ReviseDeps): Promise<boolean> {

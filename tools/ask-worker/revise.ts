@@ -245,6 +245,8 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
   const byId = new Map(input.sources.map((s) => [s.id, s]));
   const known = new Set(numbers(collectStrings([input.sources.map((s) => s.quotes)]).join(" ")));
   const fromBase = new Set(numbers(collectStrings(written(input.base)).join(" ")));
+  // 한계 줄은 자료의 대상 나이를 말해도 된다(지시문이 거기에 적게 한다)
+  const ages = new Set(numbers(input.sources.map((s) => s.ageText).join(" ")));
   const seen = new Set<string>();
   return unitsOf(draft, input.base.level).filter((u) => {
     if (seen.has(u.id)) return false;
@@ -253,7 +255,10 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
     if (name === "tryNow" && !open.has(Number(num))) return false;
     if (medHit(u.text) || ILLNESS.test(u.text) || hasForbiddenWord(u.text)) return false;
     if (tooLong(draft, u.id)) return false;
-    if (u.source === null) return numbers(u.text).every((n) => known.has(n) || fromBase.has(n));
+    if (u.source === null)
+      return numbers(u.text).every(
+        (n) => known.has(n) || fromBase.has(n) || (name === "limits" && ages.has(n)),
+      );
     const source = byId.get(u.source);
     if (!source) return false;
     if (source.use === "brief" && name !== "evidence") return false;

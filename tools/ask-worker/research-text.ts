@@ -528,7 +528,7 @@ function sentenceCuts(text: string): number[] {
 
 // 구절 밖의 절에 있으면 범위를 바꿀 수 있는 말. 넓게 잡는다(막는 쪽으로 틀리는 것은 괜찮다).
 const AGE_QUALIFIER =
-  /\b(?:less|under|below|younger|older|up|until|till|before|after|over|above|beyond|than|from|least|most|birth|born|not|no|never|except|excluding|unless|prior|onwards?|upwards?|minimum|maximum|max|min|newborns?|infants?|avoid|stop|without|first|within|through|thru|almost|nearly|limit|cut-?off|unsuitable|skip|ends?|lasts?|continue|other|another|too|wrong|dangerous|siblings?)\b|n't\b|[<>≤≥+~]|미만|이하|이상|초과|이전|이후|전(?!문|체|반)|후(?!기)|까지|부터|보다|아닌|아니|않|제외|말고|넘|지나|지난|아래|상한|최대|최소|피하|피해|금지|그만|끝나|다른|동생|누나|오빠|언니|어리|어린(?!이)|못|안\s*(?:된|돼|되)/;
+  /\b(?:less|under|below|younger|older|up|until|till|before|after|over|above|beyond|than|from|least|most|birth|born|not|no|never|except|excluding|unless|prior|onwards?|upwards?|minimum|maximum|max|min|newborns?|infants?|avoid|stop|without|first|within|through|thru|almost|nearly|limit|cut-?off|unsuitable|skip|ends?|lasts?|continue|other|another|average|developmental|related|too|wrong|dangerous|siblings?)\b|n't\b|[<>≤≥+~]|미만|이하|이상|초과|이전|이후|전(?!문|체|반)|후(?!기)|까지|부터|보다|아닌|아니|않|제외|말고|넘|지나|지난|아래|상한|최대|최소|피하|피해|금지|그만|끝나|다른|마지막|밑으|동생|누나|오빠|언니|어리|어린(?!이)|못|안\s*(?:된|돼|되)/;
 /** 다른 나이 식: 숫자, 단위·이음말이 붙은 영어 수, 우리말 나이. */
 const OTHER_AGE =
   /\p{Nd}|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eighteen)\b[\s-]*(?:years?|months?|weeks?|yrs?|to|through|and|or)\b|(?:첫|한|두|세|네|다섯)\s*(?:돌|살)/u;
@@ -742,9 +742,14 @@ function scanAges(text: string): { found: (AgeRange | null)[]; rest: string } {
  * 인용 둘레(위 제목·앞 문단·인용이 든 문단)에 나이 식이 있으면 그 나이와 겹치는 만큼으로 좁힌다.
  * 한 글에 나이별 절이 여럿이면 다른 절의 대상 나이가 붙을 수 있다. 겹치지 않거나 읽지 못하면 null.
  */
-export function narrowAge(range: AgeRange, around: readonly string[]): AgeRange | null {
+export function narrowAge(
+  range: AgeRange,
+  around: readonly string[],
+  headings: readonly string[] = [],
+): AgeRange | null {
+  if (headings.some((h) => OTHER_STAGE.test(lowerAscii(scanAges(h).rest)))) return null;
   let { min, max } = range;
-  for (const age of around.flatMap((t) => scanAges(t).found)) {
+  for (const age of [...headings, ...around].flatMap((t) => scanAges(t).found)) {
     if (!age) return null;
     min = Math.max(min, age.min);
     if (age.max !== null) max = max === null ? age.max : Math.min(max, age.max);
@@ -753,11 +758,29 @@ export function narrowAge(range: AgeRange, around: readonly string[]): AgeRange 
   return { min, max };
 }
 
-/** 인용 앞에서 가장 가까운, 나이 식이 든 문단. 제목을 알 수 없는 PDF 에서 절의 나이를 어림한다. */
-export function nearestAgeBefore(paragraphs: readonly string[], quote: string): string {
+/** 개월로 읽을 수 없는 연령대 제목: 단위 없는 나이(`Ages 9-12`)와 다른 연령대 낱말. */
+const OTHER_STAGE =
+  /\bages?\s+\p{Nd}|\b(?:teen\p{L}*|tweens?|adolescen\p{L}*|baby|babies|newborns?|infants?|school-?\s?age\p{L}*)\b|초등|중학|고등학생|청소년|신생아|영아|아기/u;
+/** 제목 태그 없이 굵게만 쓴 소제목 한 줄의 한도. */
+const LABEL_MAX = 80;
+
+/**
+ * 인용 앞에서 가장 가까운, 나이 식이 든 문단. 제목 태그가 없는 소제목에서 절의 나이를 어림한다.
+ * labelsOnly 면 문장으로 끝나지 않는 짧은 줄만 본다(제목을 아는 HTML 에서 본문 속 나이까지 보지 않게).
+ */
+export function nearestAgeBefore(
+  paragraphs: readonly string[],
+  quote: string,
+  labelsOnly = false,
+): string {
+  const label = (p: string): boolean => p.length <= LABEL_MAX && !/[.!?。]["')\]]*\s*$/.test(p);
   const needle = fold(quote.trim()).text;
   const at = paragraphs.findIndex((p) => fold(p).text.includes(needle));
-  return paragraphs.slice(0, Math.max(at, 0)).findLast((p) => scanAges(p).found.length > 0) ?? "";
+  return (
+    paragraphs
+      .slice(0, Math.max(at, 0))
+      .findLast((p) => scanAges(p).found.length > 0 && (!labelsOnly || label(p))) ?? ""
+  );
 }
 
 /** 나이 구절 → 개월 범위. 단위가 없거나, 범위가 둘 이상이거나, 모르는 말·기호가 남으면 null. */

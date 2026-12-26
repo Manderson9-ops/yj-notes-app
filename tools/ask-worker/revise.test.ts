@@ -316,6 +316,16 @@ describe("코드 검사와 검토(A7·A9·A18)", () => {
     expect(medHit(s)).toBe(true);
   });
 
+  it("자료의 대상 나이 숫자는 한계 줄에만 쓸 수 있다", () => {
+    const line = { text: "이 자료는 2~5세 아이를 위한 글이에요", uses: ["evidence.1"] };
+    const d = draft({
+      evidence: [{ source: "N1", point: "새 음식은 하나씩 권해요" }],
+      limits: line,
+      forAsker: line,
+    });
+    expect(preDrop(d, input(), new Set([2])).map((u) => u.id)).toEqual(["evidence.1", "limits"]);
+  });
+
   it("잠긴 자리·모르는 자료·brief·숫자·안 됐던 방법·길이는 검토 전에 뺀다", () => {
     const i = input({
       failed: ["새 음식은 한 번에 하나만 올려요"],
