@@ -154,11 +154,34 @@ npm run ask-worker:uninstall
 
 **되돌리는 순서(공통)**:
 
-- 워커를 되돌리기 전에 확인 자료 수를 센다(같은 문서의 SQL).
-- 워커를 먼저 되돌린다.
-- 병합은 최신부터 거꾸로 되돌린다. 가운데 것 하나만 되돌리면 겹침(충돌)이 난다.
-- `shared/ask-schema.ts` 의 답 규격은 남긴다. 옛 규격은 `oneLine`·`sources`·`homeAsk` 가 든 저장된 답을 읽지 못해 답이 없는 것처럼 보인다.
-- 앱을 되돌리기 전에 새 주제·종류가 든 행을 먼저 센다(위 「T-K2 … 되돌릴 때」).
+**첫 길: 앱은 그대로 두고 워커만 되돌리거나 스위치를 끈다.** 앱 되돌리기는 위기 안내까지 걷어내므로 화면이나 서버가 고장일 때만 한다.
+
+- 스위치만으로 되는 것: 동시에 찾기(T-K4) `ASK_RESEARCH_PARALLEL=0`, 다시 쓰기(T-K5) `ASK_RESEARCH_REVISE=0`, 자료 찾기 전체 `ASK_RESEARCH=0`·`ASK_RESEARCH_USE=0` 과 서버 `app_setting.research_ui` 끄기. `worker.env` 를 고친 뒤 워커를 다시 시작한다.
+- 워커를 되돌리기 전에 확인 자료 수를 센다(위 SQL).
+- 워커 되돌리기: 워커를 멈추고, 집 PC 워커 복사본에서 `git switch --detach <아래 커밋>`, `npm run ask-worker:install` 순으로 한다. 다시 올릴 때는 `git switch main` 뒤 §3-1 을 따른다.
+- 카드는 쌓여 있어 어느 카드 앞으로 돌리면 그 뒤 카드의 워커 쪽도 함께 빠진다.
+
+| 카드 | 워커를 돌릴 커밋 | 워커에서 빠지는 것 | 앱에 남는 것 |
+|---|---|---|---|
+| T-K1 위기 | `f859c35` | 모델의 위기 판정·위기 답 | 낱말 위기 안내·연락처, 늘어난 위급 낱말, 저장된 위기 답 |
+| T-K2 주제 | `9171b1a` | 새 주제·종류 고르기 | 관리자 화면의 주제 이름(새 주제로 주소를 넣지 않는다) |
+| T-K3 등급 | `2560fc7` | 호스트 등급 매기기 | 서버의 정리·화면 칸 |
+| T-K4 동시에 찾기 | `7082a4d` | 동시에 찾기 | 서버 경로·화면(새 요청이 없다) |
+| T-K5 다시 쓰기 | `898f1a8` | 찾은 자료로 다시 쓰기 | 서버 경로·화면, 이미 쓴 새 판 |
+| T-K6 출처 | `8653ad8` | 새 답에 출처 붙이기 | 저장된 답의 출처 |
+| T-K8 상태 표 | `1825bff` | 상태 정리 표·`homeAsk` | 서버의 가족 기록 경로, 저장된 답 |
+| T-K10 고침 | `863edcc` | 워커의 지시문·검사 고침 | 서버의 위급·위기 낱말 고침 |
+
+**앱까지 되돌릴 때.** 먼저 워커를 되돌리고, 새 주제·종류가 든 행을 세고, 이 문서를 따로 복사해 둔다(되돌리면 이 문서도 옛 판이 된다). 새 브랜치에서 한다.
+
+1. `git log --first-parent --merges --format='%h %s' c753e93..HEAD` 로 병합을 확인하고, `git rev-parse HEAD` 값을 적어 둔다.
+2. 최신부터 하나씩 `git revert --no-edit -m 1 <병합>`. T-K10 병합부터 `863edcc` `1825bff` `8653ad8` `898f1a8` `7082a4d` `a2a689b` `2560fc7` `9171b1a` `f859c35` 까지 모두 한다. 문서만 든 병합을 건너뛰면 충돌이 난다.
+3. `git restore --source=<1에서 적은 값> -- shared/ask-schema.ts shared/crisis.ts shared/research-consts.ts migrations`. 저장된 답과 DB 에 이미 적용한 마이그레이션 때문에 남긴다.
+4. `src/components/ask/VoteBar.tsx`: `setChoice(prevChoice === undefined || prevChoice === REASK_NEW_MATERIAL ? null : prevChoice);` 를 `setChoice(REASK_CHOICES.find((c) => c === prevChoice) ?? null);` 로 바꾸고, 쓰지 않게 된 `REASK_NEW_MATERIAL` import 줄을 지운다.
+5. `tools/ask-worker/family.ts` 의 `REASK_GUIDE` 끝에 `"양육 질문으로 답 받기": "아이 양육 질문으로 보고 답해요.",` 를 더한다.
+6. `npm run ask:schema` 뒤 `npm run typecheck`, `npm run lint`, `npm run format:check`, `npx vitest run --coverage`, `npm run build`.
+
+앱을 되돌리면 위기 안내 카드와 늘어난 위급 낱말이 없어진다. 저장된 위기 답은 읽히지만 위기 연락처 카드는 보이지 않을 수 있다.
 
 **워커를 멈추는 법**: 작업을 끝내는 것(`schtasks /End /TN YJ-AskWorker`)과 node 를 끝내는 것(`taskkill /PID <pid> /T /F`)을 **둘 다** 한다. node 만 끝내면 런처가 60초 뒤 다시 띄운다. `npm run ask-worker:uninstall` 은 작업을 끝내고 지운 뒤, 잠금을 쥔(살아 있고 신호가 최근인) 워커 node 도 `taskkill /T /F` 로 끝낸다.
 
@@ -525,7 +548,7 @@ CSS 파일이나 class 로 숨긴 표시는 알 수 없어 보이는 것으로 �
 흐름: `context.py`(`source_cards`: ref 마다 근거 DB 를 읽기 전용으로 조회) → `pack.ts` 의 `sources` → 찾은 자료 구역의 출처를 합침 → 검사·검토가 끝난 답에 `attachSources` → 업로드 → 서버 검증 → 화면(`11` §3-13). 근거 DB 를 열지 못하면 출처 없이 답은 그대로 만든다. ref 하나의 출처를 붙이지 못하면(조회 오류, 출처 줄 없음, 기관 이름 빔) 그 ref 만 「바깥 기관」 `link` 항목이 된다(`11` §3-13).
 
 배포: **앱(서버+화면)을 먼저** 올려 옛 답이 그대로 보이는지 확인한 뒤 집 PC 워커를 바꾼다(§3-1). 옛 서버는 새 칸이 든 답을 거절한다.
-되돌리기: **워커를 먼저** 되돌린다. 새 칸이 든 답이 이미 저장돼 있으면 서버의 답 스키마(`shared/ask-schema.ts`) 변경은 남긴다.
+되돌리기: **워커만** 출처를 붙이기 전 판(`8653ad8`)으로 돌리면 새 답에 출처가 붙지 않고, 저장된 답의 출처는 그대로 보인다. 앱까지 되돌릴 때는 「되돌리는 순서(공통)」을 따르며, 서버의 답 스키마(`shared/ask-schema.ts`)는 남긴다.
 
 ## 10. 앱 안 자료 찾기 — 워커 쪽 (T-G2, ADR-0015)
 
