@@ -534,10 +534,14 @@ export async function runResearch(
       const whole = phrase === null ? null : parseAge(phrase);
       const range =
         whole &&
-        narrowAge(whole, [
-          ...context.flatMap((c) => [c.heading, c.prev, c.paragraph]),
-          ...(page.pdf ? source.quotes.map((q) => nearestAgeBefore(paragraphs, q)) : []),
-        ]);
+        narrowAge(
+          whole,
+          [
+            ...context.flatMap((c) => [c.prev, c.paragraph]),
+            ...source.quotes.map((q) => nearestAgeBefore(paragraphs, q, !page.pdf)),
+          ],
+          context.map((c) => c.heading),
+        );
       const ageWords =
         phrase !== null && range
           ? { ageText: phrase, ageSentence: ageSentences(phrase, title, paragraphs) }

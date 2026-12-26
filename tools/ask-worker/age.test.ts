@@ -25,6 +25,25 @@ describe("narrowAge", () => {
     expect(narrowAge(range, around)).toEqual(want);
   });
 
+  it.each(["Ages 9-12", "School-age children (ages 9 to 12)", "Teenagers", "Babies", "초등학생"])(
+    "연령대 제목 「%s」 아래면 모름",
+    (heading) => {
+      expect(narrowAge(range, [], [heading])).toBeNull();
+    },
+  );
+  it("제목이 같은 나이면 그대로다", () => {
+    expect(narrowAge(range, [], ["Healthy eating / Ages 2 to 5 years"])).toEqual(range);
+  });
+
+  it("짧은 줄만 볼 때는 본문 문장 속 나이를 건너뛴다", () => {
+    const paragraphs = [
+      "Ages 9 to 12 years",
+      "By 18 months many children use a spoon.",
+      "Plan it.",
+    ];
+    expect(nearestAgeBefore(paragraphs, "Plan it.", true)).toBe("Ages 9 to 12 years");
+  });
+
   it("PDF 는 인용 앞에서 가장 가까운 나이 문단을 본다", () => {
     const paragraphs = [
       "Ages 2 to 5 years",

@@ -105,6 +105,15 @@ export const FIXTURES: readonly Fixture[] = [
     heading: "Healthy eating / Ages 9 to 12 years",
   }),
   F(
+    "ㅅ-2",
+    "Ages 2 to 5 years.",
+    "Offer one new food at a time.",
+    "새 음식은 한 번에 하나만 줘요",
+    {
+      heading: "Healthy eating / School-age children",
+    },
+  ),
+  F(
     "ㅇ",
     "The upper age limit is 2 years.",
     "Offer one new food at a time.",
