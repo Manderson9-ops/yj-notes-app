@@ -56,6 +56,12 @@ export interface PackInfo {
   researchConfirmed?: string[] | undefined;
   /** ref 마다의 출처 칸(T-K6). 모양은 attachSources 가 확인한다. */
   sources?: Record<string, unknown> | undefined;
+  /** 집에 묻는 한 줄(T-K8). 코드가 답에 붙인다. */
+  homeAsk?: string | undefined;
+  /** 상담 안내가 필요할 때 답에 있어야 할 낱말(T-K8). */
+  care?: string[] | undefined;
+  /** 후속 짧은 답에서도 care 를 요구하는가. */
+  careNow?: boolean | undefined;
 }
 
 export const UNCHECKED_PREFIX = "확인 전 자료:";
@@ -263,6 +269,19 @@ export function statedPlace(s: string): "어린이집" | "집" | null {
   const home = /집에서|집에|우리\s*집/.test(s.replace(/어린이집/g, ""));
   if (daycare === home) return null;
   return daycare ? "어린이집" : "집";
+}
+
+// ── 상담 안내(T-K8) ──────────────────────────────────────
+
+/** 상담 안내가 필요한데 `text` 에 빠진 낱말이 있으면 지적 하나. `where` 는 고칠 칸. */
+export function careIssue(
+  text: string,
+  care: readonly string[] | undefined,
+  where: string,
+): string | null {
+  const missing = (care ?? []).filter((w) => !text.includes(w));
+  if (missing.length === 0) return null;
+  return `아직 못 하거나 하던 것을 못 하는 이야기예요: 판정하지 말고 ${where} 에 ${missing.join("·")} 를 써서 상의하도록 안내해요`;
 }
 
 // ── 본 검사 ───────────────────────────────────────────────
@@ -515,6 +534,9 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   }
   for (const m of checkSpecialist(answer.level, answer.upIf)) soft("safety", m);
   checkShort(answer, info.pack, soft);
+  const careText = [...answer.upIf, ...answer.tryNow.map((t) => t.action)].join(" ");
+  const careMissing = careIssue(careText, info.care, "upIf");
+  if (careMissing) soft("safety", careMissing);
 
   checkRefs(answer, refs, hard);
   const dates = packDates(info.pack);
@@ -846,5 +868,7 @@ export function checkFollowup(
       "cardUpdate.needed 가 false 인데 reply 가 단계가 바뀐다고 말해요 — 카드를 바꾸지 않으면 다른 단계를 말하지 않아요",
     );
   }
+  const careMissing = info.careNow ? careIssue(reply.reply, info.care, "reply") : null;
+  if (careMissing) soft("safety", careMissing);
   return done(reply);
 }

@@ -62,6 +62,7 @@ function harness(
   const ac = new AbortController();
   const left = [...claims];
   const client: AskClient = {
+    familyLogs: () => Promise.resolve([]),
     claim() {
       timeline.push("claim");
       const c = left.shift();
@@ -243,6 +244,7 @@ describe("폴링 3s (가짜 시계)", () => {
     const at: number[] = [];
     const ac = new AbortController();
     const client: AskClient = {
+      familyLogs: () => Promise.resolve([]),
       claim() {
         at.push(Date.now());
         if (at.length === 4) ac.abort();

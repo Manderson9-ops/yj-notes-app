@@ -15,6 +15,7 @@ import { buildDigest, DIGEST_FILE, writeDigest } from "./digest.ts";
 import { createHistoryCache } from "./family.ts";
 import { parseHistory, parseReask } from "./inject.ts";
 import type { HistoryItem } from "../../shared/ask-schema.ts";
+import type { FamilyLogItem } from "../../shared/family-logs.ts";
 import { hostAllowed } from "../../shared/research-hosts.ts";
 import {
   createClaudeRunner,
@@ -323,6 +324,10 @@ export function makePipelineDeps(
   researchDir?: string,
   /** 관리자 확인 자료 미러 파일(있으면 「새로 찾은 자료(관리자 확인)」를 먼저 붙인다). 평가·--dry-run 은 넘기지 않는다. */
   mirrorPath?: string,
+  /** 상태 정리 표를 못 쓸 때 까닭 코드를 남긴다. */
+  log?: Logger,
+  /** 가족 기록(T-K8). 운영 워커만 넘긴다(평가·--dry-run 은 넘기지 않는다). */
+  getFamilyLogs?: () => Promise<FamilyLogItem[]>,
 ): PipelineDeps {
   const tempDir =
     researchDir && researchDirAllowed(researchDir, pack.dataDir) ? researchDir : undefined;
@@ -374,8 +379,10 @@ export function makePipelineDeps(
       ),
     emergencyMd: loadEmergencyMd(),
     today: () => process.env.YJ_TODAY ?? new Date().toISOString().slice(0, 10),
-    buildPack: (question, signal, expansion) =>
-      buildPack(
+    buildPack: async (question, signal, expansion) => {
+      // 가져오기에 실패해도 가족 기록 없이 답한다
+      const familyLogs = await getFamilyLogs?.().catch(() => []);
+      const out = await buildPack(
         {
           pythonBin: cfg.pythonBin,
           dataDir: pack.dataDir,
@@ -387,7 +394,11 @@ export function makePipelineDeps(
         question,
         signal,
         expansion,
-      ),
+        familyLogs,
+      );
+      if (out.stateNote) log?.("state_unavailable", { code: out.stateNote });
+      return out;
+    },
     systemPromptFile: SYSTEM_PROMPT_FILE,
     reviewPromptFile: REVIEW_PROMPT_FILE,
     answerSchemaJson: cliSchemaJson(readFileSync(ANSWER_SCHEMA_FILE, "utf8")),
@@ -433,6 +444,7 @@ async function dryRun(args: string[]): Promise<number> {
   const cfgFile = opt(args, "--config");
   const cfg = loadConfig({ requireToken: false, ...(cfgFile ? { file: cfgFile } : {}) });
   process.env.YJ_TODAY = "2020-03-06"; // 합성 픽스처 날짜에 맞춘다(월령 계산)
+  delete process.env.YJ_STATE_FILE; // 합성 시험이 실제 상태 정리 표를 읽지 않게
   const fx = makeFixture(cfg.pythonBin);
   const cacheDir = join(fx.root, "cache");
   // 시험용 주입: --history <json>(가족 결과) / --reask <json>(다시 답변). 합성 자료만 쓴다.
@@ -514,6 +526,7 @@ export async function main(args: string[]): Promise<number> {
     const client = createClient({ origin: cfg.origin, token: cfg.token });
     // 가족 의견은 claim 직후 받아 60초 캐시한다. 가져오기에 실패해도 가족 결과 없이 답한다.
     const history = createHistoryCache(() => client.history(60));
+    const familyLogs = createHistoryCache(() => client.familyLogs());
     // 관리자 확인 자료 미러(ASK_RESEARCH=1 일 때만). 저장소·DATA_DIR 안이면 쓰지 않는다.
     const mirrorFile = join(home, MIRROR_FILE);
     const mirrorPath =
@@ -526,6 +539,8 @@ export async function main(args: string[]): Promise<number> {
       () => history.get(),
       cfg.researchUse ? join(home, RESEARCH_DIR) : undefined,
       mirrorPath,
+      log,
+      () => familyLogs.get(),
     );
     // --once 는 한 건만 처리하고 끝나므로 조사하지 않는다
     const research = flag(args, "--once")

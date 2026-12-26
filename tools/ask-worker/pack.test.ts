@@ -10,6 +10,8 @@ import { buildPack } from "./pack.ts";
 import { makePipelineDeps } from "./worker.ts";
 
 const spawned = vi.hoisted(() => [] as NodeJS.ProcessEnv[]);
+const sent = vi.hoisted(() => [] as string[]);
+const reply = vi.hoisted((): { extra: Record<string, unknown> } => ({ extra: {} }));
 
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
@@ -20,6 +22,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
       stdout: new PassThrough(),
       kill: () => true,
     });
+    child.stdin.on("data", (b: Buffer) => sent.push(b.toString("utf8")));
     setImmediate(() => {
       child.stdout.write(
         JSON.stringify({
@@ -31,6 +34,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
           timingMs: {},
           topics: [],
           search: { total: 0, shown: 0, dates: [], keywords: {}, ints: [] },
+          ...reply.extra,
         }),
       );
       setImmediate(() => child.emit("close", 0));
@@ -49,6 +53,8 @@ afterAll(() => {
 });
 beforeEach(() => {
   spawned.length = 0;
+  sent.length = 0;
+  reply.extra = {};
 });
 
 const OPTS = { pythonBin: "python", dataDir: join(home, "data"), cacheDir: join(home, "cache") };
@@ -77,5 +83,55 @@ describe("태어난 주수 전달", () => {
     }
     expect(spawned[0]?.YJ_GESTATION_WEEKS).toBe("32");
     expect(spawned[1]).not.toHaveProperty("YJ_GESTATION_WEEKS");
+  });
+});
+
+describe("상태 정리 표와 가족 기록(T-K8)", () => {
+  const logs = [{ type: "cry" as const, on: "2020-03-05", values: { minutes: 5 } }];
+
+  it("가족 기록은 stdin 으로만 넘기고, context.py 가 낸 칸을 돌려준다", async () => {
+    reply.extra = { homeAsk: "합성 되묻는 말", care: ["소아과"], careNow: true };
+    const out = await buildPack(OPTS, "합성 질문", undefined, undefined, logs);
+    expect(JSON.parse(sent.join(""))).toEqual({ question: "합성 질문", familyLogs: logs });
+    expect(out).toMatchObject(reply.extra);
+    sent.length = 0;
+    await buildPack(OPTS, "합성 질문");
+    expect(JSON.parse(sent.join(""))).toEqual({ question: "합성 질문" });
+  });
+
+  it("A16: 표를 못 쓰면 까닭 코드만 로그에 남긴다", async () => {
+    const lines: [string, unknown][] = [];
+    const log = (event: string, fields?: unknown) => {
+      lines.push([event, fields]);
+    };
+    const deps = makePipelineDeps(config(""), OPTS, undefined, undefined, undefined, log, () =>
+      Promise.resolve(logs),
+    );
+    for (const stateNote of ["missing", "broken", "stale"]) {
+      reply.extra = { stateNote };
+      await deps.buildPack("합성 질문");
+    }
+    reply.extra = {};
+    await deps.buildPack("합성 질문");
+    expect(lines).toEqual(
+      ["missing", "broken", "stale"].map((code) => ["state_unavailable", { code }]),
+    );
+    expect(JSON.parse(sent[0] ?? "")).toMatchObject({ familyLogs: logs });
+  });
+
+  it("A16: 가족 기록 가져오기가 실패해도 답 재료를 만든다. 넘기지 않으면 칸이 없다", async () => {
+    const failing = makePipelineDeps(
+      config(""),
+      OPTS,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => Promise.reject(new Error("x")),
+    );
+    await expect(failing.buildPack("합성 질문")).resolves.toMatchObject({ runId: "r" });
+    sent.length = 0;
+    await makePipelineDeps(config(""), OPTS).buildPack("합성 질문");
+    expect(JSON.parse(sent.join(""))).not.toHaveProperty("familyLogs");
   });
 });

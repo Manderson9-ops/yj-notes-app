@@ -413,18 +413,18 @@ export function reaskInfo(r: ClaimReask | undefined): ReaskInfo | undefined {
 
 // ── 기록 가져오기 캐시 ────────────────────────────────────
 
-export interface HistoryCache {
-  get(force?: boolean): Promise<HistoryItem[]>;
+export interface HistoryCache<T = HistoryItem> {
+  get(force?: boolean): Promise<T[]>;
 }
 
 /** 60초 캐시. 가져오기 실패는 던지지 않고 이전 값(없으면 빈 목록)을 쓴다 — 가족 결과 없이도 답은 계속 만든다. */
-export function createHistoryCache(
-  fetchHistory: () => Promise<HistoryItem[]>,
+export function createHistoryCache<T = HistoryItem>(
+  fetchHistory: () => Promise<T[]>,
   ttlMs = 60_000,
   now: () => number = Date.now,
-): HistoryCache {
+): HistoryCache<T> {
   let at = Number.NEGATIVE_INFINITY;
-  let items: HistoryItem[] = [];
+  let items: T[] = [];
   return {
     async get(force = false) {
       if (!force && now() - at < ttlMs) return items;
