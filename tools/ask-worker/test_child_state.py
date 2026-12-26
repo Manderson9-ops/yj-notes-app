@@ -466,6 +466,10 @@ def test_unreadable_concern_is_ignored(kenv, raw):
         "가위질을 안 하려고 해요",
         "하던 말을 안 해요",
         "말을 잃었어요",
+        "예전엔 잘 걸었는데 이제 못 걸어요",
+        "하던 말을 갑자기 하지 않아요",
+        "예전엔 하던 말을 이제 하지 않아요",
+        "하던 말이 줄었어요",
     ],
 )
 def test_without_concern_only_a_conditional_line(kenv, question):
