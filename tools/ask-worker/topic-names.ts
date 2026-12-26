@@ -5,19 +5,22 @@ import { ORDINARY_WORDS } from "./topic-words.ts";
 const COMPOUND_TAIL =
   /(?:놀이|아이|어린이|쟁이|없이|같이|받이|걸이|잡이|살이|박이|깎이|갈이|풀이|막이|맞이|붙이|먹이|떼이)$/;
 
-/** 「책임감」「호기심」「섭취량」처럼 이름 끝에 거의 오지 않는 음절. */
-const ABSTRACT_TAIL = /(?:감|심|욕|증|력|량|질|함|움|음|림)$/;
+/** 「책임감」「호기심」「승부욕」처럼 이름 끝에 거의 오지 않는 음절. */
+const ABSTRACT_TAIL = /(?:감|심|욕|증|력|질|함|움|음|림)$/;
 
-/** 「신체활동」「반복행동」「시청시간」처럼 앞말이 무엇이든 이름·동네가 아닌 끝 낱말. */
+/** 「신체활동」「반복행동」「시청시간」처럼 앞말도 아는 낱말일 때만 보통 낱말로 보는 끝 낱말. */
 const WORD_TAIL = /(?:활동|행동|운동|시간|습관|표현|투정|근육|기복)$/;
 
 function known(word: string): boolean {
-  if (word === "" || ORDINARY_WORDS.has(word) || COMPOUND_TAIL.test(word) || WORD_TAIL.test(word))
-    return true;
+  if (word === "" || ORDINARY_WORDS.has(word) || COMPOUND_TAIL.test(word)) return true;
+  const tail = WORD_TAIL.exec(word);
+  if (tail && known(word.slice(0, tail.index))) return true;
   if (word.endsWith("들") && known(word.slice(0, -1))) return true;
   // 아는 낱말 둘을 붙인 말(`저녁밥`·`낮잠시간`). 뒤가 한 글자면 앞은 두 글자 이상이어야 한다
   for (let i = 2; i < word.length; i++)
-    if (ORDINARY_WORDS.has(word.slice(0, i)) && ORDINARY_WORDS.has(word.slice(i))) return true;
+    // 뒤가 「이」 하나면 합친 말이 아니다(「인정이」는 이름일 수 있다)
+    if (ORDINARY_WORDS.has(word.slice(0, i)) && word.slice(i) !== "이")
+      if (ORDINARY_WORDS.has(word.slice(i))) return true;
   return false;
 }
 
@@ -27,7 +30,9 @@ function namedSubject(token: string): boolean {
   const stem = m?.[1] ?? "";
   // 이름 뒤의 「이」는 받침 있는 이름에만 붙는다(「사이」「차이」는 이 꼴이 아니다)
   if (!m || (stem.charCodeAt(stem.length - 1) - 0xac00) % 28 === 0) return false;
-  if (known(token) || known(token.replace(/(?:가|는|를|랑)$/, ""))) return false;
+  // 「인정이가」「기린이는」: 보통 낱말에는 「이가·이는·이를」이 겹쳐 붙지 않으므로 「…이」까지가 낱말이어야 한다
+  if (/이[가는를]$/.test(token)) return !known(token) && !known(token.slice(0, -1));
+  if (known(token) || known(token.replace(/랑$/, ""))) return false;
   return !known(stem) && !ABSTRACT_TAIL.test(stem);
 }
 

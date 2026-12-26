@@ -233,7 +233,6 @@ Never too early to read
 언어 발달을 돕는 놀이
 만 3~5세 발달
 유아기 식생활 지침
-유아와 초등 저학년
 영유아 건강검진
 어린이 안전사고 예방
 가정에서 이렇게 도와주세요
@@ -282,5 +281,45 @@ describe("흔한 제목", () => {
   });
   it("다른 연령대·대상·금지 목록 제목은 막는다", () => {
     expect(OTHERS.filter((h) => !blocked(h))).toEqual([]);
+  });
+});
+
+describe("재확인에서 나온 제목", () => {
+  const blocked = (h: string): boolean =>
+    restrictedHeading(h) || narrowAge({ min: 0, max: 72 }, [], [h]) === null;
+  it.each([
+    "Teens who babysit toddlers",
+    "유아기를 지난 학령기 아동",
+    "초등학교 입학 후 1년",
+    "유아와 초등 저학년",
+    "School-age children and preschoolers",
+    "청소년과 영유아 부모",
+    "Toddlers and teenagers",
+    "Avoid these foods",
+    "Do not give your child",
+    "Avoid giving whole grapes",
+    "Never leave your child alone",
+    "Don't shake your baby",
+    "Do not offer these",
+    "Avoid feeding honey",
+  ])("막는다: %s", (h) => {
+    expect(blocked(h)).toBe(true);
+  });
+  it.each([
+    "Avoid power struggles",
+    "Preschoolers and kindergartners",
+    "Getting ready for kindergarten",
+    "Youth sports",
+    "초등학교 입학 준비",
+    "유치원 입학 준비",
+    "Don't skip breakfast: family meals",
+    "Never too early to read",
+    "Offer a variety of foods",
+    "Giving choices to toddlers",
+    "유아기 식생활 지침",
+    "강요하지 않는 식사 지도",
+    "Preventing picky eating",
+  ])("막지 않는다: %s", (h) => {
+    expect(blocked(h)).toBe(false);
   });
 });

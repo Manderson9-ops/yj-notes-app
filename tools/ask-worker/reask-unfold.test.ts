@@ -75,41 +75,44 @@ describe("두 단계의 풀기 입력", () => {
 });
 
 describe("권장 단계 계산", () => {
-  const severity = {
-    frequency: "자주",
-    duration: "몇 달",
-    impact: "잠을 못 자요",
-    aggression: "친구를 때려요",
-  };
-  const prompt = async (body: string, turns: ReturnType<typeof turn>[]) => {
-    let seen: ClaudeRequest | undefined;
+  const FIRST = "하루 서너 번 울음이 터지고 밤잠도 설쳐요";
+  const level = async (turns: ReturnType<typeof turn>[]) => {
+    let seen = "";
     const deps = {
       buildPack: () => Promise.resolve(PACK),
       expand: () =>
         Promise.resolve({
-          expansion: { domains: ["language"], topic: "말", ...severity } as unknown as Expansion,
+          expansion: {
+            domains: ["emotion"],
+            topic: "울음",
+            frequency: "하루 서너 번",
+            duration: null,
+            impact: "밤잠을 설쳐요",
+            aggression: null,
+          } as unknown as Expansion,
           model: "none",
           ok: true,
         }),
       runClaude: (req: ClaudeRequest) => {
-        seen = req;
+        seen = req.prompt;
         return Promise.reject(new Error("여기까지"));
       },
       systemPromptFile: "sys.md",
       reviewPromptFile: "rev.md",
       answerSchemaJson: "{}",
     } as unknown as PipelineDeps;
-    await expect(answerQuestion(deps, cardQuestion(claim(body, turns)))).rejects.toThrow(
-      "여기까지",
-    );
-    return seen?.prompt ?? "";
+    const base = claim("", turns);
+    const c = {
+      ...base,
+      thread: { ...base.thread, question: { ...base.thread.question, body: FIRST } },
+    };
+    await expect(answerQuestion(deps, cardQuestion(c))).rejects.toThrow("여기까지");
+    return Number(/권장 단계\(사전 계산\): (\d+)/.exec(seen)?.[1]);
   };
-  const suggested = (level: number) => `권장 단계(사전 계산): ${String(level)}`;
 
-  it("앞 대화를 섞어 푼 빈도·영향·공격성은 쓰지 않는다", async () => {
-    const mixed = await prompt("", [turn("집에서도 안 보여요")]);
-    const alone = await prompt("", []);
-    expect(alone).toContain(suggested(6));
-    expect(mixed).toContain(suggested(2));
+  it("앞 턴을 섞어 풀어도 권장 단계가 앞 턴이 없는 때보다 낮아지지 않는다", async () => {
+    const alone = await level([]);
+    expect(alone).toBe(4);
+    expect(await level([turn("간식은 잘 먹어요")])).toBeGreaterThanOrEqual(alone);
   });
 });
