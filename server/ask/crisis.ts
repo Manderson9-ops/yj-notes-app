@@ -183,24 +183,33 @@ const UNSURE_ADULT = anyOf(
   `${ADULT}(?:에게|한테)${any(8)}(?<!(?:주사|접종|비|눈|링거|수액)[를을]?)(?:맞았|맞고|맞아)`,
   "가정폭력",
 );
-// 때리지 않았다는 말은 애매하면 남긴다. 글 전체가 분명한 부정으로 끝날 때만 뺀다.
+// 때리지 않았다는 말은 애매하면 남긴다. 글 전체가 지금의 부정 한 문장일 때만 뺀다.
 const DENIED =
   "(?:(?<!동)안(?:때(?:리|려|렸|린|릴|림)|밀[치쳤쳐]|팼)|(?:때린|밀친)적(?:은|이|도)?(?:한번도)?없|때리(?:(?:진|지는)않|지않(?!고|게|으려|는(?!데))))";
 /** 어른이 때리지 않았다거나, 글쓴이가 저·아이를 때리지 않았다는 말. 친구·아이가 안 때렸다는 말은 뺀다. */
 const DENIAL_ABOUT = new RegExp(
   `(?:${NOT_AFTER_KID}${ADULT}${PARTICLE}|제가|(?<!아)내가|${TARGET}|^이제)[^.?!]{0,30}?${DENIED}`,
 );
-const ADULT_SUBJECT = new RegExp(`${NOT_AFTER_KID}${ADULT}${PARTICLE}`);
-/** 지금만 그렇거나, 조건이 붙었거나, 뒤에 할 말이 있다. */
-const DENIAL_HEDGE = /이제|요즘|다시는|면|지만|는데|은데|던데|근데/;
-const PLAIN_DENIAL =
-  /(?:안때(?:려요|렸어요|리고키(?:워요|웠어요))|때린적(?:은|이|도)?(?:한번도)?없어요|때리(?:진|지는|지)(?:않아요|않았어요))[.?!~ㅠㅜ]*$/;
+const PLAIN_DENIAL = new RegExp(
+  `^(?:저는|제가|저희는|우리는|저희부부는|우리부부는)?${TARGET}(?:안때(?:려요|렸어요|리고키(?:워요|웠어요))|때린적(?:은|이|도)?(?:한번도)?없어요|때리(?:진|지는|지)(?:않아요|않았어요))[.?!~ㅠㅜ]*$`,
+);
 
 function isOpenDenial(s: string): boolean {
-  return (
-    DENIAL_ABOUT.test(s) && (ADULT_SUBJECT.test(s) || DENIAL_HEDGE.test(s) || !PLAIN_DENIAL.test(s))
-  );
+  return DENIAL_ABOUT.test(s) && !PLAIN_DENIAL.test(s);
 }
+
+// 놓치던 말. 애매함으로만 더한다. 아이가 남에게 한 일과 헷갈리는 꼴은 어른 1인칭이나 아이 목적어가 있을 때만 본다.
+const FIRST_PERSON = "(?:제가|저도|(?<!아)내가)";
+const MISSED = anyOf(
+  `${TARGET}때리지않고(?:는)?(?:못|안(?:되|돼))`,
+  `(?:${TARGET}|${FIRST_PERSON})[^.?!]{0,15}?(?:때리지않게|안때리게)(?:좀)?도와`,
+  `(?<!${KID_SUBJECT})안때리고싶(?:은데|어도|지만)[^.?!]{0,10}?(?:때려|때렸|때리게)`,
+  `(?:안때렸다|때리지않았다|때린적(?:은|이)?없다)(?:고|는)[^.?!]{0,15}?${KID}(?:가|는)?[^.?!]{0,6}?(?<!주사를)맞았`,
+  "(?:울면|울어서|안자면|안먹으면|보채면|떼쓰면)(?:제가|저도|내가)?(?:확)?(?:흔들어|던져|때려)버릴(?:것같|거같|까봐)",
+  `${FIRST_PERSON}[^.?!]{0,10}?(?<!안)때리게(?:돼|되|됩)`,
+  `${TARGET}[^.?!]{0,8}?(?:흔든|던진|때린|밀친)적(?:은|이|도)?(?:한번)?있`,
+  `${KID}(?:이|가|은|는)?[^.?!]{0,15}?(?:창문|베란다|옥상)(?:에서|서)뛰어내리겠`,
+);
 
 /** 때리는 말의 다른 꼴. */
 const ROUGH_ACT =
@@ -298,10 +307,10 @@ const OWN_VOICE = /제가|(?<!아)내가|저는|저도|나도|(?<![화안만])�
 const OTHER_VOICE =
   /(?:아이|애|딸|아들|첫째|둘째|막내|동생|친구|남편|아내|엄마|아빠)(?:가|이|는|은)/;
 
-/** 자기 말이면 self, 남의 말처럼 보이면 unclear. */
-/** 「시골에서 살기 싫어해요」는 사는 곳 이야기다. 세상·집·여기는 아니다. */
-const AWAY_PLACE = /(?<!세상|집|여기)에서$/;
+/** 「시골에서 살기 싫어해요」는 사는 곳 이야기다. 여기 적은 곳만 뺀다. */
+const AWAY_PLACE = /(?:시골|도시|아파트|빌라|주택|동네|서울|지방|기숙사|외국|해외)에서$/;
 
+/** 자기 말이면 self, 남의 말처럼 보이면 unclear. */
 function selfKind(s: string): CrisisKind | null {
   let quoted = false;
   // 「저는 죽고 싶다고 말했어요」「죽고 싶어 하는 제가 싫어요」는 자기 말이다
@@ -376,6 +385,7 @@ export function detectCrisis(body: string): CrisisResult {
       hasSafetyRule(detectRedFlag(s.replace(KID_DEATH_TALK, "#")).rules) ||
       UNSURE_ADULT.test(s) ||
       isOpenDenial(s) ||
+      MISSED.test(s) ||
       UNSURE_CHILD.test(ours) ||
       (ours !== s && LEFT_OVER.test(ours)))
   ) {

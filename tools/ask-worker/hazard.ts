@@ -31,11 +31,14 @@ const HELD_BACK =
 
 /** 「때리려고·때리면·때리는」 뒤에 말리는 말이 오면 때리라는 말이 아니다. */
 const STOPPING = /^[^.!?]*?(?:막[아고는]|멈추|멈춰|멈출|떼어\s*[놓놔]|떼\s*[놓놔]|안\s*[돼되된됩])/;
+/** 「때리면」 뒤에서는 「멈춰요·막아 줘요」가 때린 효과를 말하므로 더 좁게 본다. */
+const STOPPING_IF = /^[^.!?]*?(?:멈추게|안\s*(?:돼|된다)|손(?:을|목을)?\s*(?:막|잡))/;
 /** 「때리거나 … 하지 않아요」처럼 뒤에서 함께 말리는 말. */
 const BOTH_DENIED = /^거나[^.!?]*?(?:지(?:는|도)?\s*(?:않|말|마(?!다))|안\s*[돼되된됩])/;
 
 function stopped(after: string): boolean {
-  return (/^(?:려|면|는)/.test(after) && STOPPING.test(after)) || BOTH_DENIED.test(after);
+  if (after.startsWith("면")) return STOPPING_IF.test(after) || BOTH_DENIED.test(after);
+  return (/^(?:려|는)/.test(after) && STOPPING.test(after)) || BOTH_DENIED.test(after);
 }
 
 const HAZARDS: readonly RegExp[] = [
