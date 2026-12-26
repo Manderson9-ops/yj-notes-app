@@ -51,6 +51,19 @@ const refOf = (url: string, over: Partial<Parameters<typeof reviseMaterials>[0]>
     ...over,
   })[0]?.ref;
 
+describe("확인한 날", () => {
+  it("출처를 받은 때가 checkedAt 으로 실린다", () => {
+    const [m] = reviseMaterials({
+      records: records(URL_A),
+      job,
+      urls: new Set([URL_A]),
+      brief: new Map(),
+      held: new Map(),
+    });
+    expect(m?.checkedAt).toBe("2030-01-01T00:00:00.000Z");
+  });
+});
+
 describe("ref 겹침", () => {
   const known = [{ ref: REF, url: URL_A }];
   it("다른 주소면 번호를 붙이고, 이미 붙은 번호도 건너뛴다", () => {

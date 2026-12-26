@@ -733,4 +733,43 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
     decide("discarded");
     expect(await shown(id)).toEqual(source("sealed"));
   });
+
+  const upload = async (
+    sources: NonNullable<Parameters<typeof workerAnswerBody>[1]>["sources"],
+  ): Promise<number> => {
+    const id = await ask();
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const body = workerAnswerBody(5, { sources });
+    const res = await workerCall(h, "POST", `/api/worker/ask/${String(id)}/answer`, body);
+    expect(res.status).toBe(200);
+    await report(id);
+    return id;
+  };
+  const allShown = async (id: number) => {
+    const res = await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`);
+    return (await res.json<{ answer: { answer: { sources: unknown[] } } }>()).answer.answer.sources;
+  };
+
+  it("같은 주소의 정식 DB 항목과 찾은 자료가 함께 있으면 버릴 때 찾은 자료만 숨긴다", async () => {
+    const sealed = source("sealed");
+    const id = await upload([sealed, { ...source("unconfirmed"), ref: "E-SYN-2" }]);
+    decide("discarded");
+    expect(await allShown(id)).toEqual([
+      sealed,
+      { ref: "E-SYN-2", mode: "link", status: "unconfirmed", org: "관리자가 뺀 자료" },
+    ]);
+  });
+
+  it("확인됨으로 올라온 자료도 지금 확인이 없으면 링크만 남는다", async () => {
+    const id = await upload([
+      {
+        ...source("unconfirmed"),
+        mode: "full",
+        status: "confirmed",
+        quote: "합성 인용 문장이에요.",
+        quoteLang: "ko",
+      },
+    ]);
+    expect(await allShown(id)).toEqual([source("unconfirmed")]);
+  });
 });
