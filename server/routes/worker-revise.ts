@@ -2,6 +2,7 @@
 // 질문·답·자료 글·주소는 로그·오류에 쓰지 않는다. 워커를 믿지 않고 고친 답을 다시 검사한다.
 import type { Context, Hono } from "hono";
 import type { AppEnv } from "../app";
+import { crisisClosed } from "../ask/closed";
 import { activeTurnSql, collectStrings, LEASE_MS, parseCard, WORKER_ACTIVE } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { discardedAmong, discardedUrls } from "../research/discarded";
@@ -38,14 +39,19 @@ const crisisIn = (column: string) =>
 const answerHasCrisis = (column: string) =>
   `json_type(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, '$.crisis') IS NOT NULL`;
 
-/** 고쳐 쓸 수 없게 된 건(삭제·위급 잠금·부모 위기·지금 답 10단계). 첫 답이 아직 없는 건은 뒤의 두 조건에 안 걸린다. */
+/**
+ * 고쳐 쓸 수 없게 된 건(삭제·위급 잠금·부모 위기·지금 답 10단계). 첫 답이 아직 없는 건은 뒤의 조건에 안 걸린다.
+ * 턴 글의 위기 낱말은 SQL 로 볼 수 없어 `crisisClosed` 가 함께 본다(집을 때·진행 보고·올릴 때).
+ */
 const gone = (r: string) => `(
   NOT EXISTS (SELECT 1 FROM ask_question q WHERE q.id = ${r}.question_id
     AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0)
   OR EXISTS (SELECT 1 FROM ask_answer a WHERE a.question_id = ${r}.question_id
     AND (a.level >= 10 OR ${answerHasCrisis("a.answer_json")}))
   OR EXISTS (SELECT 1 FROM ask_turn t WHERE t.id = ${r}.turn_id
-    AND (t.deleted_at IS NOT NULL OR t.red_flag = 1 OR ${crisisIn("t.reply_json")})))`;
+    AND (t.deleted_at IS NOT NULL OR t.red_flag = 1))
+  OR EXISTS (SELECT 1 FROM ask_turn t WHERE t.question_id = ${r}.question_id
+    AND t.deleted_at IS NULL AND ${crisisIn("t.reply_json")}))`;
 
 /** 같은 시도의 리스가 살아 있는 작업 중 행(?1 id, ?2 시도, ?3 지금). */
 const mine = (r: string) =>
@@ -60,7 +66,16 @@ const REVISE_COND = `${mine("ask_revise")} AND ask_revise.version IS NULL
   AND EXISTS (SELECT 1 FROM ask_question q WHERE q.id = ask_revise.question_id AND q.status = 'done')
   AND EXISTS (SELECT 1 FROM ask_answer a WHERE a.question_id = ask_revise.question_id AND a.level <= 9)
   AND NOT EXISTS (SELECT 1 FROM ask_turn bt WHERE bt.question_id = ask_revise.question_id
-    AND bt.deleted_at IS NULL AND (bt.status IN ${WORKER_ACTIVE} OR bt.card_status = 'pending'))`;
+    AND bt.deleted_at IS NULL AND (bt.status IN ${WORKER_ACTIVE} OR bt.card_status = 'pending'))
+  AND NOT EXISTS (SELECT 1 FROM ask_turn nt WHERE nt.question_id = ask_revise.question_id AND nt.id > ?4)`;
+
+const lastTurnId = async (db: D1Database, questionId: number): Promise<number> => {
+  const row = await db
+    .prepare("SELECT COALESCE(MAX(id), 0) AS id FROM ask_turn WHERE question_id = ?1")
+    .bind(questionId)
+    .first<{ id: number }>();
+  return row?.id ?? 0;
+};
 
 /** 이번 batch 의 ① 이 남긴 표시. */
 const MARKED = `EXISTS (SELECT 1 FROM ask_revise m WHERE m.id = ?1 AND m.status = 'working'
@@ -233,6 +248,10 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
     ]);
     const row = results[2]?.results[0] as Row | undefined;
     if (!row) return new Response(null, { status: 204 });
+    if (await crisisClosed(db, row.question_id)) {
+      await closeRow(db, row.id, now);
+      return new Response(null, { status: 204 });
+    }
     const q = await db
       .prepare(
         `SELECT q.body, q.asked_by, a.answer_json,
@@ -265,6 +284,10 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
     const parsed = ReviseProgressSchema.safeParse(await body(c));
     if (id === null || !parsed.success) return invalid();
     const nowMs = c.get("deps").now();
+    const target = await c.env.DB.prepare("SELECT question_id FROM ask_revise WHERE id = ?1")
+      .bind(id)
+      .first<{ question_id: number }>();
+    if (target && (await crisisClosed(c.env.DB, target.question_id))) return conflict("closed");
     const res = await c.env.DB.prepare(
       `UPDATE ask_revise SET lease_until = ?4, updated_at = ?3 WHERE ${mine("ask_revise")}`,
     )
@@ -290,7 +313,9 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
       .bind(id, attempts, now)
       .first<{ question_id: number; closed: number; answer_json: string | null }>();
     if (!row) return conflict("stale");
-    if (row.closed === 1) {
+    // 닫힘 검사보다 먼저 센다: 검사 뒤에 낀 턴은 ① 이 막는다
+    const lastTurn = await lastTurnId(db, row.question_id);
+    if (row.closed === 1 || (await crisisClosed(db, row.question_id))) {
       await closeRow(db, id, now);
       return conflict("closed");
     }
@@ -351,7 +376,7 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
         .prepare(
           `UPDATE ask_revise SET version = base_version + 1, updated_at = ?3 WHERE ${REVISE_COND}`,
         )
-        .bind(...args),
+        .bind(...args, lastTurn),
       // ② 지금 답을 이력으로
       db
         .prepare(

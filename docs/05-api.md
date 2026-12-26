@@ -102,7 +102,7 @@
 - `GET /ask/:id` 에 `crisis: CrisisKind[] | null` 과 `crisisOnly: boolean` 을 더한다. 지금 답이 있으면 `answer.crisis ?? null`, 없으면(기다리는 중·실패·못 읽음) 질문 글의 낱말 판정. 답이 있는데 `answer.crisis` 가 없고 질문 글의 판정이 `unclear` 뿐이면 `["unclear"]`(저장하지 않고 읽을 때 계산). `turns[].crisis` 도 같다(짧은 답이 있으면 `reply.crisis`, 그것이 없고 후속 글이 `unclear` 뿐이면 `["unclear"]`, 짧은 답이 없으면 후속 글의 판정). `crisisOnly` 는 첫 종류가 `unclear` 가 아니고 질문·위급 턴에서 걸린 위급 규칙이 17·18뿐일 때 참이다.
 - `kind="crisis"` 답의 `level` 은 목록·상세·이력에서 숨긴다(`not_behavior` 와 같다).
 - 뚜렷한 위기 종류(`shaken`·`violence`·`self`·`harm`)가 걸린 글(질문·후속·다시 답변 자유 글)은 위급이 아니어도 레이트리밋을 받지 않는다. `unclear` 만 걸린 글은 보통 한도를 받는다(위급 신호가 함께 있으면 위급 예외). 진행 중 턴·한도 잠금은 그대로다.
-- `POST /ask/:id/research`: 지금 답에 `crisis` 가 있으면 `422` + `code:"crisis"`. `research` 는 `null`.
+- `POST /ask/:id/research`: 지금 답에 `crisis` 가 있으면 `422` + `code:"crisis"`. `research` 는 `null`. 지금 답이 10단계면(위급 잠금이 아니어도) `422 redflag_level` 이고 `research` 는 `null`.
 - `POST /ask/:id/reask` 의 `choice` 에 `「양육 질문으로 답 받기」`(자유 글 없음)를 더한다. 지금 답이 `kind="crisis"` 일 때만 받고 아니면 `409 not_crisis`. 위급 잠금이면 `422 redflag_level`.
 - `GET /worker/ask/history` 는 `crisis` 가 있는 답을 넣지 않는다.
 
@@ -274,8 +274,8 @@
 
 ### 동시에 찾기 (T-K4, `11` §3-10, 표 `03` §2-g3, ADR-0016)
 
-- 워커 `POST /worker/ask/find`(Bearer). `status:"check"` 는 「아직 찾아도 되는가」만 묻는다(`sources` 는 빈 배열). 아무것도 쓰지 않고, 닫혔으면 설정과 상관없이 `409` `closed`, 열려 있으면 `200 {enabled}`. 본문(엄격) `{questionId, turnId, status:"check"|"searching"|"found"|"none"|"deferred"|"failed", code, domain, missing:[빈칸 종류], places:[호스트], sources:[{kind:"usable"|"seen", url, title, org, gapKind, quotes(0~3), summary, useClass?, fetchedAt}](0~4)}`. `found` 는 `usable` 1~2개, `none` 은 `seen` 만, 나머지는 빈 배열. 어기면 `422`. 켜는 값(`research_ui`·`research_show_unconfirmed`) 가운데 하나라도 꺼졌으면 `200 {enabled:false}`. 질문이 지워짐·위급 잠금·위기거나 턴이 살아 있지 않으면 `409` `code:"closed"`. 그 밖은 `200 {enabled:true, status}`(저장된 상태). 서버는 주소·등급을 다시 정하고, 「다」는 인용을 비운다. 쓸 링크가 모두 버려지면 `none` 으로 저장한다.
-- `GET /ask/:id` 에 `find` 를 더한다: `{status, line, missing, links:[{url,title,org,host,tag}], places, ask, updatedAt}` 또는 `null`(두 설정이 꺼짐·행 없음·잠금·위기·가장 새 행이 `closed`). `line` 등 문구는 서버가 만든다(`server/research/labels.ts`). `searching` 이 15분 넘게 안 바뀌면 `failed` 로 준다. 인용·요약·주제 문구는 싣지 않는다.
+- 워커 `POST /worker/ask/find`(Bearer). `status:"check"` 는 「아직 찾아도 되는가」만 묻는다(`sources` 는 빈 배열). 아무것도 쓰지 않고, 닫혔으면 설정과 상관없이 `409` `closed`, 열려 있으면 `200 {enabled}`. 본문(엄격) `{questionId, turnId, status:"check"|"searching"|"found"|"none"|"deferred"|"failed", code, domain, missing:[빈칸 종류], places:[호스트], sources:[{kind:"usable"|"seen", url, title, org, gapKind, quotes(0~3), summary, useClass?, fetchedAt}](0~4)}`. `found` 는 `usable` 1~2개, `none` 은 `seen` 만, 나머지는 빈 배열. 어기면 `422`. 켜는 값(`research_ui`·`research_show_unconfirmed`) 가운데 하나라도 꺼졌으면 `200 {enabled:false}`. 질문이 지워짐·위급 잠금·지금 답 10단계·부모 위기(지금 답이나 지워지지 않은 턴)거나 턴이 살아 있지 않으면 `409` `code:"closed"`. 그 밖은 `200 {enabled:true, status}`(저장된 상태). 서버는 주소·등급을 다시 정하고, 「다」는 인용을 비운다. 쓸 링크가 모두 버려지면 `none` 으로 저장한다.
+- `GET /ask/:id` 에 `find` 를 더한다: `{status, line, missing, links:[{url,title,org,host,tag}], places, ask, updatedAt}` 또는 `null`(두 설정이 꺼짐·행 없음·잠금·지금 답 10단계·부모 위기(지금 답이나 턴)·가장 새 행이 `closed`). `line` 등 문구는 서버가 만든다(`server/research/labels.ts`). `searching` 이 15분 넘게 안 바뀌면 `failed` 로 준다. 인용·요약·주제 문구는 싣지 않는다.
 - `GET /ask` 목록 항목에 선택 칸 `note`: 미뤘다가 찾은 자료(`code="later"`)가 7일 안이면 「자료를 찾았어요」.
 - `PUT /ask/:id/vote`·`POST /ask/:id/feedback` 에 선택 칸 `version`(1~999, 보고 있던 답 번호). 1 이상 지금 판 이하면 그 값, 아니면 지금 판으로 저장한다.
 - `GET /worker/ask/history`: 표·메모에 선택 칸 `version`, 항목에 선택 칸 `versions:[{version, actions}]`(의견이 가리키는 옛 판의 할 일, 최대 5).
@@ -286,7 +286,7 @@
 
 | 메서드 | 경로 (Bearer) | 요청/응답 |
 |---|---|---|
-| POST | `/worker/ask/revise/claim` | 정리(닫기·시도 소진) 뒤 한 건을 집는다. 없으면 `204`. 있으면 `{id, attempts, questionId, turnId, baseVersion, question:{body, askedBy}, turnBody, answer, discarded, known}`(`discarded` = 관리자가 버린 주소: 워커가 쓰지 않는다. `known` = 지금 답까지 고쳐 쓰기로만 이어진 앞 판 출처의 `{ref, url}`). 지금 답에 부모 위기 표시 칸이 있으면(`unclear` 만 있어도) 집지 않고 `closed` 로 닫는다. 본문이 들어 있어 `no-store`·로그 금지 |
+| POST | `/worker/ask/revise/claim` | 정리(닫기·시도 소진) 뒤 한 건을 집는다. 없으면 `204`. 있으면 `{id, attempts, questionId, turnId, baseVersion, question:{body, askedBy}, turnBody, answer, discarded, known}`(`discarded` = 관리자가 버린 주소: 워커가 쓰지 않는다. `known` = 지금 답까지 고쳐 쓰기로만 이어진 앞 판 출처의 `{ref, url}`). 지금 답에 부모 위기 표시 칸이 있으면(`unclear` 만 있어도) 집지 않고 `closed` 로 닫는다. 지워지지 않은 턴에 `unclear` 아닌 위기(글의 낱말 또는 짧은 답)가 있어도 같다(progress·finish 는 `409 closed`). 본문이 들어 있어 `no-store`·로그 금지 |
 | POST | `/worker/ask/revise/:id/progress` | `{attempts}` → `204`(리스 5분 연장) / `409` |
 | POST | `/worker/ask/revise/:id/finish` | `{attempts, result:"revised"\|"kept"\|"failed"\|"release", code, answer?, model?, workMs?, sources?, holds}` → `200 {status}`. `sources` = `[{ref, org, url, grade, use:"basis"\|"brief", quote}]`, `holds` = `[{url, code}]`. `409`: 시도·리스·질문 상태가 안 맞음(`closed`), 보낸 출처가 관리자가 버린 주소(`closed`, 행은 `kept`·`discarded`) 또는 지금 답의 판이 바뀜·활성 턴 처리 중(`stale`, 행은 `waiting` 으로 돌아가고 시도 하나를 돌려준다). `422`: 아래 서버 검사 위반(행은 `failed` 규칙) |
 
