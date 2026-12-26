@@ -263,6 +263,35 @@ describe("질문이 바뀔 때·처음 자리·위급 줄", () => {
     expect(heads).toContain("자세한 상황");
   });
 
+  it("위급이면 「이전 답」에서도 연락처가 맨 위이고, 힘들다는 말이 있어도 순서를 바꾸지 않는다", async () => {
+    const answer = {
+      ...previewAnswer(5, "x"),
+      oneLine: "합성 한 문장 답이에요.",
+      forAsker: "합성 위로 한 줄이에요.",
+    };
+    stub({
+      "/ask/7": q(7, {
+        redFlag: true,
+        question: { ...base().question, body: "저도 너무 힘들어요" },
+        history: [{ version: 1, level: 5, createdAt: "2020-01-14T00:00:00.000Z", answer }],
+      }),
+      "/ask/7/instant": { notes: [], docs: [] },
+    });
+    renderAt("/ask/7");
+    await screen.findByRole("article", { name: "1번째 답" });
+    await userEvent.click(screen.getByRole("button", { name: "메뉴" }));
+    await userEvent.click(await screen.findByRole("button", { name: "이전 답 보기" }));
+    const old = (await screen.findByTestId("ask-sheet")).querySelector<HTMLElement>(
+      ".ask-old article",
+    );
+    if (!old) throw new Error("이전 답이 없어요");
+    expect(old.firstElementChild).toHaveAttribute("data-testid", "ask-callline");
+    expect(within(old).getAllByTestId("ask-callline")).toHaveLength(1);
+    const heads = [...old.querySelectorAll("h3")].map((h) => h.textContent);
+    expect(heads.slice(0, 3)).toEqual(["지금 해 볼 것", "피할 것", "상의할 때"]);
+    expect(heads.indexOf("질문하신 분께")).toBeGreaterThan(2);
+  });
+
   it("입력 줄 위의 위급 안내에는 「아래 답변…」 문장이 없다", async () => {
     stub({ "/ask/7": q(7), "/ask/7/instant": { notes: [], docs: [] } });
     renderAt("/ask/7");

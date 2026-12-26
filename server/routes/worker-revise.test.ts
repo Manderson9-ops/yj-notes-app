@@ -760,6 +760,51 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
     ]);
   });
 
+  const hideUnconfirmed = () =>
+    sql(
+      `INSERT INTO app_setting (key, value) VALUES ('research_show_unconfirmed', '0')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    );
+
+  it("「확인 전 자료 숨기기」를 켜면 확인 전 출처는 주소·제목·발췌 없이 링크 모양만 남는다", async () => {
+    const sealed = source("sealed");
+    const unconfirmed = {
+      ...source("unconfirmed"),
+      ref: "E-SYN-2",
+      mode: "excerpt" as const,
+      quote: "합성 인용 문장이에요.",
+      quoteLang: "ko" as const,
+    };
+    const titled = { ref: "E-SYN-3", mode: "link" as const, status: "unconfirmed" as const };
+    const noUrl = { ...titled, org: "합성 보건 기관", title: "합성 제목" };
+    const id = await upload([sealed, unconfirmed, noUrl]);
+    hideUnconfirmed();
+    const bare = { mode: "link", status: "unconfirmed", org: "합성 보건 기관" };
+    expect(await allShown(id)).toEqual([
+      sealed,
+      { ref: "E-SYN-2", ...bare },
+      { ref: "E-SYN-3", ...bare },
+    ]);
+    // 관리자가 확인하면 다시 보인다
+    decide("confirmed");
+    expect((await allShown(id))[1]).toMatchObject({ status: "confirmed", url: URL_A });
+  });
+
+  it("「확인 전 자료 숨기기」는 고친 답의 출처에서도 확인 전 링크·발췌를 가린다", async () => {
+    const id = await ready();
+    expect((await finish(await claim())).status).toBe(200);
+    const before = (await detail(id)).revisions[0]?.sources[0];
+    expect(before?.url).toBe(URL_A);
+    hideUnconfirmed();
+    expect((await detail(id)).revisions[0]?.sources[0]).toEqual({
+      ...before,
+      url: null,
+      quote: null,
+    });
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", URL_A);
+    expect((await detail(id)).revisions[0]?.sources[0]?.url).toBe(URL_A);
+  });
+
   it("확인됨으로 올라온 자료도 지금 확인이 없으면 링크만 남는다", async () => {
     const id = await upload([
       {

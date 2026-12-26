@@ -82,7 +82,6 @@ describe("고친 답의 새 칸(T-K6 A14)", () => {
     if (out.result !== "revised") throw new Error(out.result);
     expect(out.answer).toMatchObject({
       forAsker: base.forAsker,
-      oneLine: base.oneLine,
       homeAsk: base.homeAsk,
     });
     expect(out.answer.sources?.map((s) => s.ref)).toEqual([REF]);
@@ -108,10 +107,21 @@ describe("고친 답의 새 칸(T-K6 A14)", () => {
     ]);
   });
 
+  it("첫 할 일이 첫 답과 달라지면 oneLine 을 뺀다", () => {
+    const base = { ...fixtureAnswer(), oneLine: "합성 안심 문장이에요" };
+    const passed = new Set(["tryNow.1"]);
+    const changed = mergeRevision(base, draft(action("조금만 담아 줘요")), passed, ctx());
+    expect(changed.tryNow[0]?.action).toBe("조금만 담아 줘요");
+    expect(changed.oneLine).toBeUndefined();
+    const same = draft(action(base.tryNow[0]!.action));
+    expect(mergeRevision(base, same, passed, ctx()).oneLine).toBe(base.oneLine);
+  });
+
   it("단계가 오르면 첫 답의 oneLine 을 빼고, 그대로면 둔다", () => {
     const base = { ...fixtureAnswer(), oneLine: "합성 안심 문장이에요" };
+    // 첫 할 일은 그대로 두고 단계만 올린다
     const d = draft({
-      ...action("조금만 담아 줘요"),
+      ...action(base.tryNow[0]!.action),
       level: 7,
       levelReason: { text: "곧 상담하는 것이 좋아요", uses: ["tryNow.1"] },
     });
