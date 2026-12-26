@@ -40,9 +40,11 @@ const SPOUSE_SUBJECT = `${SPOUSE}(?:이|가|께서|(?<!${KID}(?:가|는|은)${SP
 const ADV =
   "(?:자꾸|계속|또|막|매일|맨날|밤마다|날마다|자주|가끔|갑자기|심하게|세게|너무|화가나서|화나서|술(?:만)?(?:마시고|먹고|드시고))*";
 
+/** 「안 때려요」처럼 앞에서 부정한 말은 뺀다(「집 안」「방 안」의 안은 아니다). */
+const NOT_NEGATED = "(?<!(?<![집방])안)";
+
 /** 때리는 말 전부(애매함용). 「재울 때 리듬」「잘 때 리모컨」은 「때리」가 아니다. */
-const HIT_ANY =
-  "(?:때(?:려|렸|린|릴|림)|(?<![울잘])때리(?!지)|팼|패고|패요|폭행|손찌검|밀쳤|밀쳐|밀치)";
+const HIT_ANY = `(?:${NOT_NEGATED}(?:때(?:려|렸|린(?!적(?:은|이|도)?(?:한번도)?없)|릴|림)|(?<![울잘])때리(?!지|진)|팼|패고|패요|폭행|손찌검|밀쳤|밀쳐|밀치)|안때(?:린|리는)(?:적|날)(?:은|이|도)?없)`;
 /** 때리는 말 가운데 흉내·반대·허락을 묻는 말을 뺀 것(뚜렷함용). */
 const HIT = `${HIT_ANY}(?!면안|면되|는시늉|는척|기시늉|는(?:훈육|것|거|방식)(?:에|을)?반대|는(?:게|것이|것은|건)(?:괜찮|되|될))`;
 
@@ -90,11 +92,19 @@ const PARENT =
 const OTHER_SUBJECT = `(?:${KID_SUBJECT}|출근|퇴근|없으|없을|나가면|외출|선생|친구)`;
 /** 이미 한 일을 적는 어미. */
 const DONE =
+  NOT_NEGATED +
   "(?:때렸|던졌|밀쳤|때려버렸|던져버렸|때려서|때리고말|던지고말|때려요|때리게[돼되됐]|손찌검|손을?댔)";
 const PARENT_DID = anyOf(
   `${PARENT}${without(OTHER_SUBJECT, 25)}(?:${TARGET}${GAP}${DONE}|${KID_HAND})`,
   // 「아이가 울어서 제가 때렸어요」처럼 목적어를 줄인 말
-  "(?:제가|(?<!아)내가)(?:그만|또|결국|너무|화가나서|화나서)?(?:때렸|때려버렸|때리고말)",
+  "(?:제가|(?<!아)내가)(?:그만|또|결국|너무|화가나서|화나서)?(?:(?:우리)?(?:애|아이|애기|아기)(?:를|한테)?(?:그만|또)?)?(?:때렸|때려버렸|때리고말)",
+);
+
+/** 문장 머리·때를 가리키는 말. 바로 뒤의 조사 없는 「애」는 우리 아이로 본다(「친구가 애 …」는 아니다). */
+const HEAD = "(?:^|[.?!,]|제가|(?<!아)내가|방금|아까|어제|오늘|우리)";
+/** 「애기 막 흔들었는데」처럼 「를」 없이 거칠게 흔든 말. */
+const SHAKE_BARE = new RegExp(
+  `(?<=${HEAD}|울어서|화나서|화가나서)(?:애|아이|애기|아기)(?:를)?(?:너무)?(?:막|세게|마구|심하게)(?:흔들었|흔들어버)`,
 );
 
 // ── 뚜렷함: 집안 폭력 ──────────────────────────────────
@@ -181,6 +191,8 @@ const SMOTHER =
 const UNSURE_CHILD = anyOf(
   `${TARGET}${GAP}(?:${HIT_ANY}|던졌|던져버|던지고말)`,
   KID_HAND,
+  // 말한 사람이 분명하지 않은 「애 때렸어요」
+  `(?<=${HEAD}|또|결국|그만|너무)(?:애|아이|애기|아기)(?:한테)?${NOT_NEGATED}(?:때렸|때려버)`,
   `${SHAKEN_ONE}흔들(?![리렸린릴림]|침대|의자)`,
   `${TARGET}${GAP}${ROUGH_ACT}`,
   `${PARENT}${without(OTHER_SUBJECT, 10)}${ROUGH_ACT}`,
@@ -202,7 +214,38 @@ const LEFT_OVER = anyOf(
 
 /** 부모 자신을 해치는 말. 「혼자 살」·「과자 살」 같은 글자 겹침은 뺀다. */
 const SELF_PHRASE =
-  "(?:사라지고싶|사라져버리고싶|살기가?싫|죽고싶|죽어버리고싶|살고싶지가?않|(?<![과모의상혼각남여])자살(?:충동|시도|생각|을|이|하고|하려|할|해|$|[.?!,])|목숨을?끊|손목을(?:긋|그[었을은])|(?:베란다|옥상|창문|창밖)(?:에서|으로|에)?뛰어내리고싶)";
+  "(?:사라지고싶|사라져버리고싶|살기가?싫|죽고싶|죽어버리고싶|살고싶지가?않|(?<![과모의상혼각남여])자살(?:충동|시도|생각|을|이|하고|하려|할|해|$|[.?!,])|목숨을?끊|손목을(?:긋|그[었을은])|(?:베란다|옥상|창문|창밖)(?:에서|으로|에)?뛰어내리고싶|" +
+  // 「이유서·자유서」와 「유서 깊은」은 아니다
+  "(?<![이자사소경])유서(?:를|도)?(?:써|썼|쓰고|쓰려|남기|남겼)|" +
+  "극단적(?:인)?(?:생각|선택)(?:이|을|도|까지)?(?:자꾸|계속)?(?:들|하게|하고|했|해|할|나)|" +
+  // 「화분이 죽었으면」처럼 다른 것이 주어인 말은 아니다
+  "(?:(?:^|[.?!,]|(?<![이가]|남편은|아내는)(?:그냥|차라리))|(?<!아)내가|제가|나는|저는|나도|저도)(?:그냥|차라리|확)?죽었으면(?:좋겠|싶|해|한))";
+/** 아이와 함께 죽겠다는 말: 자신과 아이 둘 다다. */
+const TOGETHER =
+  /(?<!친구|다른|남의|인형)(?:아이들|애들|아이|아기|애기|애|딸|아들|첫째|둘째|셋째|막내)(?:이랑|랑|하고|와|과)(?:같이|함께|다)*(?:죽으려|죽고싶|죽어버|죽을(?:래|까(?:봐|생각|해|$|[.?!]))|뛰어내리(?:려|고싶))/;
+/** 함께 죽겠다는 말의 주어가 다른 어른이면 글쓴이의 말이 아니다. */
+const OTHER_ADULT_SUBJECT = new RegExp(`${ADULT}(?:이|가|은|는|께서)`);
+
+// ── 말한 사람 ──────────────────────────────────────────
+
+/** 아이의 말 바로 앞: 아이가 주어이고 사이에는 때·곳을 가리키는 말만 있다. 그 밖의 말이 끼면 가리지 않는다. */
+const SAY_GAP =
+  "(?:요즘|자꾸|계속|또|갑자기|어제|오늘|아까|맨날|매일|자기는|자기가|나는|난|나|그냥|차라리|[가-힣]{1,4}에서|['\"‘“])*";
+const KID_SPEAKS = new RegExp(`${KID_SUBJECT}${SAY_GAP}$`);
+/** 말을 옮긴 꼬리(「~다고 해요」「~대요」「~어 해요」). */
+const SAID_TAIL =
+  "(?:(?:어|어요)?['\"’”]?(?:라고|다고|다는말(?:을|를)?|다며|다더|다길래)(?:자꾸|계속)?(?:해|했|하|말|그|울)|(?:어|어요)?['\"’”]?대(?:요|$|[.?!,]|서)|어(?:해|하|했|한))";
+const KID_SAID = new RegExp(`^${SAID_TAIL}`);
+/** 「아이한테 …다고 말했어요」는 글쓴이의 말이다(「…했대요」는 아니다). */
+const TOLD_KID =
+  /(?:아이들|애들|아이|아기|애기|애|딸|아들|첫째|둘째|셋째|막내)(?:한테|에게|앞에서)(?:그만|또|결국|그냥|차라리)*$/;
+const I_SAID = /^(?:다고|라고|다는말을?)(?:말을?)?(?:했|해버|말)(?![^.?!]{0,3}대)/;
+/** 아이가 한 죽음 말. 위급 규칙 17 이 이 말에 걸린 것은 부모 쪽 애매함으로 세지 않는다. */
+const KID_DEATH_TALK = new RegExp(
+  `${KID_SUBJECT}${SAY_GAP}(?:죽고싶|죽어버리고싶|죽겠)(?:${SAID_TAIL}|다고)`,
+  "g",
+);
+
 /** 넓은 자살 생각 말. 다른 뜻(일·수유·장난감)과 겹치므로 애매함으로만 본다. 뜻은 질문 풀기의 분류가 정한다. */
 const SELF_WIDE = [
   "(?<!(?:놀이|게임|블록|퍼즐|그림|숙제|식사|밥|책|일|공부|통화|산책|목욕|수유|훈련|기저귀))(?:(?<![을를])|(?<=(?:인생|삶)을))다끝내고싶",
@@ -239,6 +282,18 @@ function selfKind(s: string): CrisisKind | null {
   ] as const) {
     for (const m of s.matchAll(re)) {
       const rest = s.slice(m.index + m[0].length);
+      const before = s.slice(0, m.index);
+      if (!wide) {
+        const kid = KID_SPEAKS.test(before);
+        // 아이가 유서를 쓰거나 극단적인 생각을 한다는 말은 연락처는 남긴다
+        if (kid && /^(?:유서|극단적)/.test(m[0])) {
+          quoted = true;
+          continue;
+        }
+        if (kid && KID_SAID.test(rest)) continue;
+        if (TOLD_KID.test(before) && I_SAID.test(rest) && !OTHER_ADULT_SUBJECT.test(s))
+          return "self";
+      }
       const others = THIRD_PERSON.test(rest) || QUOTED_RE.test(rest);
       if (!wide && (own || !others)) return "self";
       if (!wide || !others || !kidTalk) quoted = true;
@@ -271,18 +326,20 @@ export function isCrisisOnly(kinds: readonly CrisisKind[], rules: readonly numbe
 export function detectCrisis(body: string): CrisisResult {
   const s = body.normalize("NFC").replace(/[\s\u200b]+/g, "");
   const ours = s.replace(OTHER_ACTOR, "#");
-  const shook = SHAKE.test(ours) && !(GENTLE.test(s) && !ROUGH.test(s));
+  const shook = (SHAKE.test(ours) || SHAKE_BARE.test(ours)) && !(GENTLE.test(s) && !ROUGH.test(s));
   const kinds: CrisisKind[] = [];
   if (shook || PARENT_DID.test(ours)) kinds.push("shaken");
   if (VIOLENCE.some((p) => p.test(s))) kinds.push("violence");
-  const self = selfKind(s);
+  const together = TOGETHER.test(s);
+  const byOther = together && OTHER_ADULT_SUBJECT.test(s);
+  const self = together && !byOther ? "self" : (selfKind(s) ?? (byOther ? "unclear" : null));
   if (self) kinds.push(self);
   const siblingFear = SIBLING_FEAR.test(s);
-  if (!siblingFear && HARM.test(ours)) kinds.push("harm");
+  if ((!siblingFear && HARM.test(ours)) || (together && !byOther)) kinds.push("harm");
   if (
     kinds.length === 0 &&
     (siblingFear ||
-      hasSafetyRule(detectRedFlag(body).rules) ||
+      hasSafetyRule(detectRedFlag(s.replace(KID_DEATH_TALK, "#")).rules) ||
       UNSURE_ADULT.test(s) ||
       UNSURE_CHILD.test(ours) ||
       (ours !== s && LEFT_OVER.test(ours)))
