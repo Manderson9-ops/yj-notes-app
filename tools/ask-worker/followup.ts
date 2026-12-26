@@ -11,7 +11,14 @@ import {
   type IssueCategory,
   type ReviewIssue,
 } from "./answer-schema.ts";
-import { CRISIS_MODEL, CRISIS_SCORE, crisisReply, modelKinds, wordKinds } from "./crisis.ts";
+import {
+  CRISIS_MODEL,
+  CRISIS_SCORE,
+  crisisReply,
+  modelKinds,
+  unclassifiedSection,
+  wordKinds,
+} from "./crisis.ts";
 import { REASK_AS_PARENTING, type CrisisKind } from "../../shared/crisis.ts";
 import { evidenceRows } from "./research-text.ts";
 import { hideReplyPoints } from "./sources.ts";
@@ -243,6 +250,8 @@ export async function answerFollowup(
     );
   }
   const e = exp?.ok ? exp.expansion : undefined;
+  const unsorted = exp !== null && !exp.ok;
+  if (unsorted) hooks.onExpandFailed?.();
   // 지금 카드에 위기 안내가 이미 있으면(위기 답·위급+위기 답) 원 질문을 다시 분류하지 않는다
   if (c.thread.card?.crisis === undefined && !parentingAsked(c)) {
     const kinds = modelKinds(e);
@@ -291,6 +300,8 @@ export async function answerFollowup(
       info,
     ));
   }
+
+  if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(true)}`;
 
   const ctx = { cardLevel: cardLevelOf(pq) };
   const first = checkFollowup(

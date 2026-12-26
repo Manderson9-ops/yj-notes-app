@@ -241,6 +241,23 @@ describe("helpers", () => {
   });
 });
 
+describe("풀기 실패 로그", () => {
+  it("코드만 한 줄 남기고 글은 남기지 않는다", async () => {
+    const { deps, rec, ac } = make({
+      claims: [Q],
+      processor: (_q, hooks) => {
+        hooks.onExpandFailed?.();
+        return Promise.resolve(RESULT);
+      },
+    });
+    await handleOne(deps, ac.signal);
+    expect(rec.logs.filter((l) => l.event === "expand_failed")).toEqual([
+      { event: "expand_failed", fields: { id: 3, code: "crisis_unsorted" } },
+    ]);
+    expect(JSON.stringify(rec.logs)).not.toContain("비밀 질문 본문");
+  });
+});
+
 describe("check_issues 로그: 범주 이름만", () => {
   it("issueCategories 는 심각도 첫 글자와 범주만(중복 제거)", () => {
     expect(

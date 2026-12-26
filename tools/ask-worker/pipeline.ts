@@ -38,6 +38,7 @@ import {
   crisisInput,
   modelKinds,
   planCrisis,
+  unclassifiedSection,
 } from "./crisis.ts";
 import type { CrisisKind } from "../../shared/crisis.ts";
 import { generatePrompt, reviewPrompt, rewritePrompt, type PromptQuestion } from "./prompts.ts";
@@ -145,6 +146,8 @@ export interface PipelineHooks {
   onFirstDraft?: (answer: Answer | null, hard: readonly CheckIssue[], ctx: DraftContext) => void;
   /** 질문 풀기와 근거 묶음이 끝났다(질문 풀기가 성공했을 때만). 기다리지 않는다(T-K4). */
   onPlanned?: (p: { expansion: Expansion; pack: string }) => void;
+  /** 질문 풀기가 실패해 위기 분류를 못 했다(로그에 코드만 남긴다). */
+  onExpandFailed?: () => void;
   /** claude 호출 단계별 실제 모델 ID(평가 기록용). */
   onModel?: (stage: string, model: string) => void;
 }
@@ -342,6 +345,8 @@ export async function answerQuestion(
     const expand = deps.expand;
     exp = await stage("expand", () => expand(q, signal));
   }
+  const unsorted = exp !== null && !exp.ok;
+  if (unsorted) hooks.onExpandFailed?.();
   const plan = planCrisis(
     q.redFlag,
     crisis.rules,
@@ -418,6 +423,8 @@ export async function answerQuestion(
       info,
     ));
   }
+
+  if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(false)}`;
 
   const first = checkAnswer(
     await generate("generate", generatePrompt(promptPack, pq)),
