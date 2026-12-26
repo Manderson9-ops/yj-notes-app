@@ -420,6 +420,8 @@ describe("화면을 떠난 뒤의 저장", () => {
       expect(screen.queryByText("합성 이정표 A")).toBeNull();
     });
     expect(await screen.findByText(UNSAVED, { exact: false })).toBeInTheDocument();
+    // 갈 항목이 없으니 링크도 없다
+    expect(screen.queryByRole("link", { name: "그 항목 보기" })).toBeNull();
   });
 
   it("반응 저장이 화면을 떠난 뒤 실패하면 알리고, 돌아오면 쓴 메모가 있다", async () => {

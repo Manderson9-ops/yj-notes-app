@@ -6,7 +6,8 @@ import { settle, stableShot, tallViewport } from "./helpers";
 
 const THEMES = ["basic", "crayon", "forest"] as const;
 /** 판정 낱말·퍼센트(인계서 §1). 상담 안내 글에는 없어야 한다. */
-const VERDICT = /정상|지연|늦|빠르|통과|미달|%|점수\s*\d/;
+const VERDICT =
+  /정상|지연|늦|느[리린려]|빠[르른를]|빨[라랐리]|통과|미달|%|점수\s*\d|\d+\s*개(?!월)/;
 
 async function login(page: Page) {
   // 「만든 날」·「1년 전 오늘」이 그림에 들어가므로 시각을 고정한다(목업의 오늘과 같은 날).
