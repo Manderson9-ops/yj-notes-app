@@ -3,7 +3,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { hostAllowed } from "../../shared/research-hosts.ts";
 import {
   domainSchema,
   FIND_PLACES_MAX,
@@ -109,7 +108,6 @@ export interface FinderHost {
   dailyMax: number;
   pingMs: number;
   mirrorPath?: string | undefined;
-  allowHosts: readonly string[];
   denylist: () => string[] | null;
   log: Logger;
   now: () => Date;
@@ -227,7 +225,14 @@ export function createFinder(host: FinderHost): Finder {
     code,
     domain: job.domain,
     missing: job.missing.slice(0, 6),
-    places: status === "none" ? host.allowHosts.filter(hostAllowed).slice(0, FIND_PLACES_MAX) : [],
+    // 「찾아본 곳」은 허용 목록이 아니라 실제로 연 글의 호스트다. 연 곳이 없으면 비워 그 문구를 그리지 않는다
+    places:
+      status === "none"
+        ? [...new Set(sources.map((s) => new URL(s.url).hostname.replace(/^www\./, "")))].slice(
+            0,
+            FIND_PLACES_MAX,
+          )
+        : [],
     sources,
   });
 

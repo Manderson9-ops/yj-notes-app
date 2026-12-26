@@ -96,6 +96,8 @@ export function mergeRevision(
       if (added) next.tryNow.push(added);
     }
   const actionRefs = new Set(used);
+  // 첫 답의 한 문장은 첫 할 일을 두고 한 말일 수 있어, 첫 할 일이 달라지면 뺀다
+  if (next.tryNow[0]?.action !== base.tryNow[0]?.action) delete next.oneLine;
 
   const passedLines = (name: "avoid" | "upIf", early: boolean): string[] =>
     draft[name].flatMap((l, i) => {

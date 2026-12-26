@@ -349,6 +349,22 @@ describe("checkFollowup (T-Q5 후속 짧은 답)", () => {
     expect(cats(ok, "hard")).not.toContain("leak");
   });
 
+  it("그날 글에서 「」로 옮긴 「묶음」은 통과하고 직접 쓴 「묶음」은 막는다", () => {
+    const info = { ...PACK, pack: `${PACK.pack}\n색종이 한 묶음을 다 썼어요` };
+    const fromRecords = [
+      { ...goodFollowup().fromRecords[0]!, what: "「색종이 한 묶음을 다 썼어요」라고 적혀 있어요" },
+    ];
+    expect(checkFollowup(goodFollowup({ fromRecords }), info).hard).toEqual([]);
+    const own = goodFollowup({ fromRecords, reply: "묶음에서 봤어요." });
+    expect(cats(checkFollowup(own, info), "hard")).toContain("leak");
+  });
+
+  it("머리말의 「근거 묶음」은 「」로 옮겨도 막는다", () => {
+    const info = { ...PACK, pack: `# 근거 묶음 (내부 자료입니다)\n${PACK.pack}` };
+    const fromRecords = [{ ...goodFollowup().fromRecords[0]!, what: "「근거 묶음」에서 봤어요" }];
+    expect(cats(checkFollowup(goodFollowup({ fromRecords }), info), "hard")).toContain("leak");
+  });
+
   it("evidence.ref 가 묶음에 없으면 HARD factual (FAMILY-Q 는 이번 가족 결과에 있어야 한다)", () => {
     const r = checkFollowup(
       goodFollowup({ evidence: [{ ref: "NOPE-9", point: "없는 근거" }] }),

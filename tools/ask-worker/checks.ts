@@ -176,9 +176,13 @@ const SEARCH_COUNT = /\d+\s*건/;
 /** 질문과 관련 없는 기록을 「관련 없다」고 적어 두는 말. */
 const UNRELATED =
   /직접\s*관련(?:은|이)?\s*없|관련\s*없|관련이\s*적|관련은\s*적|상관\s*없|지금과(?:는)?\s*(?:많이\s*)?달라/;
+/** 내부 표지 가운데 흔한 말과 글자가 같은 것. 「안전수칙」처럼 낱말 가운데의 「전수」는 세지 않는다. */
+const LABEL_WORD = /묶음|(?<![가-힣])전수/;
+/** 흔한 말일 수 없는 표지·파일·ID. 옮긴 글에서도 막는다. */
+const LABEL_MARK =
+  /권장\s*보다|권장\s*단계|[(（]\s*장소\s*모름\s*[)）]|장소\s*모름|근거\s*묶음|[(（]\s*반\s*친구일\s*수\s*있음\s*[)）]|records\/|가이드\s*§|guide:|INT-|NORM-|EMERG-|FAMILY-|(?:CDC|WHO)-\d{2}M-/;
 /** 가족에게 보이는 글에 쓰면 안 되는 내부 표지·파일·ID(refs 는 evidence.ref·tryNow.basis 에만). */
-export const INTERNAL_LABEL =
-  /권장\s*보다|권장\s*단계|[(（]\s*장소\s*모름\s*[)）]|장소\s*모름|[(（]\s*반\s*친구일\s*수\s*있음\s*[)）]|records\/|가이드\s*§|guide:|묶음|전수|INT-|NORM-|EMERG-|FAMILY-|(?:CDC|WHO)-\d{2}M-/;
+export const INTERNAL_LABEL = new RegExp(`${LABEL_WORD.source}|${LABEL_MARK.source}`);
 /** 「이번엔 바꿔서」처럼 다시 권하는 이유(바뀐 점)를 밝히는 말. */
 const CHANGE_WORDS =
   /이번엔|이번에는|바꿔|바꾼|바꿨|달리|다르게|대신|조금\s*다|방법을\s*바|변경|보완/;
@@ -215,12 +219,25 @@ export function familyStrings(a: Answer): string[] {
   });
 }
 
-/** 「」 안 글이 묶음의 글 그대로면 모델이 한 말이 아니다: 작성자·장소·호칭 검사에서 비운다. */
+/** 「」 안 글이 묶음의 글 그대로면 모델이 한 말이 아니다: 작성자·장소·호칭·내부 표지·무관 기록 검사에서 비운다. */
 function ownWords(text: string, packed: string): string {
   return text.replace(/「([^」]*)」/g, (all, quote: string) => {
     const bare = quote.replace(/\s+/g, "");
     return bare !== "" && packed.includes(bare) ? "「」" : all;
   });
+}
+
+/**
+ * 내부 표지가 화면에 새는가. 그날 글(`what`)에 묶음 그대로 옮긴 「」 글의 흔한 말(묶음·전수)은 세지 않는다.
+ * `records` 는 `family` 를 만든 답의 기록 줄이다.
+ */
+function leaksLabel(
+  family: readonly string[],
+  records: readonly { what: string }[],
+  packed: string,
+): boolean {
+  const own = new Map(records.map((r) => [r.what, ownWords(r.what, packed)]));
+  return family.some((s) => LABEL_MARK.test(s) || LABEL_WORD.test(own.get(s) ?? s));
 }
 
 export function stripAxisTags<T>(v: T): T {
@@ -372,7 +389,10 @@ export function checkRevised(next: Answer, base: Answer, refs: ReadonlySet<strin
   const issues: string[] = [];
   if (!AnswerSchema.safeParse(next).success) issues.push("schema");
   if (collectStrings(next).some(hasForbiddenWord)) issues.push("forbidden");
-  if (familyStrings(next).some((s) => INTERNAL_LABEL.test(s))) issues.push("leak");
+  // 첫 답에 이미 게시된 글(그날 글에서 옮긴 말 포함)은 다시 보지 않는다
+  const published = new Set(familyStrings(base));
+  if (familyStrings(next).some((s) => !published.has(s) && INTERNAL_LABEL.test(s)))
+    issues.push("leak");
   checkRefs(next, refs, () => issues.push("ref"));
   const soft = (a: Answer): string[] => [
     ...checkLevelTemplate({
@@ -464,8 +484,8 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
       "내부 규칙(보수적인 쪽 등)과 검색 건수(「N건」)는 가족에게 보이는 글에 쓰지 않아요: 지우고 내용만 말해요",
     );
   }
-  const family = familyStrings(answer);
-  if (family.some((s) => INTERNAL_LABEL.test(s))) {
+  const packed = info.pack.replace(/\s+/g, "");
+  if (leaksLabel(familyStrings(answer), answer.fromRecords, packed)) {
     hard(
       "leak",
       "가족에게 보이는 글에 내부 표지·파일·ID(권장 단계·장소 모름·반 친구일 수 있음·records/·가이드 §·guide:·묶음·전수·INT-·NORM-)를 쓰지 않아요: 「어린이집 반 동생들」「선생님 알림장」「엄마 댓글」처럼 가족 말로 바꾸고, 근거 ID 는 evidence.ref·tryNow.basis 에만 써요",
@@ -501,7 +521,6 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   }
 
   // ── SOFT: 막지 않는다(재작성 지시 + 코드 감점) ──
-  const packed = info.pack.replace(/\s+/g, "");
   if (strings.some((s) => HONORIFIC.test(ownWords(s, packed)))) {
     soft(
       "style",
@@ -570,7 +589,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     soft("style", "tryNow.action 이 비어 있어요");
 
   for (const r of answer.fromRecords) {
-    if (UNRELATED.test(r.link) || UNRELATED.test(r.what)) {
+    if (UNRELATED.test(r.link) || UNRELATED.test(ownWords(r.what, packed))) {
       soft(
         "record_link",
         `fromRecords ${r.date}: 질문과 관련 없는 기록은 빼요(link 에 「관련 없다」고 적지 말고 항목을 지워요)`,
@@ -621,18 +640,21 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
       }
     }
   }
-  // 한 답 안의 모순: 기다리라는 말과 기다리지 말라는 말이 함께 있으면 안 된다
+  // 한 답 안의 모순: 기다리라는 말과 기다리지 말라는 말이 함께 있으면 안 된다.
+  // 한 문장 답·까닭은 조건이 붙지 않는 칸끼리만 견준다(「2주 넘게 이어지면 바로 상담」 같은 upIf·downIf 와는 안 어긋난다)
   {
-    const body = [
-      answer.summary,
-      answer.levelReason,
-      answer.oneLine ?? "",
-      ...answer.tryNow.flatMap((t) => [t.action, t.why ?? ""]),
-      ...answer.upIf,
-      ...answer.downIf,
-      answer.observe?.how ?? "",
-    ].join(" ");
-    if (WAIT_WORDS.test(body) && NO_WAIT_WORDS.test(body)) {
+    const how = answer.observe?.how ?? "";
+    const actions = answer.tryNow.map((t) => t.action);
+    const clash = (parts: readonly string[]): boolean => {
+      const body = parts.join(" ");
+      return WAIT_WORDS.test(body) && NO_WAIT_WORDS.test(body);
+    };
+    const { summary, levelReason, upIf, downIf } = answer;
+    const whys = answer.tryNow.map((t) => t.why ?? "");
+    if (
+      clash([summary, levelReason, ...actions, ...upIf, ...downIf, how]) ||
+      clash([summary, levelReason, answer.oneLine ?? "", ...actions, ...whys, how])
+    ) {
       soft(
         "template",
         `${String(answer.level)}단계 안내가 앞뒤로 어긋나요: 「다음 진료 때·지켜보기」와 「기다리지 말고·바로 상담」이 함께 있어요. 단계에 맞는 한쪽으로 통일해요(하던 것을 못 하게 되면 9단계)`,
@@ -822,6 +844,7 @@ export function checkFollowup(
   if (strings.some(hasForbiddenWord)) hard("forbidden", "금지어(판정·꼬리표 어휘)를 썼어요");
 
   // 가족에게 보이는 칸(근거 point 는 작은 출처 표시라 내부 규칙·건수만 본다)
+  const packed = info.pack.replace(/\s+/g, "");
   const family = collectStrings({
     reply: reply.reply,
     say: reply.say,
@@ -838,7 +861,7 @@ export function checkFollowup(
       "내부 규칙(보수적인 쪽 등)과 검색 건수(「N건」)는 가족에게 보이는 글에 쓰지 않아요: 지우고 내용만 말해요",
     );
   }
-  if (family.some((s) => INTERNAL_LABEL.test(s))) {
+  if (leaksLabel(family, reply.fromRecords, packed)) {
     hard(
       "leak",
       "가족에게 보이는 글에 내부 표지·파일·ID(권장 단계·장소 모름·records/·가이드 §·guide:·묶음·전수·INT-·NORM-)를 쓰지 않아요: 가족 말로 바꾸고, 근거 ID 는 evidence.ref 에만 써요",

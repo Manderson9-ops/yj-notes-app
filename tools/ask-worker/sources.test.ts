@@ -50,7 +50,9 @@ describe("찾은 자료의 표시 방식", () => {
   });
 
   it("확인 받은 자료는 등급대로", () => {
-    expect(found({ confirmed: true }).mode).toBe("brief");
+    // 등급 표시가 없으면 「다」: healthychildren.org 만 요약을 보인다
+    expect(found({ confirmed: true }).mode).toBe("link");
+    expect(found({ confirmed: true, url: "https://www.healthychildren.org/x" }).mode).toBe("brief");
     expect(found({ confirmed: true, grade: "나" }).mode).toBe("excerpt");
     expect(found({ confirmed: true, grade: "다" }).mode).toBe("link");
     expect(
@@ -216,6 +218,41 @@ describe("ref 의 빈칸과 옮긴 글(T-K6)", () => {
       );
     },
   );
+
+  it.each([
+    "오늘은 교통안전수칙을 배우고 놀았어요",
+    "소방 안전수업에 즐겁게 참여했어요",
+    "색종이 한 묶음을 다 썼어요",
+    "비가 와도 상관없이 즐겁게 놀았어요",
+  ])("묶음 그대로 옮긴 흔한 말은 내부 표지·무관 기록으로 보지 않는다: %s", (s) => {
+    expect(quoting(`「${s}」`, `${meta} ${s}`).items).toEqual([]);
+  });
+
+  it("모델이 직접 쓴 내부 표지는 막고, 「안전수칙」은 「」 없이 써도 둔다", () => {
+    const leaked = (what: string, pack = meta) => quoting(what, pack).hard.map((i) => i.category);
+    for (const what of [
+      "색종이 한 묶음을 봤어요",
+      "전수 검색에서 봤어요",
+      "「지어낸 묶음 이야기」",
+    ])
+      expect(leaked(what)).toContain("leak");
+    // ID·파일 표지는 묶음에서 옮겨도 막는다
+    expect(leaked("「INT-SYN-01 을 따라 해요」", `${meta} INT-SYN-01 을 따라 해요`)).toContain(
+      "leak",
+    );
+    expect(leaked("교통안전수칙과 안전수업 이야기예요")).toEqual([]);
+  });
+
+  it("조건이 붙은 상담 안내는 「지켜보면 돼요」 한 문장 답과 어긋나지 않는다", () => {
+    const run = (over: Parameters<typeof goodAnswer>[0]) =>
+      checkAnswer(goodAnswer(over), PACK, false).issues.join();
+    const oneLine = "흔한 모습이라 이번 주는 조금 더 지켜보면 돼요.";
+    expect(run({ oneLine, upIf: ["2주 넘게 이어지면 바로 상담해요"] })).not.toContain(
+      "앞뒤로 어긋나요",
+    );
+    const now = goodAnswer().tryNow.map((t) => ({ ...t, action: "바로 상담을 예약해요" }));
+    expect(run({ oneLine, tryNow: now })).toContain("앞뒤로 어긋나요");
+  });
 
   it("oneLine·why 도 병 낱말·내부 표지·기다림 모순을 본다", () => {
     const run = (over: Parameters<typeof goodAnswer>[0]) =>

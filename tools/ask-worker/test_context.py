@@ -1137,6 +1137,42 @@ def test_who_without_grade_column_depends_on_year(env, year, mode):
     assert context.source_cards(env["data"], ["SYN-IV-01"])["SYN-IV-01"]["mode"] == mode
 
 
+UNNAMED = {"mode": "link", "status": "sealed", "org": "바깥 기관"}
+
+
+def test_a_ref_without_an_org_stays_as_a_link(env):
+    source_db(env, True)
+    conn = sqlite3.connect(env["data"] / "evidence" / "ops_master_evidence.db")
+    conn.execute(
+        "UPDATE behavior_interventions SET source_id = 'NOWHERE' WHERE intervention_id = 'SYN-IV-01'"
+    )
+    conn.execute(
+        "UPDATE evidence_sources SET url = NULL, doi = NULL, publisher_or_journal = NULL, "
+        "authors = NULL, year = NULL WHERE source_id = 'PAPER'"
+    )
+    conn.commit()
+    conn.close()
+    cards = context.source_cards(env["data"], REFS)
+    assert cards["SYN-IV-01"] == {"ref": "SYN-IV-01", **UNNAMED}
+    assert cards["SYN-CL-01"] == {"ref": "SYN-CL-01", **UNNAMED}
+    assert cards["SYN-NM-01"]["mode"] == "full"
+
+
+def test_an_error_on_one_ref_keeps_the_others(env, monkeypatch):
+    source_db(env, True)
+    real = context._source_card
+
+    def broken(conn, ref):
+        if ref in ("SYN-IV-01", "checkup:1"):
+            raise ValueError("synthetic")
+        return real(conn, ref)
+
+    monkeypatch.setattr(context, "_source_card", broken)
+    cards = context.source_cards(env["data"], REFS)
+    assert cards["SYN-IV-01"] == {"ref": "SYN-IV-01", **UNNAMED}
+    assert cards["SYN-NM-01"]["mode"] == "full" and "checkup:1" not in cards
+
+
 def test_long_quote_is_cut_at_a_space(env):
     source_db(env, True)
     conn = sqlite3.connect(env["data"] / "evidence" / "ops_master_evidence.db")

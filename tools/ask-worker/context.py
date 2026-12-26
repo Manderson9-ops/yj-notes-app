@@ -854,10 +854,11 @@ def _cut(text: str, n: int) -> str:
 
 def _table(conn: sqlite3.Connection, table: str, key: str, value: str) -> dict:
     """한 줄을 칸 이름 → 값으로. 표나 칸이 없으면 빈 dict(시험용 DB 는 칸이 적다)."""
-    cols = [r[1] for r in _rows(conn, f"PRAGMA table_info({table})")]
+    # _rows 와 달리 오류를 삼키지 않는다: source_cards 가 그 ref 를 「바깥 기관」 링크로 둔다
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
     if key not in cols:
         return {}
-    got = _rows(conn, f"SELECT {', '.join(cols)} FROM {table} WHERE {key} = ?", (value,))
+    got = conn.execute(f"SELECT {', '.join(cols)} FROM {table} WHERE {key} = ?", (value,)).fetchall()
     return dict(zip(cols, got[0], strict=True)) if got else {}
 
 
@@ -953,28 +954,47 @@ def _source_card(conn: sqlite3.Connection, ref: str) -> dict | None:
         use_class = _use_class({"use_class": terms.get("use_class") or "논문"}, paper=False)
         src = {**terms, "title": WHO_TITLE}
         return _card(ref, src, use_class, WHO_ORG, WHO_URL, quote, str(terms.get("license_text") or ""))
-    return None
+    return _unnamed_card(ref)
 
 
-def _from_source(ref: str, src: dict, quote: str, paper: bool) -> dict | None:
+def _unnamed_card(ref: str) -> dict:
+    """출처를 붙이지 못한 근거. 항목이 없으면 화면이 요약(point)을 그대로 보이므로 링크 항목으로 둔다."""
+    return {"ref": ref, "mode": "link", "status": "sealed", "org": "바깥 기관"}
+
+
+def _from_source(ref: str, src: dict, quote: str, paper: bool) -> dict:
     if not src:
-        return None
+        return _unnamed_card(ref)
     use_class = _use_class(src, paper)
     org = _org(src, use_class)
     if not org:
-        return None
+        return _unnamed_card(ref)
     return _card(ref, src, use_class, org, _source_url(src), quote, str(src.get("license_text") or ""))
 
 
+# 가족 기록·검진·안내서의 ref: 바깥 출처가 없다
+OWN_REF_PREFIXES = ("checkup:", "guide:", "note:", "FAMILY-", "EMERG-")
+
+
+def _safe_card(conn: sqlite3.Connection, ref: str) -> dict | None:
+    if ref.startswith(OWN_REF_PREFIXES):
+        return None
+    try:
+        return _source_card(conn, ref)
+    except Exception:
+        return _unnamed_card(ref)
+
+
 def source_cards(data_dir: Path, refs: list[str]) -> dict[str, dict]:
-    """ref 마다의 출처 칸. 못 읽으면 빈 dict(답 재료는 그대로 낸다)."""
+    """ref 마다의 출처 칸. DB 를 열지 못하면 빈 dict(답 재료는 그대로 낸다)."""
     db = data_dir / "evidence" / "ops_master_evidence.db"
     if not db.exists():
         return {}
     try:
         conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
         try:
-            cards = ((ref, _source_card(conn, ref)) for ref in refs)
+            conn.execute("SELECT 1 FROM sqlite_master").fetchone()  # 깨진·잠긴 파일은 여기서 걸린다
+            cards = ((ref, _safe_card(conn, ref)) for ref in refs)
             return {ref: card for ref, card in cards if card}
         finally:
             conn.close()

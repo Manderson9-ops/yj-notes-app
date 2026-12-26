@@ -54,9 +54,9 @@ export function foundSource(o: {
   const host = hostOf(o.url);
   let mode: SourceMode = "link";
   if (o.confirmed) {
-    if (o.grade === undefined) mode = "brief";
-    else if (o.grade === "가") mode = "full";
+    if (o.grade === "가") mode = "full";
     else if (o.grade === "나") mode = "excerpt";
+    // 「다」와 등급 표시가 없는 자료(표시가 없으면 「다」로 본다)
     else mode = under(host, "healthychildren.org") ? "brief" : "link";
   } else if (o.grade === "나" && o.action === true) mode = "excerpt";
   const quote =

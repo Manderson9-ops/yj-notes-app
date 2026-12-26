@@ -733,4 +733,88 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
     decide("discarded");
     expect(await shown(id)).toEqual(source("sealed"));
   });
+
+  const upload = async (
+    sources: NonNullable<Parameters<typeof workerAnswerBody>[1]>["sources"],
+  ): Promise<number> => {
+    const id = await ask();
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const body = workerAnswerBody(5, { sources });
+    const res = await workerCall(h, "POST", `/api/worker/ask/${String(id)}/answer`, body);
+    expect(res.status).toBe(200);
+    await report(id);
+    return id;
+  };
+  const allShown = async (id: number) => {
+    const res = await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`);
+    return (await res.json<{ answer: { answer: { sources: unknown[] } } }>()).answer.answer.sources;
+  };
+
+  it("같은 주소의 정식 DB 항목과 찾은 자료가 함께 있으면 버릴 때 찾은 자료만 숨긴다", async () => {
+    const sealed = source("sealed");
+    const id = await upload([sealed, { ...source("unconfirmed"), ref: "E-SYN-2" }]);
+    decide("discarded");
+    expect(await allShown(id)).toEqual([
+      sealed,
+      { ref: "E-SYN-2", mode: "link", status: "unconfirmed", org: "관리자가 뺀 자료" },
+    ]);
+  });
+
+  const hideUnconfirmed = () =>
+    sql(
+      `INSERT INTO app_setting (key, value) VALUES ('research_show_unconfirmed', '0')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    );
+
+  it("「확인 전 자료 숨기기」를 켜면 확인 전 출처는 주소·제목·발췌 없이 링크 모양만 남는다", async () => {
+    const sealed = source("sealed");
+    const unconfirmed = {
+      ...source("unconfirmed"),
+      ref: "E-SYN-2",
+      mode: "excerpt" as const,
+      quote: "합성 인용 문장이에요.",
+      quoteLang: "ko" as const,
+    };
+    const titled = { ref: "E-SYN-3", mode: "link" as const, status: "unconfirmed" as const };
+    const noUrl = { ...titled, org: "합성 보건 기관", title: "합성 제목" };
+    const id = await upload([sealed, unconfirmed, noUrl]);
+    hideUnconfirmed();
+    const bare = { mode: "link", status: "unconfirmed", org: "합성 보건 기관" };
+    expect(await allShown(id)).toEqual([
+      sealed,
+      { ref: "E-SYN-2", ...bare },
+      { ref: "E-SYN-3", ...bare },
+    ]);
+    // 관리자가 확인하면 다시 보인다
+    decide("confirmed");
+    expect((await allShown(id))[1]).toMatchObject({ status: "confirmed", url: URL_A });
+  });
+
+  it("「확인 전 자료 숨기기」는 고친 답의 출처에서도 확인 전 링크·발췌를 가린다", async () => {
+    const id = await ready();
+    expect((await finish(await claim())).status).toBe(200);
+    const before = (await detail(id)).revisions[0]?.sources[0];
+    expect(before?.url).toBe(URL_A);
+    hideUnconfirmed();
+    expect((await detail(id)).revisions[0]?.sources[0]).toEqual({
+      ...before,
+      url: null,
+      quote: null,
+    });
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", URL_A);
+    expect((await detail(id)).revisions[0]?.sources[0]?.url).toBe(URL_A);
+  });
+
+  it("확인됨으로 올라온 자료도 지금 확인이 없으면 링크만 남는다", async () => {
+    const id = await upload([
+      {
+        ...source("unconfirmed"),
+        mode: "full",
+        status: "confirmed",
+        quote: "합성 인용 문장이에요.",
+        quoteLang: "ko",
+      },
+    ]);
+    expect(await allShown(id)).toEqual([source("unconfirmed")]);
+  });
 });
