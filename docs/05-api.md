@@ -249,7 +249,7 @@
 | POST | `/worker/research/:id/progress` | `204`, 리스 15분 연장. 본문 `{attempts?}` 가 있으면 claim 때 받은 시도 번호와 같아야 한다(어긋나면 `409`). `working` 이 아니면 `409`, 가족 요청의 질문이 지워졌거나 위급 잠금이면 같은 `batch` 로 `none`·`gone` 으로 닫고 `409` — 워커는 찾기를 멈춘다 |
 | POST | `/worker/research/:id/finish` | `{attempts?, code, domain?, gapKind?, sources:[{url, title, org, domain, gapKind, quotes:[string](0~3), summary:string\|null, useClass?:"가"\|"나"\|"다", fetchedAt}](0~2)}` zod 엄격(여분 키 거절). 서버는 호스트와 `useClass` 로 등급을 다시 정한다(`04` §3-4): 「다」는 인용 `[]`·요약 null 로, 「나」는 요약 null 로 저장하고, 「다」가 아닌데 인용이 비면 그 출처만 버린다(T-K3). `200 {status}`. `found` 가 아니면 `sources` 는 비어 있어야 한다. 서버는 글을 다시 정리·검사한다(`04` §3-4 ②): 형식이 틀리면 `422`, 일부 출처만 틀리거나 주소가 서버 허용 호스트 목록 밖이면 그 출처만 버리고 나머지를 저장한다(버린 개수만 응답 `dropped`). `working` 이 아니면 `409`. `ask_research` 갱신과 `evidence_found` 삽입은 `batch` 하나 |
 | POST | `/worker/research/needs` | `{items:[{questionId, domain, gapKind, status:"searching"\|"secured"\|"notfound"}]}`(1~50개, 엄격). `204`. (질문, 주제 영역, 빈칸 종류)마다 upsert 하고 `changed_at` 은 상태가 바뀔 때만 갱신한다. **없는 질문·지워진 질문은 건너뛴다.** 꺼짐이어도 받는다(켜기 전에 쌓이게 — `04` §3-4 ⑤). 글·열쇠 칸이 없다 |
-| GET | `/worker/research/approved` | `{enabled, items:[{id, url, title, org, domain, gapKind, quotes:[string], decidedAt}]}`. 꺼짐이면 `{enabled:false, items:[]}`. 켜짐이면 `confirmed` 이고 `moved_at` 이 없는 자료를 **결정 시각 내림차순**(같으면 id 내림차순) 100건까지, 응답 **200KB 상한**(넘으면 오래된 결정부터 뺀다. 방금 확인한 자료가 빠지지 않게 하려는 것이다). 요약은 싣지 않는다. 「다」 호스트이거나 인용이 빈 행은 싣지 않는다(T-K3). 구역에 실릴 순서(`11` §3-11)가 정해져 있도록 항목에 `decidedAt` 을 싣는다. 워커가 질문·턴을 집은 직후 불러 집 PC 미러 파일을 다시 쓴다(`12` §10-3) |
+| GET | `/worker/research/approved` | `{enabled, items:[{id, url, title, org, domain, gapKind, quotes:[string], decidedAt}]}`. 꺼짐이면 `{enabled:false, items:[]}`. 켜짐이면 `confirmed` 이고 `moved_at` 이 없는 자료를 **결정 시각 내림차순**(같으면 id 내림차순) 100건까지(`?discarded=1` 로 물으면 `discarded:[url]` 을 함께 싣는다. 버린 주소, 새 결정부터 200개, 꺼짐이어도 싣는다. 묻지 않는 옛 워커의 응답은 그대로다, T-K5), 응답 **200KB 상한**(넘으면 오래된 결정부터 뺀다. 방금 확인한 자료가 빠지지 않게 하려는 것이다). 요약은 싣지 않는다. 「다」 호스트이거나 인용이 빈 행은 싣지 않는다(T-K3). 구역에 실릴 순서(`11` §3-11)가 정해져 있도록 항목에 `decidedAt` 을 싣는다. 워커가 질문·턴을 집은 직후 불러 집 PC 미러 파일을 다시 쓴다(`12` §10-3) |
 
 - 워커 경로는 토큰 하나(`ASK_WORKER_TOKEN`)로 열린다. 새 권한은 위 다섯 가지뿐이다: 요청 집기·끝내기, 질문별 확보할 자료 올리기, 확인된 인용 읽기. 토큰이 새면 더 열리는 것: 자료 행 삽입(글은 서버가 다시 정리·길이 제한), 존재하는 질문 번호에 대한 `ask_need` 행(고정 목록의 값만), 확인된 인용 읽기. 관리자 결정은 토큰으로 할 수 없다(`04` §3-4 ③).
 - Q-SEC 자동 수집(`tests/security/route-guard.test.ts`)에 새 라우트가 잡혀 무세션 `401` 이어야 한다.
@@ -261,6 +261,20 @@
 - `GET /ask` 목록 항목에 선택 칸 `note`: 미뤘다가 찾은 자료(`code="later"`)가 7일 안이면 「자료를 찾았어요」.
 - `PUT /ask/:id/vote`·`POST /ask/:id/feedback` 에 선택 칸 `version`(1~999, 보고 있던 답 번호). 1 이상 지금 판 이하면 그 값, 아니면 지금 판으로 저장한다.
 - `GET /worker/ask/history`: 표·메모에 선택 칸 `version`, 항목에 선택 칸 `versions:[{version, actions}]`(의견이 가리키는 옛 판의 할 일, 최대 5).
+
+### 찾은 자료로 답 고치기 (T-K5, `11` §3-10, 표 `03` §2-g4, ADR-0017)
+
+- `POST /worker/ask/find` 본문에 선택 칸 `revise:"yes"|"no"`(`status:"found"` 에만). 서버는 같은 묶음에서 `ask_revise` 행을 만든다(`yes` 는 `waiting`, `no` 는 `kept`·`not_usable`). 칸이 없으면 행을 만들지 않는다.
+
+| 메서드 | 경로 (Bearer) | 요청/응답 |
+|---|---|---|
+| POST | `/worker/ask/revise/claim` | 정리(닫기·시도 소진) 뒤 한 건을 집는다. 없으면 `204`. 있으면 `{id, attempts, questionId, turnId, baseVersion, question:{body, askedBy}, turnBody, answer, discarded, known}`(`discarded` = 관리자가 버린 주소: 워커가 쓰지 않는다. `known` = 지금 답까지 고쳐 쓰기로만 이어진 앞 판 출처의 `{ref, url}`). 지금 답에 부모 위기 표시 칸이 있으면(`unclear` 만 있어도) 집지 않고 `closed` 로 닫는다. 본문이 들어 있어 `no-store`·로그 금지 |
+| POST | `/worker/ask/revise/:id/progress` | `{attempts}` → `204`(리스 5분 연장) / `409` |
+| POST | `/worker/ask/revise/:id/finish` | `{attempts, result:"revised"\|"kept"\|"failed"\|"release", code, answer?, model?, workMs?, sources?, holds}` → `200 {status}`. `sources` = `[{ref, org, url, grade, use:"basis"\|"brief", quote}]`, `holds` = `[{url, code}]`. `409`: 시도·리스·질문 상태가 안 맞음(`closed`), 보낸 출처가 관리자가 버린 주소(`closed`, 행은 `kept`·`discarded`) 또는 지금 답의 판이 바뀜·활성 턴 처리 중(`stale`, 행은 `waiting` 으로 돌아가고 시도 하나를 돌려준다). `422`: 아래 서버 검사 위반(행은 `failed` 규칙) |
+
+- `revised` 의 서버 검사: 답 스키마·크기·금지어, `kind="behavior"`, `fromRecords` 가 지금 답과 같음, 단계가 지금 답 이상 9 이하, `basis`·근거 ref 가 지금 답의 값·「일반 권고」·`sources[].ref` 가운데 하나, `use="brief"`·「다」 등급·글을 저장하지 않는 호스트의 ref 는 할 일의 근거가 아님, 주소가 허용 호스트, 출처의 ref 가 앞 판 출처나 함께 보낸 출처와 같으면 주소도 같음. 상세의 `revisions[].sources[].url` 은 관리자가 버린 자료면 `null`(꼬리표 「관리자가 뺀 자료」, 발췌 `null`). 보류(`holds`)는 아직 정하지 않은(`unconfirmed`) 행에만 건다. 바뀜(`change`·`changed`)은 서버가 다시 계산한다. 가족의 카드 갱신 횟수는 올리지 않는다.
+- `GET /ask/:id` 에 `revisions:[{version, afterTurnId, lines, changed, sources:[{ref, tag, url, quote}]}]`(끝난 것만. `sources` 는 그 판에서 넣은 출처와, 앞 판의 출처 가운데 그 판의 답이 아직 할 일·근거에 쓰는 것. 사이에 가족의 다시 답변이 끼면 이어받지 않는다). `find.status` 에 `revising` 을 더한다(고치는 중, 30분 안. 정식 DB 를 못 읽어 쉬는 동안은 `found`). `GET /ask` 목록의 `note` 는 미뤘다가 찾아 고친 건이면 「답을 고쳤어요」.
+- `GET /research/found` 항목에 선택 칸 `hold`(서버가 만든 화면 문구). `POST /evidence-found/:id/decision` 은 같은 묶음에서 보류를 지운다.
 
 ## 관리
 
