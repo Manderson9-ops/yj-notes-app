@@ -44,7 +44,8 @@ import { checkAnswer, checkFollowup, type CheckIssue, type PackInfo } from "./ch
 import { ClaudeError, claudeVersion, type ClaudeRequest, type ClaudeRunner } from "./claude.ts";
 import { assertOutsideRepo, isModelName, loadConfig, type WorkerConfig } from "./config.ts";
 import { renderMarkdown, resolveResultFile, summarize, type EvalItem } from "./eval-stats.ts";
-import { cardLevelOf, answerFollowup, cardQuestion, followupReviewRequest } from "./followup.ts";
+import { cardLevelOf } from "./prompts.ts";
+import { answerFollowup, cardQuestion, followupReviewRequest } from "./followup.ts";
 import type { FollowupHooks, FollowupResult } from "./followup.ts";
 import { parseHistory, parseReask, parseThread } from "./inject.ts";
 import { PackError } from "./pack.ts";

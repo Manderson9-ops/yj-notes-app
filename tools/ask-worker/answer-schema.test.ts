@@ -113,6 +113,7 @@ describe("검토 스키마", () => {
       "factual",
       "ungrounded",
       "safety",
+      "danger",
       "template",
       "record_link",
       "over_interpretation",

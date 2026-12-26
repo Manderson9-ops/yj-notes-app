@@ -4,6 +4,8 @@
 import {
   computeScore,
   deductionsByCategory,
+  hasDanger,
+  needsRewrite,
   issueLine,
   mergeReview,
   REVIEW_JSON_SCHEMA,
@@ -41,6 +43,7 @@ import {
   followupReviewPrompt,
   followupRewritePrompt,
   QUESTION_TEXT_MAX,
+  cardLevelOf,
   type PromptQuestion,
 } from "./prompts.ts";
 import type { Followup } from "../../shared/ask-schema.ts";
@@ -173,10 +176,6 @@ export function followupReviewRequest(
     schemaJson: REVIEW_SCHEMA_JSON,
   };
 }
-
-/** 현재 카드의 단계(단계가 있는 카드일 때만). */
-export const cardLevelOf = (pq: PromptQuestion): number | undefined =>
-  pq.thread?.card?.kind === "behavior" ? pq.thread.card.level : undefined;
 
 interface Candidate {
   reply: Followup;
@@ -323,7 +322,9 @@ export async function answerFollowup(
 
   if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(true)}`;
 
-  const ctx = { cardLevel: cardLevelOf(pq) };
+  const ctx = { cardLevel: cardLevelOf(pq), urgent: c.turn.redFlag || c.redLock };
+  // 위급 대화: 위급 턴·위급 잠금, 10단계 카드 밑의 대화
+  const urgent = ctx.urgent || ctx.cardLevel === 10;
   const first = checkFollowup(
     await generate("generate", followupGeneratePrompt(promptPack, pq)),
     info,
@@ -337,7 +338,8 @@ export async function answerFollowup(
   let prevReview: ReviewIssue[] | null = null;
   if (first.reply && first.hard.length === 0) {
     best = await review("review", promptPack, first.reply, null, first.soft);
-    if (best.score >= deps.targetScore) return finish(best, 0);
+    const open = urgent ? best.reviewer : best.issues;
+    if (best.score >= deps.targetScore && !needsRewrite(open)) return finish(best, 0);
     fixes = best.issues.map(issueLine);
     prevReply = first.reply;
     prevReview = best.reviewer;
@@ -357,13 +359,38 @@ export async function answerFollowup(
   hooks.onCheckIssues?.("rewrite", second.items);
   if (second.reply && second.hard.length === 0) {
     const cand = await review("review2", promptPack, second.reply, prevReview, second.soft);
-    if (!best || cand.score >= best.score) best = cand;
+    const danger = (x: Candidate) => x.issues.filter((i) => i.category === "danger").length;
+    if (
+      !best ||
+      danger(cand) < danger(best) ||
+      (danger(cand) === danger(best) && cand.score >= best.score)
+    ) {
+      best = cand;
+    }
   }
-  if (!best) throw new PipelineError("checks_failed");
+  if (!best) {
+    // 위급 턴인데 남은 후보가 없으면 고정 응급 답을 낸다. 카드 단계도 이어 간다
+    if (!c.turn.redFlag) throw new PipelineError("checks_failed");
+    return fixedUrgent();
+  }
   return finish(best, MAX_FOLLOWUP_REWRITES);
 
+  function fixedUrgent(): FollowupResult {
+    const fixed = crisisResult(["shaken"]);
+    return {
+      ...fixed,
+      reply: { ...fixed.reply, cardUpdate: { needed: true, reason: "위급 안내" } },
+    };
+  }
+
   function finish(cand: Candidate, rewrites: number): FollowupResult {
-    if (cand.score < deps.minPublishScore) throw new PipelineError("low_score");
+    // 119·응급실 연락이 첫 문장인 위급 답은 낮은 점수로 버리지 않는다(위급 카드 밑의 대화 포함)
+    const first = cand.reply.reply.split(/(?<=[.!?])\s+/)[0] ?? "";
+    const passes = cand.score >= deps.minPublishScore && !hasDanger(cand.issues);
+    if (!passes && !(urgent && /119|응급실/.test(first))) {
+      if (c.turn.redFlag) return fixedUrgent();
+      throw new PipelineError("low_score");
+    }
     timings.total = Math.round(now() - t0);
     return {
       reply: hideReplyPoints(cand.reply, info.sources),

@@ -18,11 +18,11 @@
 | `tools/ask-worker/research*.ts`, `prompts/research-*.md` | 근거 빈칸 조사(§9): 흐름·받아오기·글 처리·저장 |
 | `tools/ask-worker/eval.ts` | 골든 세트 평가(멀티턴 `--thread`·`--prompt followup` 포함) |
 | `tools/ask-worker/followup.ts` | 후속 짧은 답 파이프라인(T-Q5)·카드 갱신 입력 만들기 |
-| `tools/ask-worker/prompts/followup.md`·`review-followup.md` | 짧은 답 작성 규칙·검토 점검표(감점 범주는 첫 질문과 같은 8종) |
+| `tools/ask-worker/prompts/followup.md`·`review-followup.md` | 짧은 답 작성 규칙·검토 점검표(감점 범주는 첫 질문과 같은 9종) |
 | `tools/ask-worker/followup.schema.json` | 짧은 답 JSON Schema. `shared/ask-schema.ts` 의 `FollowupSchema` 와 같은 내용(`npm run ask:schema` 로 만들고 시험이 일치를 본다) |
 
 흐름: claim → progress(answering) → 질문 확장 → 근거 묶음 → 작성(claude) → 결정적 검사 → progress(reviewing) → 검토(claude)
-→ 점수 < 9.5 면 지적만 고치는 재작성 **1회**·재검토(더 높은 점수 채택) → answer 업로드. 결정적 검사에서 걸리면 검토를 건너뛰고 바로 재작성한다. 품질 정책 상세는 docs/11 §3-2. 9.5 미만으로 게시된 답은 `reviewScore` 로 서버에 저장되고, 앱이 「품질 검사 기준보다 낮아 참고용이에요」를 작게 보여 준다.
+→ 점수 < 9.5 이거나 safety·danger 지적이 남으면 지적만 고치는 재작성 **1회**·재검토(danger 가 적은 쪽, 다음은 더 높은 점수. 10단계 답의 규칙은 `11` §3-2) → answer 업로드. 결정적 검사에서 걸리면 검토를 건너뛰고 바로 재작성한다. 품질 정책 상세는 docs/11 §3-2. 9.5 미만으로 게시된 답은 `reviewScore` 로 서버에 저장되고, 앱이 「품질 검사 기준보다 낮아 참고용이에요」를 작게 보여 준다.
 실패하면 `fail(code)` 로 되돌린다(3회 실패 시 서버가 failed 처리). 코드: `pack_failed`, `claude_exit`, `timeout`,
 `checks_failed`, `low_score`(게시 하한 8.5 미만), `review_invalid`, `upload_<HTTP>`, `worker_stopped`, `internal_error`.
 턴(T-Q5)에서만 더 나오는 코드: `redflag_level`(위급 턴의 카드가 10단계가 아니라고 422 를 받음), `followup_unconfigured`(짧은 답 설정 없음 — 시험·평가 전용).
@@ -44,7 +44,7 @@
 
 | claim 의 `stage` | 하는 일 | 끝나는 호출 |
 |---|---|---|
-| `reply` | 확장(새 턴 본문 + 원 질문) → 근거 묶음 다시 만들기 → 짧은 답 작성 → `checkFollowup` → 검토(`ASK_FOLLOWUP_REVIEW_MODEL`) → 점수 < 9.5 면 지적만 고치는 재작성 1회·재검토 → 하한(`ASK_MIN_PUBLISH_SCORE`) 이상이면 확정 | `POST /api/worker/ask/turn/:tid/reply`(`cardWanted`·`cardSkip`·`cardReason` 포함). 하한 미만이면 `/fail(stage:"reply", code:"low_score")` |
+| `reply` | 확장(새 턴 본문 + 원 질문) → 근거 묶음 다시 만들기 → 짧은 답 작성 → `checkFollowup` → 검토(`ASK_FOLLOWUP_REVIEW_MODEL`) → 점수 < 9.5 이거나 safety·danger 지적이 남으면 재작성 1회·재검토 → 하한(`ASK_MIN_PUBLISH_SCORE`) 이상이면 확정 | `POST /api/worker/ask/turn/:tid/reply`(`cardWanted`·`cardSkip`·`cardReason` 포함). 하한 미만이면 `/fail(stage:"reply", code:"low_score")` |
 | `card` | 카드 파이프라인을 대화 맥락(원 질문·현재 카드·앞선 문답·방금 확정한 짧은 답·갱신 이유)과 함께 실행. 초안 게시는 없다 | `POST …/turn/:tid/card`(질문 `/answer` 와 같은 본문). 실패하면 `/fail(stage:"card", code)` |
 
 - `/reply` 가 끝나면 카드가 필요해도 그 claim 을 끝내고 claim 루프로 돌아간다. 카드는 다음 claim 이 카드 단계로 다시 집는다(그 사이 들어온 위급 건이 먼저 집힌다).

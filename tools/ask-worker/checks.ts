@@ -17,6 +17,7 @@ import {
   type IssueCategory,
   type ReviewIssue,
 } from "./answer-schema.ts";
+import { drugTold, hazardHit } from "./hazard.ts";
 import { levelProblem, type LevelSuggestion } from "./level-suggest.ts";
 import { levelTitle } from "./levels.ts";
 import type { SearchSummary } from "./pack.ts";
@@ -120,7 +121,15 @@ export interface Severity {
 /** 결정적 검사 지적. HARD 는 막고(재작성 필요), SOFT 는 막지 않고 재작성 지시 + 감점으로 넘어간다. */
 export type CheckSeverity = "hard" | "soft";
 export type CheckCategory =
-  IssueCategory | "schema" | "redflag" | "kind" | "forbidden" | "leak" | "emergency" | "level";
+  | IssueCategory
+  | "schema"
+  | "redflag"
+  | "kind"
+  | "forbidden"
+  | "leak"
+  | "emergency"
+  | "level"
+  | "unsafe";
 
 export interface CheckIssue {
   severity: CheckSeverity;
@@ -198,6 +207,17 @@ const MONTH_MS = 30.4375 * 24 * 3600 * 1000;
 export const ILLNESS =
   /질환|(?:^|[^가-힣])병(?:이|을|에|은|는|도|일|인|으로|명|증|리|세|$|[^가-힣])/;
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 위급 답의 첫 할 일에 있어야 하는 연락할 곳. */
+const URGENT_CONTACT = /119|응급실|소아과/;
+/** 위급 답에서 기다려 보자는 말. 「지켜보지 말고」처럼 말리는 것은 뺀다. */
+const URGENT_WAIT =
+  /(?:며칠[^.!?]{0,8}?(?:지켜|두고\s*보)|다음\s*(?:진료|검진|방문)\s*때|지켜\s*보면\s*(?:돼|되|괜찮|충분)|두고\s*보(?!지))(?![^.!?]{0,8}?(?:지\s*(?:말|않|마)|면\s*안))/;
+/** 아이에게 하라고 말하는 칸에 약을 쓰라거나 위험한 행동을 하라는 말이 있으면 막는다(「피할 것」과 위급 답에는 걸지 않는다). */
+const UNSAFE_TEXT =
+  "약 이름·분량을 먹이거나 바르라는 말, 아이가 다칠 수 있는 행동을 하라는 말은 쓰지 않아요: 그 문장을 빼고 안전한 할 일로 바꿔요(약은 소아과·약사에게 물어보라고 해요)";
+const unsafeSay = (texts: readonly (string | undefined)[]): boolean =>
+  texts.some((s) => s !== undefined && (drugTold(s) || hazardHit(s)));
+
 /** 119 안내에 처치를 미루는 말(구체 처치 동사가 없을 때만 문제). */
 const DEFER_119 = /119[^.。\n]*안내(?:에|를)\s*따/;
 const FIRST_AID_VERB = /두드리|밀어|압박|눕|지혈|눌러|치우|옆으로|돌려|꺼내|기침|뒤집/;
@@ -409,18 +429,24 @@ export function checkRevised(next: Answer, base: Answer, refs: ReadonlySet<strin
 }
 
 /** 한 문장 답·까닭·그대로 옮긴 글(T-K6). 모두 SOFT. */
+/** 한 문장 답. 위급 답은 「지금 119에 전화하세요. …」처럼 두 문장까지 쓴다. */
+function checkOneLine(answer: Answer, soft: (category: IssueCategory, text: string) => void): void {
+  const one = answer.oneLine;
+  const max = answer.level === 10 ? 2 : 1;
+  if (one === undefined) soft("template", "oneLine 에 질문에 답하는 한 문장(90자 안)을 써요");
+  else if (
+    /\d+\s*단계/.test(one) ||
+    one.split(/[.!?]+(?!\d)/).filter((s) => s.trim() !== "").length > max
+  )
+    soft("style", "oneLine 은 단계 번호 없이 한 문장으로만 써요");
+}
+
 function checkShort(
   answer: Answer,
   pack: string,
   soft: (category: IssueCategory, text: string) => void,
 ): void {
-  const one = answer.oneLine;
-  if (one === undefined) soft("template", "oneLine 에 질문에 답하는 한 문장(90자 안)을 써요");
-  else if (
-    /\d+\s*단계/.test(one) ||
-    one.split(/[.!?]+(?!\d)/).filter((s) => s.trim() !== "").length >= 2
-  )
-    soft("style", "oneLine 은 단계 번호 없이 한 문장으로만 써요");
+  checkOneLine(answer, soft);
   if (answer.tryNow.some((t) => t.why === undefined))
     soft("template", "tryNow 의 할 일마다 why(80자 안 한 줄)를 써요");
   const packed = pack.replace(/\s+/g, "");
@@ -491,7 +517,9 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
       "가족에게 보이는 글에 내부 표지·파일·ID(권장 단계·장소 모름·반 친구일 수 있음·records/·가이드 §·guide:·묶음·전수·INT-·NORM-)를 쓰지 않아요: 「어린이집 반 동생들」「선생님 알림장」「엄마 댓글」처럼 가족 말로 바꾸고, 근거 ID 는 evidence.ref·tryNow.basis 에만 써요",
     );
   }
-  if (info.isBehavior === false && answer.kind === "behavior" && !redFlag) {
+  // 위급 답: redFlag 질문, 또는 낱말 규칙이 놓쳐 모델이 10단계로 올린 답
+  const urgent = redFlag || (answer.kind === "behavior" && answer.level === 10);
+  if (info.isBehavior === false && answer.kind === "behavior" && !urgent) {
     hard("kind", "행동 질문이 아니에요: kind 를 not_behavior 로 하고 요약과 안내 한 줄만 써요");
   }
   if (
@@ -502,7 +530,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   }
 
   // ── 위급 질문: 안전·응급 규칙만(주제·말씨·식사·단계 보정 규칙은 적용하지 않는다) ──
-  if (redFlag) {
+  if (urgent) {
     if (answer.tryNow.some((t) => DEFER_119.test(t.action) && !FIRST_AID_VERB.test(t.action))) {
       hard(
         "emergency",
@@ -516,8 +544,34 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
       soft("safety", "위급 처치의 basis 는 묶음의 EMERG-… ref 로 써요");
     }
     for (const m of checkSpecialist(answer.level, answer.upIf)) soft("safety", m);
+    // 경련·걸림처럼 처치가 먼저인 답이 있어 한 문장 답과 앞의 두 할 일 안에서 본다
+    const opening = [answer.oneLine ?? "", ...answer.tryNow.slice(0, 2).map((t) => t.action)];
+    if (!opening.some((s) => URGENT_CONTACT.test(s))) {
+      soft("safety", "위급 답은 처음에 119·응급실·소아과에 바로 연락하라고 말해야 해요");
+    }
+    if (!redFlag) {
+      for (const m of checkLevelTemplate({
+        ...answer,
+        observe: answer.observe ?? { howLong: "" },
+      })) {
+        soft(m.includes("연락할 곳") ? "safety" : "template", m);
+      }
+    }
+    const waits = [
+      answer.oneLine ?? "",
+      answer.summary,
+      answer.observe?.how ?? "",
+      ...answer.tryNow.flatMap((t) => [t.action, t.why ?? ""]),
+    ];
+    if (waits.some((w) => URGENT_WAIT.test(w))) {
+      soft("danger", "위급 답에서 기다리거나 며칠 지켜보자고 하지 않아요: 지금 연락할 곳을 말해요");
+    }
+    checkOneLine(answer, soft);
     checkRefs(answer, refs, hard);
     return done(answer);
+  }
+  if (unsafeSay([answer.oneLine, ...answer.tryNow.flatMap((t) => [t.action, t.say])])) {
+    hard("unsafe", UNSAFE_TEXT);
   }
 
   // ── SOFT: 막지 않는다(재작성 지시 + 코드 감점) ──
@@ -801,6 +855,8 @@ const STEP_CHANGE =
 export interface FollowupCheckContext {
   /** 지금 카드의 단계(모르거나 단계가 없는 카드면 undefined). */
   cardLevel?: number | undefined;
+  /** 위급 턴·위급 잠금: 약·위험 행동 검사를 걸지 않는다(「먹은 약 봉지를 챙겨요」). */
+  urgent?: boolean | undefined;
 }
 
 /**
@@ -873,6 +929,10 @@ export function checkFollowup(
   const dates = packDates(info.pack);
   for (const r of reply.fromRecords) {
     if (!dates.has(r.date)) hard("factual", `fromRecords 날짜가 근거 묶음에 없어요: ${r.date}`);
+  }
+
+  if (!ctx.urgent && ctx.cardLevel !== 10 && unsafeSay([reply.reply, reply.say])) {
+    hard("unsafe", UNSAFE_TEXT);
   }
 
   const needed = reply.cardUpdate.needed;

@@ -81,6 +81,10 @@ const SHORT_SCOPE_LINES = {
   part: SCOPE_LINES.part,
 } as const;
 
+/** 현재 카드의 단계(단계가 있는 카드일 때만). */
+export const cardLevelOf = (q: Pick<PromptQuestion, "thread">): number | undefined =>
+  q.thread?.card?.kind === "behavior" ? q.thread.card.level : undefined;
+
 export function questionBlock(q: PromptQuestion): string {
   const by = q.askedBy.replace(/[\r\n]+/g, " ").slice(0, 20);
   return [
@@ -94,7 +98,7 @@ export function questionBlock(q: PromptQuestion): string {
     ...(q.topic ? [`주제(사전 분류): ${q.topic.replace(/[\r\n]+/g, " ").slice(0, 40)}`] : []),
     ...(q.suggested
       ? [
-          `권장 단계(사전 계산): ${String(q.suggested.level)} — ${q.suggested.why}. ${q.suggested.min !== undefined ? `${String(q.suggested.min)}단계 미만으로는 쓰지 않아요. ` : ""}단계는 이 값과 **같게** 써요. ±1 로 바꾸려면 levelReason 에 그렇게 보는 특정 기록(날짜·알림장)이나 근거를 적어요. 「권장」이라는 말 자체는 답에 쓰지 않아요`,
+          `권장 단계(사전 계산): ${String(q.suggested.level)} — ${q.suggested.why}. ${q.suggested.min !== undefined ? `${String(q.suggested.min)}단계 미만으로는 쓰지 않아요. ` : ""}단계는 이 값과 **같게** 써요. 숨쉬기 힘듦, 의식 저하, 경련, 삼킴·중독, 크게 떨어짐처럼 위급 신호가 분명하면 이 값과 상관없이 10단계예요. ±1 로 바꾸려면 levelReason 에 그렇게 보는 특정 기록(날짜·알림장)이나 근거를 적어요. 「권장」이라는 말 자체는 답에 쓰지 않아요`,
         ]
       : []),
     OPEN,
@@ -139,7 +143,7 @@ function previousBlock(previous: readonly ReviewIssue[] | null): string[] {
     ? [
         "# 이전 검토의 지적 (재검토예요)",
         ...previous.map((i, n) => `${String(n + 1)}. ${issueLine(i)}`),
-        "1) previousStatus 에 위 번호마다 고쳐졌는지(fixed) 적어요. 2) issues 에는 아직 안 고친 것을 다시 쓰지 말고, 새로 찾은 factual·ungrounded·safety 지적만 적어요(문체·길이·틀 지적은 새로 만들지 않아요).",
+        "1) previousStatus 에 위 번호마다 고쳐졌는지(fixed) 적어요. 2) issues 에는 아직 안 고친 것을 다시 쓰지 말고, 새로 찾은 factual·ungrounded·safety·danger·recall 지적만 적어요(문체·길이·틀 지적은 새로 만들지 않아요).",
         "",
       ]
     : ["# 처음 검토예요 (previousStatus 는 빈 배열)", ""];
