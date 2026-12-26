@@ -210,9 +210,6 @@ async function opinionVersion(
   return sent !== undefined && sent <= current ? sent : current;
 }
 
-const realCrisis = (kinds: readonly CrisisKind[] | null | undefined): boolean =>
-  kinds?.some((k) => k !== "unclear") ?? false;
-
 async function loadQuestion(db: D1Database, id: number): Promise<QuestionRow | null> {
   return db
     .prepare(
@@ -392,7 +389,9 @@ askRoutes.get("/api/ask/:id", async (c) => {
     orderKinds([...(crisis ?? []), ...redTurns.flatMap((t) => t.crisis ?? [])]),
     redRules,
   );
-  const research = currentCrisis ? null : await researchBlock(db, q, threadActive);
+  // 10단계 답은 위급 잠금 질문처럼 자료 찾기 구획을 두지 않는다
+  const research =
+    currentCrisis || (ans?.level ?? 0) >= 10 ? null : await researchBlock(db, q, threadActive);
   return jsonResponse(200, {
     question: { id: q.id, askedBy: q.asked_by, body: q.body, createdAt: q.created_at },
     status: q.status,
@@ -428,13 +427,7 @@ askRoutes.get("/api/ask/:id", async (c) => {
     reask: { count: q.reask_count, reason: q.reask_reason, by: q.reask_by },
     research,
     revisions: await revisionsOf(db, id),
-    find: await findBlock(
-      db,
-      q,
-      realCrisis(currentCrisis) || turns.some((t) => realCrisis(t.reply?.crisis)),
-      new Set(research?.found.map((f) => f.url)),
-      c.get("deps").now(),
-    ),
+    find: await findBlock(db, q, new Set(research?.found.map((f) => f.url)), c.get("deps").now()),
   });
 });
 

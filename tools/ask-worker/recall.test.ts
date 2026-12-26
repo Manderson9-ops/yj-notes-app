@@ -619,7 +619,8 @@ describe("위급 질문: 안전·응급 규칙만(주제·말씨·식사·단계
       true,
     );
     expect(r.hard).toHaveLength(0);
-    expect(r.soft.map((i) => i.category)).toEqual(["safety", "safety"]);
+    // 응급 basis·전문 기관 이름·처음에 119 연락
+    expect(r.soft.map((i) => i.category)).toEqual(["safety", "safety", "safety"]);
   });
 });
 

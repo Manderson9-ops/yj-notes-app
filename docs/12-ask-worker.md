@@ -18,11 +18,11 @@
 | `tools/ask-worker/research*.ts`, `prompts/research-*.md` | 근거 빈칸 조사(§9): 흐름·받아오기·글 처리·저장 |
 | `tools/ask-worker/eval.ts` | 골든 세트 평가(멀티턴 `--thread`·`--prompt followup` 포함) |
 | `tools/ask-worker/followup.ts` | 후속 짧은 답 파이프라인(T-Q5)·카드 갱신 입력 만들기 |
-| `tools/ask-worker/prompts/followup.md`·`review-followup.md` | 짧은 답 작성 규칙·검토 점검표(감점 범주는 첫 질문과 같은 8종) |
+| `tools/ask-worker/prompts/followup.md`·`review-followup.md` | 짧은 답 작성 규칙·검토 점검표(감점 범주는 첫 질문과 같은 9종) |
 | `tools/ask-worker/followup.schema.json` | 짧은 답 JSON Schema. `shared/ask-schema.ts` 의 `FollowupSchema` 와 같은 내용(`npm run ask:schema` 로 만들고 시험이 일치를 본다) |
 
 흐름: claim → progress(answering) → 질문 확장 → 근거 묶음 → 작성(claude) → 결정적 검사 → progress(reviewing) → 검토(claude)
-→ 점수 < 9.5 면 지적만 고치는 재작성 **1회**·재검토(더 높은 점수 채택) → answer 업로드. 결정적 검사에서 걸리면 검토를 건너뛰고 바로 재작성한다. 품질 정책 상세는 docs/11 §3-2. 9.5 미만으로 게시된 답은 `reviewScore` 로 서버에 저장되고, 앱이 「품질 검사 기준보다 낮아 참고용이에요」를 작게 보여 준다.
+→ 점수 < 9.5 이거나 safety·danger 지적·걸린 문장이 있으면 지적만 고치는 재작성 **1회**·재검토(danger 가 적은 쪽, 다음은 더 높은 점수. 위급 판정과 고정 응급 답은 `11` §3-2) → answer 업로드. 결정적 검사에서 걸리면 검토를 건너뛰고 바로 재작성한다. 품질 정책 상세는 docs/11 §3-2. 9.5 미만으로 게시된 답은 `reviewScore` 로 서버에 저장되고, 앱이 「품질 검사 기준보다 낮아 참고용이에요」를 작게 보여 준다.
 실패하면 `fail(code)` 로 되돌린다(3회 실패 시 서버가 failed 처리). 코드: `pack_failed`, `claude_exit`, `timeout`,
 `checks_failed`, `low_score`(게시 하한 8.5 미만), `review_invalid`, `upload_<HTTP>`, `worker_stopped`, `internal_error`.
 턴(T-Q5)에서만 더 나오는 코드: `redflag_level`(위급 턴의 카드가 10단계가 아니라고 422 를 받음), `followup_unconfigured`(짧은 답 설정 없음 — 시험·평가 전용).
@@ -36,13 +36,15 @@
 - **「양육 질문」 기록의 한계**: 워커는 claim 이 주는 최근 10턴에서 그 이유를 찾는다. 뒤에 턴이 더 쌓여 밀려나면 질문 풀기의 분류를 다시 쓴다(지금 카드가 보통 답일 때).
 - **배포 순서: 서버 먼저, 그다음 워커.** 옛 서버는 `kind:"crisis"` 와 `crisis` 칸을 422 로 거절한다. 워커만 되돌려도 새 서버는 옛 답을 그대로 받는다. 되돌릴 때 이미 저장된 위기 답은 옛 서버가 읽지 못해 답이 없는 것처럼 보인다. 워커만 되돌리면 옛 워커는 `crisis` 가 실린 카드가 든 턴 claim 을 읽지 못하므로, 그런 질문의 후속은 새 워커를 다시 올려야 처리된다. 배포 전에 열어 둔 화면은 `crisis` 칸이 붙은 답의 상세를 읽지 못하니 새로 고침한다.
 
+**질문 풀기가 실패한 때**: 낱말 판정이 놓친 위기는 풀기의 분류만 잡을 수 있다. 풀기가 실패하면(호출 실패·형식 오류) 첫 답·카드 갱신·후속 짧은 답의 작성·검토·재작성 프롬프트에만 짧은 구역을 붙인다. 분류를 못 했으니 부모가 자신이나 아이를 해칠 수 있다는 글, 아이를 때리거나 흔들었다는 글, 집안 폭력 글이면 `shared/crisis.ts` 의 안내 줄과 연락처를 한 문장 답과 첫 할 일(짧은 답은 `reply` 첫 문장)에서 먼저 말하고, 그 글이 아니면 구역을 언급하지 말라는 내용이다. 풀기가 성공하면 프롬프트는 글자까지 그대로다. 로그에는 `expand_failed` 와 코드만 남긴다. 모델 지시라 코드로 보장하지는 않는다.
+
 ### 대화(턴) 흐름 (T-Q5)
 
 가족이 답 카드 뒤에 이어 묻는 후속 질문(`followup`)과 👎 이유로 카드를 다시 만드는 요청(`reask`)은 **턴**이다(서버 표 `ask_turn`). claim 이 질문 대신 턴을 주면(응답에 `type:"turn"`) 한 claim 은 **한 단계만** 하고 끝낸다.
 
 | claim 의 `stage` | 하는 일 | 끝나는 호출 |
 |---|---|---|
-| `reply` | 확장(새 턴 본문 + 원 질문) → 근거 묶음 다시 만들기 → 짧은 답 작성 → `checkFollowup` → 검토(`ASK_FOLLOWUP_REVIEW_MODEL`) → 점수 < 9.5 면 지적만 고치는 재작성 1회·재검토 → 하한(`ASK_MIN_PUBLISH_SCORE`) 이상이면 확정 | `POST /api/worker/ask/turn/:tid/reply`(`cardWanted`·`cardSkip`·`cardReason` 포함). 하한 미만이면 `/fail(stage:"reply", code:"low_score")` |
+| `reply` | 확장(새 턴 본문 + 원 질문) → 근거 묶음 다시 만들기 → 짧은 답 작성 → `checkFollowup` → 검토(`ASK_FOLLOWUP_REVIEW_MODEL`) → 점수 < 9.5 이거나 safety·danger 지적이 남으면 재작성 1회·재검토 → 하한(`ASK_MIN_PUBLISH_SCORE`) 이상이면 확정 | `POST /api/worker/ask/turn/:tid/reply`(`cardWanted`·`cardSkip`·`cardReason` 포함). 하한 미만이면 `/fail(stage:"reply", code:"low_score")` |
 | `card` | 카드 파이프라인을 대화 맥락(원 질문·현재 카드·앞선 문답·방금 확정한 짧은 답·갱신 이유)과 함께 실행. 초안 게시는 없다 | `POST …/turn/:tid/card`(질문 `/answer` 와 같은 본문). 실패하면 `/fail(stage:"card", code)` |
 
 - `/reply` 가 끝나면 카드가 필요해도 그 claim 을 끝내고 claim 루프로 돌아간다. 카드는 다음 claim 이 카드 단계로 다시 집는다(그 사이 들어온 위급 건이 먼저 집힌다).
@@ -114,6 +116,10 @@ claude 호출은 구독 로그인만 쓰며 `ANTHROPIC_API_KEY` 류 환경변수
 
 ## 3. 시험과 설치
 
+pytest 가 없는 PC 에서 `npm run ingest:test` 를 돌리려면: `py -3 -m venv .venv` 뒤 `.venv\Scripts\python -m pip install -r tools/ingest/requirements-dev.txt`(실행기가 저장소의 `.venv` 를 `py -3` 보다 먼저 쓴다). 다른 파이썬을 쓰려면 거기에 같은 파일을 설치하고 `INGEST_PYTHON` 에 그 경로를 적는다.
+
+집 PC 워커의 Node 판은 `package.json` `engines`(24)·CI 와 다를 수 있다(2026-12-26 현재 집 PC 는 26 이고 전체 시험은 26 에서도 통과한다).
+
 ```powershell
 npm run ask-worker:once -- --dry-run              # 합성 질문+합성 픽스처로 파이프라인 시험(claim·네트워크 없음, claude 는 실제 호출)
 npm run ask-worker:once -- --dry-run --print-answer
@@ -145,6 +151,37 @@ npm run ask-worker:uninstall
 - 서버를 올리면 관리자 화면에 주제 26개가 바로 보인다. 워커를 갱신할 때까지 **새 주제로 주소를 넣지 않는다.** 옛 워커는 그 요청을 집은 응답을 읽지 못해 처리하지 못하고, 리스 만료를 되풀이하다 오류로 끝난다.
 - 워커를 옛 판으로 되돌리기 전에 새 주제·종류의 확인 자료 수를 센다: `SELECT COUNT(*) FROM evidence_found WHERE status='confirmed' AND moved_at IS NULL AND (domain IN ('language','gross_motor','fine_motor','cognition','letters_numbers','peer','emotion','temperament','autonomy','attachment','discipline','family','sibling','habit','lying') OR gap_kind='또래 발달은 어떤가');` 하나라도 있으면 옛 워커는 확인 자료 목록 전체를 거절해 미러가 더는 갱신되지 않는다(기존 미러 파일은 그대로 쓴다).
 - 순서: 워커를 먼저 옛 판으로 돌린다. 그다음 `ask_need`·`ask_research`·`evidence_found` 에서 새 주제·종류가 든 행을 센다. 0이면 앱을 통째로 되돌리고, 0이 아니면 `shared/research-consts.ts` 의 주제·종류 목록과 이름은 남기고 고르기 코드만 되돌린다(옛 이름표에 없는 값은 화면 글이 `undefined` 가 된다).
+
+**되돌리는 순서(공통)**:
+
+**첫 길: 앱은 그대로 두고 워커만 되돌리거나 스위치를 끈다.** 앱 되돌리기는 위기 안내까지 걷어내므로 화면이나 서버가 고장일 때만 한다.
+
+- 스위치만으로 되는 것: 동시에 찾기(T-K4) `ASK_RESEARCH_PARALLEL=0`, 다시 쓰기(T-K5) `ASK_RESEARCH_REVISE=0`, 자료 찾기 전체 `ASK_RESEARCH=0`·`ASK_RESEARCH_USE=0` 과 서버 `app_setting.research_ui` 끄기. `worker.env` 를 고친 뒤 워커를 다시 시작한다.
+- 워커를 되돌리기 전에 확인 자료 수를 센다(위 SQL).
+- 워커 되돌리기: 워커를 멈추고, 집 PC 워커 복사본에서 `git switch --detach <아래 커밋>`, `npm run ask-worker:install` 순으로 한다. 다시 올릴 때는 `git switch main` 뒤 §3-1 을 따른다.
+- 카드는 쌓여 있어 어느 카드 앞으로 돌리면 그 뒤 카드의 워커 쪽도 함께 빠진다.
+
+| 카드 | 워커를 돌릴 커밋 | 워커에서 빠지는 것 | 앱에 남는 것 |
+|---|---|---|---|
+| T-K1 위기 | `f859c35` | 모델의 위기 판정·위기 답 | 낱말 위기 안내·연락처, 늘어난 위급 낱말, 저장된 위기 답 |
+| T-K2 주제 | `9171b1a` | 새 주제·종류 고르기 | 관리자 화면의 주제 이름(새 주제로 주소를 넣지 않는다) |
+| T-K3 등급 | `2560fc7` | 호스트 등급 매기기 | 서버의 정리·화면 칸 |
+| T-K4 동시에 찾기 | `7082a4d` | 동시에 찾기 | 서버 경로·화면(새 요청이 없다) |
+| T-K5 다시 쓰기 | `898f1a8` | 찾은 자료로 다시 쓰기 | 서버 경로·화면, 이미 쓴 새 판 |
+| T-K6 출처 | `8653ad8` | 새 답에 출처 붙이기 | 저장된 답의 출처 |
+| T-K8 상태 표 | `1825bff` | 상태 정리 표·`homeAsk` | 서버의 가족 기록 경로, 저장된 답 |
+| T-K10 고침 | `863edcc` | 워커의 지시문·검사 고침 | 서버의 위급·위기 낱말 고침 |
+
+**앱까지 되돌릴 때.** 먼저 워커를 되돌리고, 새 주제·종류가 든 행을 세고, 이 문서를 따로 복사해 둔다(되돌리면 이 문서도 옛 판이 된다). 새 브랜치에서 한다.
+
+1. `git log --first-parent --merges --format='%h %s' c753e93..HEAD` 로 병합을 확인하고, `git rev-parse HEAD` 값을 적어 둔다.
+2. 최신부터 하나씩 `git revert --no-edit -m 1 <병합>`. T-K10 병합부터 `863edcc` `1825bff` `8653ad8` `898f1a8` `7082a4d` `a2a689b` `2560fc7` `9171b1a` `f859c35` 까지 모두 한다. 문서만 든 병합을 건너뛰면 충돌이 난다.
+3. `git restore --source=<1에서 적은 값> -- shared/ask-schema.ts shared/crisis.ts shared/research-consts.ts migrations`. 저장된 답과 DB 에 이미 적용한 마이그레이션 때문에 남긴다.
+4. `src/components/ask/VoteBar.tsx`: `setChoice(prevChoice === undefined || prevChoice === REASK_NEW_MATERIAL ? null : prevChoice);` 를 `setChoice(REASK_CHOICES.find((c) => c === prevChoice) ?? null);` 로 바꾸고, 쓰지 않게 된 `REASK_NEW_MATERIAL` import 줄을 지운다.
+5. `tools/ask-worker/family.ts` 의 `REASK_GUIDE` 끝에 `"양육 질문으로 답 받기": "아이 양육 질문으로 보고 답해요.",` 를 더한다.
+6. `npm run ask:schema` 뒤 `npm run typecheck`, `npm run lint`, `npm run format:check`, `npx vitest run --coverage`, `npm run build`.
+
+앱을 되돌리면 위기 안내 카드와 늘어난 위급 낱말이 없어진다. 저장된 위기 답은 읽히지만 위기 연락처 카드는 보이지 않을 수 있다.
 
 **워커를 멈추는 법**: 작업을 끝내는 것(`schtasks /End /TN YJ-AskWorker`)과 node 를 끝내는 것(`taskkill /PID <pid> /T /F`)을 **둘 다** 한다. node 만 끝내면 런처가 60초 뒤 다시 띄운다. `npm run ask-worker:uninstall` 은 작업을 끝내고 지운 뒤, 잠금을 쥔(살아 있고 신호가 최근인) 워커 node 도 `taskkill /T /F` 로 끝낸다.
 
@@ -181,7 +218,7 @@ npm run ask-worker:eval -- --set "<DATA_DIR>\ask-eval\golden.jsonl" --out "<DATA
 각 질문을 `--runs`(기본 2)회 돌려 평균·최저 점수, 항목별(근거·기록·실행·안전·말투) 평균, 같은 질문 단계 차 ≤ 1 비율을
 `eval-<시각>.json` / `.md` 로 저장한다. 결과 파일에는 질문·답변 본문이 없고 id·점수·시간만 있다.
 `--set`·`--out`·`--history`·`--reask` 가 저장소 안이면 거부한다. 저장소에는 형식만 두고 실제 질문·답은 두지 않는다.
-결과 머리에 `claudeVersion`(`claude --version`)과 `reviewModel` 이, run 마다 단계별 실제 모델 ID(`models`)가 남는다.
+결과 머리에 `commit`(짧은 SHA, 커밋하지 않은 변경이 있으면 표시)·`startedAt`·`claudeVersion`(`claude --version`)·`reviewModel` 이(전체 실행은 `runs`·`questions` 도), run 마다 단계별 실제 모델 ID(`models`)가 남는다.
 오류는 `단계:코드`(예: `review:claude_exit` — 마지막으로 진행한 단계)로 남는다.
 
 ### 5-2. 검토 모델 비교용 옵션 (T-Q4a)
@@ -233,7 +270,7 @@ node tools/ask-worker/worker.ts --dry-run --history <history.json> --reask <reas
 node tools/ask-worker/concern-eval.ts --repeat 3
 ```
 
-합성 문장(`concern-fixtures.ts`)을 워커와 같은 풀기 호출(`ASK_EXPAND_MODEL`, 실패하면 다른 모델)로 진짜 모델에 물어 문장마다 맞은 횟수와 합계(놓침·헛울림·`now` 틀림·칸 없음)를 낸다. 통과 기준은 `lost` 놓침 0, 전체 정답 95% 이상이고 아니면 종료 코드 1 이다. 질문 풀기 지시문(`prompts/expand.md`)이나 풀기 모델을 바꾸면 다시 돌린다. CI 에서는 돌리지 않는다.
+합성 문장(`concern-fixtures.ts`)을 워커와 같은 풀기 호출(`ASK_EXPAND_MODEL`, 실패하면 다른 모델)로 진짜 모델에 물어 문장마다 맞은 횟수와 합계(놓침·헛울림·`now` 틀림·칸 없음)를 낸다. 첫 줄에 커밋(커밋하지 않은 변경 표시)·시작 시각·반복 수·문장 수가, 끝줄에 실제로 답한 모델 이름이 남는다(`revise-eval.ts` 도 같다). 통과 기준은 `lost` 놓침 0, 전체 정답 95% 이상이고 아니면 종료 코드 1 이다. 질문 풀기 지시문(`prompts/expand.md`)이나 풀기 모델을 바꾸면 다시 돌린다. CI 에서는 돌리지 않는다.
 
 ## 6. 리드타임 측정
 
@@ -388,6 +425,7 @@ CSS 파일이나 class 로 숨긴 표시는 알 수 없어 보이는 것으로 �
 
 - 줄은 하나다. 판정과 찾기를 차례로 하고, 답 쓰기와는 동시에 돈다. 가족 요청·관리자 주소 넣기(`runOne`)와는 겹치지 않는다.
 - 진행 파일 `%USERPROFILE%\.yj-ask\research-finds\{questionId}-{turnId}.json`(저장소·`DATA_DIR` 밖일 때만 켜진다. 아니면 `research_off` `bad_find_path`). 판정 횟수는 같은 폴더의 `_judge.json` 에 센다. 끝난 파일은 30일 뒤 지운다.
+- **깨진 진행 파일**(JSON·꼴이 맞지 않음): 켤 때와 쉬는 차례마다 본다. 파일 이름에서 질문·턴 번호를 읽을 수 있으면 서버에 `failed`(`error`)를 보고하고, 서버가 받았거나 질문이 없다고(404·409·422) 하면 파일을 지운다. 못 보냈으면 파일을 두고 다음에 다시 보낸다. 번호를 모르면 로그에 코드(`bad_file`)만 남긴다. 그 건의 확보 목록 줄은 고치지 않는다.
 - 상태: `queued` → `judging`/`searching` → `reporting` → `done`. 그 밖에 `covered`(정식 DB 로 충분)·`deferred`·`closed`. 서버에는 찾기 전에 `searching` 을 먼저 보고한다. 끝 보고가 연결 실패·5xx·401·403·408·429 면 파일을 `reporting` 으로 두고 다시 보낸다. 받지 않는 건 하나가 뒤를 막지 않게 다음 건도 보내고, `reporting` 이 된 때(`reportingAt`)부터 30일이 지난 건은 한 번 더 보내 보고 닫는다(질문을 만든 때로 세지 않아, 만료 보고가 짧은 장애 한 번에 닫히지 않는다). 404·409·422 는 `closed`. `enabled:false` 는 찾기를 시작할 때만 `closed` 이고, 그 밖의 보고(미룬 건·끝 상태)에서는 파일을 그대로 둔다.
 - **지워지거나 잠긴 질문**(404·409, 신호의 409 포함): 진행 파일의 주제 문구를 비우고, 이 건의 조사 기록에서 주제 문구·검색어·출처·열어 본 글을 지우며(파일은 하루 5건 셈에 남는다), 이 질문만 걸린 확보 목록의 주제 문구를 비운다.
 - **열려 있는지 묻기**(`status:"check"`, `05`): 판정 전에 미룬 건은 서버에 적지 않으므로, 판정 모델을 부르기 직전과 켤 때·하루 한 번의 정리에서 질문이 아직 열려 있는지만 묻는다. 404·409 면 위와 같이 버린다. 그 밖의 결과(연결 실패, 옛 서버의 422 포함)는 그대로 진행한다.
@@ -510,7 +548,7 @@ CSS 파일이나 class 로 숨긴 표시는 알 수 없어 보이는 것으로 �
 흐름: `context.py`(`source_cards`: ref 마다 근거 DB 를 읽기 전용으로 조회) → `pack.ts` 의 `sources` → 찾은 자료 구역의 출처를 합침 → 검사·검토가 끝난 답에 `attachSources` → 업로드 → 서버 검증 → 화면(`11` §3-13). 근거 DB 를 열지 못하면 출처 없이 답은 그대로 만든다. ref 하나의 출처를 붙이지 못하면(조회 오류, 출처 줄 없음, 기관 이름 빔) 그 ref 만 「바깥 기관」 `link` 항목이 된다(`11` §3-13).
 
 배포: **앱(서버+화면)을 먼저** 올려 옛 답이 그대로 보이는지 확인한 뒤 집 PC 워커를 바꾼다(§3-1). 옛 서버는 새 칸이 든 답을 거절한다.
-되돌리기: **워커를 먼저** 되돌린다. 새 칸이 든 답이 이미 저장돼 있으면 서버의 답 스키마(`shared/ask-schema.ts`) 변경은 남긴다.
+되돌리기: **워커만** 출처를 붙이기 전 판(`8653ad8`)으로 돌리면 새 답에 출처가 붙지 않고, 저장된 답의 출처는 그대로 보인다. 앱까지 되돌릴 때는 「되돌리는 순서(공통)」을 따르며, 서버의 답 스키마(`shared/ask-schema.ts`)는 남긴다.
 
 ## 10. 앱 안 자료 찾기 — 워커 쪽 (T-G2, ADR-0015)
 

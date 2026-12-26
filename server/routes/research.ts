@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { deviceInfo, deviceTagOf } from "../research/admin";
+import { isLevelTen } from "../research/find-block";
 import { domainChoices, foundTag, needLabel, requestLine, REVISE_COPY } from "../research/labels";
 import { checkUrl, hostOf } from "../research/sanitize";
 import { researchEnabled, showUnconfirmed } from "../research/settings";
@@ -149,6 +150,12 @@ researchRoutes.post("/api/ask/:id/research", async (c) => {
     .first<{ x: number }>();
   if (crisis) {
     return errorResponse(422, "validation_error", "입력을 확인해 주세요.", { code: "crisis" });
+  }
+  // 모델이 10단계로 올린 답은 위급 잠금 질문과 같게 거절한다
+  if (await isLevelTen(db, qid)) {
+    return errorResponse(422, "validation_error", "입력을 확인해 주세요.", {
+      code: "redflag_level",
+    });
   }
 
   const [ins] = await db.batch([

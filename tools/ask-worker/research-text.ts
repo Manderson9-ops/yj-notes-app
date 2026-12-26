@@ -1,6 +1,7 @@
 // 근거 빈칸 조사(T-G1)의 글 처리: 주제 문구 검사, 본문 뽑기, 글자 대조, 요약 검사, 화면에 보일 ref. 전부 순수 함수.
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { ILLNESS } from "./checks.ts";
+import { looksNamed } from "./topic-names.ts";
 
 // ── 주제 문구 검사(docs/04 §3-3) ─────────────────────────────
 
@@ -22,6 +23,19 @@ export function parseDenylist(text: string): string[] {
     .map((l) => l.toLowerCase().replace(/\s+/g, ""));
 }
 
+/** 문장부호·가운뎃점·붙임표를 없앤 꼴(「테스트.아이」). */
+const unpunct = (s: string): string => s.replace(/[\s\p{P}\p{S}\p{Cf}ㆍᆞ]+/gu, "");
+
+/** 실명 목록의 낱말이 글에 있는가. 공백을 없앤 꼴과 문장부호까지 없앤 꼴로 견준다. */
+export function hasDenied(text: string, denylist: readonly string[]): boolean {
+  const packed = text.toLowerCase().replace(/\s+/g, "");
+  const bare = unpunct(packed);
+  return denylist.some((w) => {
+    const b = unpunct(w);
+    return packed.includes(w) || (b !== "" && bare.includes(b));
+  });
+}
+
 /**
  * 검색에 실어도 되는 주제 문구면 정리한 값, 아니면 빈 문자열.
  * 실명 목록이 없거나 비었으면 항상 빈 문자열(fail closed).
@@ -34,8 +48,7 @@ export function checkTopic(topic: string, denylist: readonly string[] | null): s
     .replace(/\s+/g, " ")
     .trim();
   if (t === "" || t.length > 40) return "";
-  const packed = t.toLowerCase().replace(/\s+/g, "");
-  if (denylist.some((w) => packed.includes(w))) return "";
+  if (hasDenied(t, denylist) || looksNamed(t)) return "";
   const bad = [DATE, LONG_NUMBER, DISEASE, ILLNESS, ORG, PERSON].some((re) => re.test(t));
   return bad || hasForbiddenWord(t) ? "" : t;
 }
@@ -747,7 +760,11 @@ export function narrowAge(
   around: readonly string[],
   headings: readonly string[] = [],
 ): AgeRange | null {
-  if (headings.some((h) => OTHER_STAGE.test(lowerAscii(scanAges(h).rest)))) return null;
+  const other = (h: string): boolean => {
+    const rest = lowerAscii(scanAges(h).rest);
+    return otherStage(rest) || NOT_A_CHILD.test(rest);
+  };
+  if (headings.some(other)) return null;
   let { min, max } = range;
   for (const age of [...headings, ...around].flatMap((t) => scanAges(t).found)) {
     if (!age) return null;
@@ -758,28 +775,82 @@ export function narrowAge(
   return { min, max };
 }
 
-/** 개월로 읽을 수 없는 연령대 제목: 단위 없는 나이(`Ages 9-12`)와 다른 연령대 낱말. */
-const OTHER_STAGE =
-  /\bages?\s+\p{Nd}|\b(?:teen\p{L}*|tweens?|adolescen\p{L}*|baby|babies|newborns?|infants?|school-?\s?age\p{L}*)\b|초등|중학|고등학생|청소년|신생아|영아|아기/u;
 /** 제목 태그 없이 굵게만 쓴 소제목 한 줄의 한도. */
 const LABEL_MAX = 80;
+/** 개월로 읽을 수 없는 연령대 제목: 단위 없는 나이(`Ages 9-12`·`Grade 3`)와 다른 연령대 낱말. */
+const OTHER_STAGE =
+  /\bages?\s+\p{Nd}|\bgrades?\s*\p{Nd}|\b(?:teen\p{L}*|pre-?teen\p{L}*|tweens?|adolescen\p{L}*|pubert\p{L}*|youth|baby|babies|newborns?|infants?|kindergart\p{L}*|school[-\s]?age\p{L}*|school[-\s]?(?:children|child|kids?)|(?:elementary|primary|middle|high)[-\s]school\p{L}*|(?:big|older)\s(?:kids|children)|young\sadults?|adults?\sonly|for\sadults)\b|초등|중학|고등학생|고학년|학령기|사춘기|청소년|성인|신생아|영아|(?<!유)아기/u;
+/** 다른 연령대 낱말이 있어도 어린아이가 대상인 제목: 입학 준비와 「youth sports」. */
+const ENTRY =
+  /\byouth\ssports?\b|\b(?:ready\sfor|prepar\p{L}+[^.]{0,20}\sfor|start(?:ing)?|transition\p{L}*\sto)\skindergarten\b|(?:유치원|초등(?:학교)?)\s*입학\s*(?:준비|전)/u;
+/** 학령기·청소년·어른: 유아 낱말이 함께 있어도 다른 나이대다. */
+const OLDER =
+  /\bgrades?\s*\p{Nd}|\b(?:teen\p{L}*|pre-?teen\p{L}*|tweens?|adolescen\p{L}*|pubert\p{L}*|youth|school[-\s]?age\p{L}*|school[-\s]?(?:children|child|kids?)|(?:elementary|primary|middle|high)[-\s]school\p{L}*|(?:big|older)\s(?:kids|children)|adults?)\b|초등|중학|고등학생|고학년|학령기|사춘기|청소년|성인/u;
+const YOUNG = /\b(?:toddlers?|preschool\p{L}*|young\schildren)\b|(?<![가-힣])(?:영)?유아|유치원/u;
+const otherStage = (low: string): boolean =>
+  OTHER_STAGE.test(low) && !ENTRY.test(low) && (OLDER.test(low) || !YOUNG.test(low));
+/** 아이가 아닌 사람(임신·수유 중인 사람)을 위한 제목. */
+const NOT_A_CHILD =
+  /\b(?:pregnan\p{L}*|expectant\s(?:mothers?|parents?)|breastfeeding\s(?:women|mothers?|moms?))\b|임신부|임산부|임신\s?중|수유부/u;
+/** 특정 병이 있는 아이를 위한 제목. */
+const SPECIAL_NEEDS =
+  /\b(?:diabet\p{L}*|asthma\p{L}*|epilep\p{L}*|autis\p{L}*|adhd|eczema|cerebral palsy)\b|당뇨|천식|뇌전증|자폐|아토피/u;
+/**
+ * 하지 말라는 것의 목록을 여는 제목. 「Avoid power struggles」「강요하지 않는 식사 지도」처럼 방법을 말하는 제목은 아니다:
+ * 영어는 그 말만 있거나 this/these 로 가리키거나 「:」로 끝날 때, 한국어는 하지 말라는 말로 맺거나 목록을 가리킬 때.
+ */
+const PROHIBITS =
+  /^\s*(?:do not|don['’]?ts?|never|avoid|stop)(?:\s+(?:do|say|doing|saying))?(?:\s+(?:this|these(?:\s+things)?|that|the following))?\s*[:!.]?\s*$|^\s*(?:do not|don['’]?t|never|avoid)\b.*:\s*$|^\s*(?:do not|don['’]?t|never|avoid)\s+(?:(?:these|this|the following)\b|(?:giv|feed|offer|serv|leav|shak|hit|spank|forc)(?:e|ing)?\b|(?:let|put)(?:ting)?\b)|^\s*(?:what not to|things (?:not to|to avoid)|not to do)\b|\bdo not do\b|\b(?:to avoid|to stop doing)\s*:?\s*$|하지\s*(?:마세요|마십시오|마요|마라|말아요|말아\s*주세요|말아야|말\s*것|않아야)|(?:이런|다음)[^.]*지\s*(?:않|말)|(?:하지|지)\s*(?:말아야|않아야)\s*할|^\s*하지\s*(?:말|않)[가-힣]*\s*(?:것|행동|일|말)|금지\s*(?:행동|사항|목록|해야|:|$)|피해야\s*할|피할\s*(?:것|일|행동|말)|삼가/;
+/** 다시 어린아이 이야기로 돌아오는 짧은 줄과, 하라는 말을 여는 짧은 줄. */
+const OWN_STAGE = /^\s*(?:for\s+)?(?:toddlers?|preschool\p{L}*)\b|^\s*(?:유아|영유아)(?!아)/u;
+const DO_LABEL =
+  /^\s*(?:do this|do\s*:|try\b|tips\b|what (?:you can|to) do|instead\b)|해\s*보세요|이렇게 해|좋은 방법/;
+
+/** 이 제목 아래의 인용은 새 할 일이 될 수 없다(대상이 다르거나 하지 말라는 목록). 긴 문단은 제목으로 보지 않는다. */
+export function restrictedHeading(heading: string): boolean {
+  return heading.split(" / ").some((part) => {
+    const h = lowerAscii(part).trim();
+    if (h.length > LABEL_MAX && !h.endsWith(":")) return false;
+    return PROHIBITS.test(h) || NOT_A_CHILD.test(h) || SPECIAL_NEEDS.test(h);
+  });
+}
+
+const isLabel = (p: string): boolean => p.length <= LABEL_MAX && !/[.!?。]["')\]]*\s*$/.test(p);
+
+/**
+ * 인용 위의 굵은 글씨 소제목(제목 태그가 없는 짧은 줄) 가운데 대상이나 하지 말 것을 말하는 가장 가까운 것.
+ * 어린아이 제목이나 「해 보세요」 줄, 진짜 제목 태그를 만나면 그친다. 없으면 빈 글.
+ */
+export function sectionLabel(blocks: readonly Block[], quote: string): string {
+  const needle = fold(quote.trim()).text;
+  const at = needle === "" ? -1 : blocks.findIndex((b) => fold(b.text).text.includes(needle));
+  for (let i = at - 1; i >= 0; i--) {
+    const { tag, text } = blocks[i] ?? { tag: "", text: "" };
+    if (HEADING.test(tag)) return "";
+    if (tag === "li" || !isLabel(text)) continue; // 메뉴·형제 항목은 소제목이 아니다
+    const low = lowerAscii(text);
+    if (restrictedHeading(text) || otherStage(low)) return text;
+    if (OWN_STAGE.test(low) || DO_LABEL.test(low)) return "";
+  }
+  return "";
+}
 
 /**
  * 인용 앞에서 가장 가까운, 나이 식이 든 문단. 제목 태그가 없는 소제목에서 절의 나이를 어림한다.
  * labelsOnly 면 문장으로 끝나지 않는 짧은 줄만 본다(제목을 아는 HTML 에서 본문 속 나이까지 보지 않게).
+ * 나이 식이 없는 소제목(`Teens`·`Avoid`)은 `sectionLabel` 이 본다.
  */
 export function nearestAgeBefore(
   paragraphs: readonly string[],
   quote: string,
   labelsOnly = false,
 ): string {
-  const label = (p: string): boolean => p.length <= LABEL_MAX && !/[.!?。]["')\]]*\s*$/.test(p);
   const needle = fold(quote.trim()).text;
   const at = paragraphs.findIndex((p) => fold(p).text.includes(needle));
   return (
     paragraphs
       .slice(0, Math.max(at, 0))
-      .findLast((p) => scanAges(p).found.length > 0 && (!labelsOnly || label(p))) ?? ""
+      .findLast((p) => scanAges(p).found.length > 0 && (!labelsOnly || isLabel(p))) ?? ""
   );
 }
 

@@ -2,6 +2,7 @@
 // 자료 글·주소는 로그·오류에 쓰지 않는다. 워커를 믿지 않고 출처를 다시 정리한다.
 import type { Hono } from "hono";
 import type { AppEnv } from "../app";
+import { crisisClosed } from "../ask/closed";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { checkUrl, cleanSource, hostOf } from "../research/sanitize";
 import { researchEnabled, showUnconfirmed } from "../research/settings";
@@ -13,24 +14,19 @@ const invalid = () => errorResponse(422, "validation_error", "입력을 확인�
 const closed = () =>
   errorResponse(409, "conflict", "지금 상태에서는 할 수 없어요.", { code: "closed" });
 
-/** 위기 종류가 애매함(unclear)뿐이면 막지 않는다. */
-const crisisIn = (column: string) =>
-  `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, '$.crisis') k WHERE k.value <> 'unclear')`;
-
 /** 이 질문(·턴)에 지금도 찾아도 되는가. */
 async function open(db: D1Database, questionId: number, turnId: number): Promise<boolean> {
   const q = await db
     .prepare(
       `SELECT 1 AS x FROM ask_question q
        WHERE q.id = ?1 AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0
-         AND NOT EXISTS (SELECT 1 FROM ask_answer a WHERE a.question_id = q.id AND ${crisisIn("a.answer_json")})
+         AND NOT EXISTS (SELECT 1 FROM ask_answer a WHERE a.question_id = q.id AND a.level >= 10)
          AND (?2 = 0 OR EXISTS (SELECT 1 FROM ask_turn t WHERE t.id = ?2 AND t.question_id = q.id
-               AND t.kind = 'followup' AND t.deleted_at IS NULL AND t.red_flag = 0
-               AND NOT ${crisisIn("t.reply_json")}))`,
+               AND t.kind = 'followup' AND t.deleted_at IS NULL AND t.red_flag = 0))`,
     )
     .bind(questionId, turnId)
     .first<{ x: number }>();
-  return q !== null;
+  return q !== null && !(await crisisClosed(db, questionId));
 }
 
 interface Link {

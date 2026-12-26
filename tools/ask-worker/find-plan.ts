@@ -8,12 +8,14 @@ import {
   checkTopic,
   cleanWeb,
   DATE,
+  hasDenied,
   LONG_NUMBER,
   ORG,
   PERSON,
   QUOTE_MAX,
 } from "./research-text.ts";
 import { storedLinkOnly } from "./research-grade.ts";
+import { looksNamed } from "./topic-names.ts";
 import { REPEAT_DAYS, type ResearchRecord } from "./research-store.ts";
 
 export const GIST_MAX = 200;
@@ -349,15 +351,10 @@ function swapWords(s: string): string | null {
     .replace(/등원\s+(?=등원)/g, "");
 }
 
-const named = (s: string, denylist: readonly string[]): boolean => {
-  const packed = s.toLowerCase().replace(/\s+/g, "");
-  return denylist.some((w) => packed.includes(w));
-};
-
 export function searchTopic(topic: string, denylist: readonly string[] | null): string {
   const t = topic.normalize("NFKC");
   // 바꾸기 전 글로 먼저 본다(목록의 낱말에 바꿀 낱말이 들어 있을 수 있다). 바꾼 뒤에는 checkTopic 이 다시 본다
-  if (denylist && named(t, denylist)) return "";
+  if (denylist && hasDenied(t, denylist)) return "";
   const swapped = swapWords(t);
   return swapped === null ? "" : checkTopic(swapped, denylist);
 }
@@ -368,15 +365,18 @@ export function gistOf(body: string, denylist: readonly string[] | null): string
   const kept = body
     .normalize("NFKC")
     .split(/(?<=[.?!。\n])/)
-    .flatMap((s) => (named(s, denylist) ? [] : (swapWords(s) ?? [])))
+    .flatMap((s) => (hasDenied(s, denylist) ? [] : (swapWords(s) ?? [])))
     .map((s) => s.replace(/\s+/g, " ").trim())
     .filter(
       (s) =>
         s !== "" &&
-        !named(s, denylist) &&
+        !hasDenied(s, denylist) &&
+        !looksNamed(s) &&
         ![DATE, LONG_NUMBER, ORG, PERSON].some((re) => re.test(s)),
     );
-  return kept.join(" ").slice(0, GIST_MAX);
+  // 이름이 문장부호에서 갈린 꼴(「테스트.아이」)은 이어 붙인 글에서 한 번 더 본다
+  const gist = kept.join(" ");
+  return hasDenied(gist, denylist) ? "" : gist.slice(0, GIST_MAX);
 }
 
 // ── 갈래 ─────────────────────────────────────────────────────

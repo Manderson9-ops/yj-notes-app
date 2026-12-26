@@ -1,4 +1,5 @@
 // GET /api/ask/:id 의 `find` 와 목록의 알림 글(동시에 찾기, T-K4 · docs/05).
+import { crisisClosed, crisisClosedAmong } from "../ask/closed";
 import { FIND_COPY, foundTag, REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { researchEnabled, showUnconfirmed } from "./settings";
@@ -25,6 +26,15 @@ function strings(json: string): string[] {
   }
 }
 
+/** 지금 답이 10단계인가. */
+export async function isLevelTen(db: D1Database, questionId: number): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT 1 AS x FROM ask_answer WHERE question_id = ?1 AND level >= 10")
+    .bind(questionId)
+    .first<{ x: number }>();
+  return row !== null;
+}
+
 /** 미뤘다가 찾은 지 7일 안인 질문의 목록 알림 글. 고쳤으면 그 말, 고칠 것이 없었으면 없다. */
 export async function laterFound(db: D1Database, now: number): Promise<Map<number, string>> {
   if (!(await findOn(db))) return new Map();
@@ -34,12 +44,18 @@ export async function laterFound(db: D1Database, now: number): Promise<Map<numbe
        JOIN ask_question q ON q.id = f.question_id
        LEFT JOIN ask_revise r ON r.find_id = f.id
        WHERE f.status = 'found' AND f.code = 'later' AND f.updated_at > ?1
-         AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0`,
+         AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0
+         AND NOT EXISTS (SELECT 1 FROM ask_answer a WHERE a.question_id = q.id AND a.level >= 10)`,
     )
     .bind(new Date(now - FIND_NOTE_MS).toISOString())
     .all<{ question_id: number; revise: string | null; revise_code: string | null }>();
+  const closed = await crisisClosedAmong(
+    db,
+    results.map((r) => r.question_id),
+  );
+  const shown = results.filter((r) => !closed.has(r.question_id));
   return new Map(
-    results
+    shown
       .filter((r) => r.revise !== "kept" || r.revise_code === "closed")
       .map((r) => [r.question_id, r.revise === "done" ? REVISE_COPY.note : FIND_COPY.found]),
   );
@@ -52,11 +68,12 @@ export async function laterFound(db: D1Database, now: number): Promise<Map<numbe
 export async function findBlock(
   db: D1Database,
   q: { id: number; red_lock: number; red_flag: number },
-  crisis: boolean,
   hidden: ReadonlySet<string>,
   now: number,
 ): Promise<FindBlock | null> {
-  if (crisis || q.red_lock === 1 || q.red_flag === 1 || !(await findOn(db))) return null;
+  if (q.red_lock === 1 || q.red_flag === 1 || !(await findOn(db))) return null;
+  // 모델이 10단계로 올린 답과 부모 위기(지금 답·턴)는 위급 잠금처럼 자료를 보이지 않는다
+  if ((await isLevelTen(db, q.id)) || (await crisisClosed(db, q.id))) return null;
   const row = await db
     .prepare(
       `SELECT id, status, missing, places, updated_at FROM ask_find

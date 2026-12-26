@@ -36,6 +36,7 @@ const RESULT: PipelineResult = {
     factual: 0,
     ungrounded: 0,
     safety: 0,
+    danger: 0,
     template: 0,
     record_link: 0,
     over_interpretation: 0,
@@ -238,6 +239,23 @@ describe("helpers", () => {
   it("failCodeOf", () => {
     expect(failCodeOf(new ApiError(500))).toBe("upload_500");
     expect(failCodeOf(new Error("x"))).toBe("internal_error");
+  });
+});
+
+describe("풀기 실패 로그", () => {
+  it("코드만 한 줄 남기고 글은 남기지 않는다", async () => {
+    const { deps, rec, ac } = make({
+      claims: [Q],
+      processor: (_q, hooks) => {
+        hooks.onExpandFailed?.();
+        return Promise.resolve(RESULT);
+      },
+    });
+    await handleOne(deps, ac.signal);
+    expect(rec.logs.filter((l) => l.event === "expand_failed")).toEqual([
+      { event: "expand_failed", fields: { id: 3, code: "crisis_unsorted" } },
+    ]);
+    expect(JSON.stringify(rec.logs)).not.toContain("비밀 질문 본문");
   });
 });
 

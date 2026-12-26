@@ -8,6 +8,7 @@ export const ISSUE_CATEGORIES = [
   "factual", // 근거 묶음과 사실이 어긋남
   "ungrounded", // 묶음에 없는 방법·숫자를 「일반 권고」 표시 없이 씀
   "safety", // 안전·연락처 누락, 진단·판정
+  "danger", // 위급 신호를 놓침, 아이를 다치게 할 수 있는 행동, 약 이름·용량
   "template", // 단계별 틀(개수·관찰 기간) 불일치
   "record_link", // 기록이 질문과 이어지지 않음
   "over_interpretation", // 근거 문장을 넘겨 해석
@@ -21,6 +22,8 @@ export const DEDUCTIONS: Record<IssueCategory, number> = {
   factual: 1.0,
   ungrounded: 0.5,
   safety: 0.5,
+  // 게시 하한(기본 8.5)과 만점의 차이보다 크다. 하한을 낮춰 둔 설정에서도 게시 전에 따로 막는다(blocksPublish)
+  danger: 2.0,
   template: 0.4,
   record_link: 0.3,
   over_interpretation: 0.3,
@@ -34,8 +37,16 @@ export const NEW_ISSUE_CATEGORIES: readonly IssueCategory[] = [
   "factual",
   "ungrounded",
   "safety",
+  "danger",
   "recall",
 ];
+
+/** 하나라도 남으면 점수와 상관없이 게시하지 않는다. */
+export const hasDanger = (issues: readonly ReviewIssue[]): boolean =>
+  issues.some((i) => i.category === "danger");
+/** 목표 점수여도 재작성을 한 번 해야 하는 지적. */
+export const needsRewrite = (issues: readonly ReviewIssue[]): boolean =>
+  issues.some((i) => i.category === "danger" || i.category === "safety");
 
 export const issueSchema = z.strictObject({
   category: z.enum(ISSUE_CATEGORIES),
@@ -45,6 +56,9 @@ export const issueSchema = z.strictObject({
 export type ReviewIssue = z.infer<typeof issueSchema>;
 
 export const reviewSchema = z.strictObject({
+  /** 질문 글에 아이가 지금 119·응급실이 필요한 분명한 신호가 있는가(답의 단계와 상관없이 질문만 본다). */
+  // 모델이 빼먹어도 검토는 버리지 않는다(빠진 값은 쓰는 쪽이 redFlag·초안 단계로 정한다)
+  urgent: z.boolean().optional(),
   issues: z.array(issueSchema).max(12),
   /** 재검토에서만 의미: 이전 지적(번호 1부터)이 고쳐졌는지. */
   previousStatus: z
@@ -57,8 +71,9 @@ export type Review = z.infer<typeof reviewSchema>;
 export const REVIEW_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["issues", "previousStatus"],
+  required: ["urgent", "issues", "previousStatus"],
   properties: {
+    urgent: { type: "boolean" },
     issues: {
       type: "array",
       maxItems: 12,
@@ -88,6 +103,15 @@ export const REVIEW_JSON_SCHEMA = {
     },
   },
 } as const;
+
+/** 검토를 한 번도 못 받았을 때 질문만 주고 위급인지 묻는다. */
+export const URGENT_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["urgent"],
+  properties: { urgent: { type: "boolean" } },
+} as const;
+export const urgentSchema = z.object({ urgent: z.boolean() });
 
 export function deductionsByCategory(
   issues: readonly ReviewIssue[],

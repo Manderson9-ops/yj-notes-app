@@ -269,6 +269,7 @@ describe("eval 통계", () => {
       factual: 0,
       ungrounded: 0.5,
       safety: 0,
+      danger: 0,
       template: 0,
       record_link: 0,
       over_interpretation: 0,

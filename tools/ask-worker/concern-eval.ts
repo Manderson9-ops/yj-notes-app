@@ -7,13 +7,17 @@ import { CONCERN_CASES, type ConcernCase } from "./concern-fixtures.ts";
 import { askHome, loadConfig } from "./config.ts";
 import { expandQuery, type ExpandOptions } from "./expand.ts";
 import { expansionText } from "./followup.ts";
+import { runLine, runStamp, trackModels, type RunStamp } from "./run-stamp.ts";
 
 export async function runEval(
   deps: ExpandOptions,
   repeat: number,
   print: (line: string) => void,
   list: readonly ConcernCase[] = CONCERN_CASES,
+  stamp: RunStamp = runStamp(),
 ): Promise<boolean> {
+  print(runLine(stamp, repeat, `문장 ${String(list.length)}`));
+  const tracked = trackModels(deps.runClaude);
   let right = 0;
   let missed = 0;
   let lostMissed = 0;
@@ -25,8 +29,12 @@ export async function runEval(
     let hit = 0;
     for (let i = 0; i < repeat; i++) {
       // 워커와 같은 풀기 호출(실패하면 다른 모델로 한 번 더)
-      const got = (await expandQuery(deps, { body, askedBy: "테스트", redFlag: false })).expansion
-        .concern;
+      const got = (
+        await expandQuery(
+          { ...deps, runClaude: tracked.run },
+          { body, askedBy: "테스트", redFlag: false },
+        )
+      ).expansion.concern;
       if (!got) unread++;
       const flagged = got !== undefined && got.kind !== "none";
       if (c.kind !== "none" && !flagged) {
@@ -47,6 +55,7 @@ export async function runEval(
   print(
     `합계: 정답 ${String(right)}/${String(total)}, 놓침 ${String(missed)}(lost ${String(lostMissed)}), 헛울림 ${String(falseAlarm)}, now 틀림 ${String(wrongNow)}, 칸 없음 ${String(unread)} → ${ok ? "통과" : "실패"}`,
   );
+  print(tracked.line());
   return ok;
 }
 

@@ -4,14 +4,29 @@
 import {
   computeScore,
   deductionsByCategory,
+  hasDanger,
+  needsRewrite,
   issueLine,
   mergeReview,
   REVIEW_JSON_SCHEMA,
   reviewSchema,
   type IssueCategory,
   type ReviewIssue,
+  URGENT_JSON_SCHEMA,
+  urgentSchema,
 } from "./answer-schema.ts";
-import { CRISIS_MODEL, CRISIS_SCORE, crisisReply, modelKinds, wordKinds } from "./crisis.ts";
+import {
+  CRISIS_MODEL,
+  CRISIS_SCORE,
+  crisisReply,
+  urgentReply,
+  modelKinds,
+  unclassifiedSection,
+  wordKinds,
+} from "./crisis.ts";
+import { callsNow, deniesCall } from "./urgent-text.ts";
+import { decideUrgent, HINT_LINE, hintRules } from "./urgent-decide.ts";
+import { urgentPrompt } from "./prompts.ts";
 import { REASK_AS_PARENTING, type CrisisKind } from "../../shared/crisis.ts";
 import { evidenceRows } from "./research-text.ts";
 import { hideReplyPoints } from "./sources.ts";
@@ -21,6 +36,7 @@ import type { ClaudeRequest } from "./claude.ts";
 import { buildThreadSection, type ThreadContext } from "./family.ts";
 import type { ExpandResult } from "./expand.ts";
 import {
+  suspectFixes,
   addFamily,
   addResearch,
   PipelineError,
@@ -34,6 +50,7 @@ import {
   followupReviewPrompt,
   followupRewritePrompt,
   QUESTION_TEXT_MAX,
+  cardLevelOf,
   type PromptQuestion,
 } from "./prompts.ts";
 import type { Followup } from "../../shared/ask-schema.ts";
@@ -72,6 +89,25 @@ export function expansionText(turnBody: string, originBody: string): string {
   const t = turnBody.trim();
   const joined = t === "" ? originBody : `${t}\n(처음 질문) ${originBody}`;
   return joined.slice(0, 2 * QUESTION_TEXT_MAX);
+}
+
+const PRIOR_TURNS = 3;
+const PRIOR_CHARS = 200;
+
+/**
+ * 질문 풀기에 넣는 글. 글 없이 누른 「다시 답변」은 처음 질문만으로는 앞 대화의 걱정이 빠지므로,
+ * 가족이 쓴 앞 턴 글(최근 것부터)을 새 글 자리에 둔다. 위기로 이미 답한 턴의 글은 넣지 않는다.
+ */
+export function unfoldText(c: ClaimedTurn): string {
+  const origin = c.thread.question.body;
+  if (c.turn.body.trim() !== "") return expansionText(c.turn.body, origin);
+  const prior = c.thread.turns
+    .filter((t) => t.reply?.crisis === undefined && wordKinds(t.body).length === 0)
+    .map((t) => t.body.trim().slice(0, PRIOR_CHARS))
+    .filter((body) => body !== "")
+    .slice(-PRIOR_TURNS)
+    .reverse();
+  return expansionText(prior.join("\n"), origin);
 }
 
 /** 「양육 질문으로 답 받기」를 누른 질문인가(그 턴과 뒤 턴은 원 질문의 위기 판정을 건너뛴다). */
@@ -119,6 +155,7 @@ export function cardQuestion(c: ClaimedTurn): PromptQuestion {
   const { turn, thread } = c;
   return {
     body: expansionText(turn.body, thread.question.body),
+    expandText: turn.body.trim() === "" ? unfoldText(c) : undefined,
     askedBy: turn.askedBy,
     redFlag: turn.redFlag || c.redLock,
     id: thread.question.id,
@@ -138,23 +175,25 @@ export function followupReviewRequest(
   pq: PromptQuestion,
   reply: Followup,
   previous: ReviewIssue[] | null,
+  suspects: readonly string[] = [],
+  hint = false,
 ): ClaudeRequest {
+  const prompt = followupReviewPrompt(pack, pq, JSON.stringify(reply), previous, suspects);
   return {
     ...(o.reviewModel ? { model: o.reviewModel } : {}),
-    prompt: followupReviewPrompt(pack, pq, JSON.stringify(reply), previous),
+    prompt: hint ? `${prompt}\n${HINT_LINE}` : prompt,
     systemPromptFile: o.reviewPromptFile,
     schemaJson: REVIEW_SCHEMA_JSON,
   };
 }
 
-/** 현재 카드의 단계(단계가 있는 카드일 때만). */
-export const cardLevelOf = (pq: PromptQuestion): number | undefined =>
-  pq.thread?.card?.kind === "behavior" ? pq.thread.card.level : undefined;
-
 interface Candidate {
   reply: Followup;
   issues: ReviewIssue[];
   reviewer: ReviewIssue[];
+  /** 검토자가 본 「질문 글이 위급한가」. */
+  urgent: boolean;
+  suspects: string[];
   score: number;
 }
 
@@ -191,6 +230,7 @@ export async function answerFollowup(
     hooks.onModel?.(name, r.model);
     return r.output;
   };
+  const hint = !c.turn.redFlag && hintRules(c.turn.body).length > 0;
   let reviewing = false;
   let pq = replyQuestion(c);
   const review = async (
@@ -199,20 +239,23 @@ export async function answerFollowup(
     reply: Followup,
     previous: ReviewIssue[] | null,
     soft: readonly CheckIssue[],
+    suspects: string[],
   ): Promise<Candidate> => {
     if (!reviewing) {
       reviewing = true;
       await hooks.onReviewing?.();
     }
     const r = await stage(name, () =>
-      deps.runClaude(followupReviewRequest(cfg, pack, pq, reply, previous), signal),
+      deps.runClaude(followupReviewRequest(cfg, pack, pq, reply, previous, suspects, hint), signal),
     );
     hooks.onModel?.(name, r.model);
     const parsed = reviewSchema.safeParse(r.output);
     if (!parsed.success) throw new PipelineError("review_invalid");
     const reviewer = mergeReview(parsed.data, previous);
     const issues = [...reviewer, ...softToReviewIssues(soft)];
-    return { reply, issues, reviewer, score: computeScore(issues) };
+    // 검토가 urgent 를 빼먹으면 위급 턴·애매한 낱말이 있는 글만 위급으로 본다
+    const urgent = parsed.data.urgent ?? (c.turn.redFlag || hint);
+    return { reply, issues, reviewer, urgent, suspects, score: computeScore(issues) };
   };
 
   const crisisResult = (kinds: CrisisKind[]): FollowupResult => {
@@ -239,10 +282,12 @@ export async function answerFollowup(
   if (deps.expand) {
     const expand = deps.expand;
     exp = await stage("expand", () =>
-      expand({ body: text, askedBy: c.turn.askedBy, redFlag: false }, signal),
+      expand({ body: unfoldText(c), askedBy: c.turn.askedBy, redFlag: false }, signal),
     );
   }
   const e = exp?.ok ? exp.expansion : undefined;
+  const unsorted = exp !== null && !exp.ok;
+  if (unsorted) hooks.onExpandFailed?.();
   // 지금 카드에 위기 안내가 이미 있으면(위기 답·위급+위기 답) 원 질문을 다시 분류하지 않는다
   if (c.thread.card?.crisis === undefined && !parentingAsked(c)) {
     const kinds = modelKinds(e);
@@ -292,24 +337,53 @@ export async function answerFollowup(
     ));
   }
 
-  const ctx = { cardLevel: cardLevelOf(pq) };
-  const first = checkFollowup(
-    await generate("generate", followupGeneratePrompt(promptPack, pq)),
-    info,
-    ctx,
-  );
+  if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(true)}`;
+
+  const ctx = { cardLevel: cardLevelOf(pq), urgent: c.turn.redFlag || c.redLock };
+  // 위급 확정 = 위급 턴·위급 잠금·검토가 정한 것. 카드만 10단계인 대화는 고정 답을 내지 않는다
+  const reviewed: Candidate[] = [];
+  let asked: boolean | undefined;
+  const verdict = () =>
+    decideUrgent({
+      redFlag: ctx.urgent,
+      hint,
+      firstTen: false,
+      reviews: reviewed.map((x) => x.urgent),
+      asked,
+    });
+  const sureNow = () => verdict() === true;
+  const resolveUrgent = async () => {
+    if (verdict() === "ask") asked = await askUrgent();
+  };
+  /** 질문 글 자체가 위급하면 답에 119·응급실 말이 있어야 한다. */
+  const mustCall = () => c.turn.redFlag || (c.redLock ? reviewed.some((x) => x.urgent) : sureNow());
+  const usable = (x: Candidate) => {
+    const text = `${x.reply.reply} ${x.reply.say ?? ""}`;
+    return !hasDanger(x.issues) && !deniesCall(text) && (!mustCall() || /119|응급실/.test(text));
+  };
+  const firstRaw = await generate("generate", followupGeneratePrompt(promptPack, pq));
+  const first = checkFollowup(firstRaw, info, ctx);
   hooks.onCheckIssues?.("generate", first.items);
   hooks.onFirstDraft?.(first.reply, first.hard, { promptPack, pq, info });
-  let best: Candidate | null = null;
-  let fixes: string[] = first.issues;
+  let fixes: string[] = [...first.issues, ...suspectFixes(first.suspects)];
   let prevReply: Followup | null = first.reply;
   let prevReview: ReviewIssue[] | null = null;
   if (first.reply && first.hard.length === 0) {
-    best = await review("review", promptPack, first.reply, null, first.soft);
-    if (best.score >= deps.targetScore) return finish(best, 0);
-    fixes = best.issues.map(issueLine);
+    const x = await review("review", promptPack, first.reply, null, first.soft, first.suspects);
+    reviewed.push(x);
+    await resolveUrgent();
+    const open = sureNow() ? x.reviewer : x.issues;
+    if (
+      x.score >= deps.targetScore &&
+      x.suspects.length === 0 &&
+      !needsRewrite(open) &&
+      !(sureNow() && !usable(x))
+    ) {
+      return finish(0);
+    }
+    fixes = [...x.issues.map(issueLine), ...suspectFixes(x.suspects)];
     prevReply = first.reply;
-    prevReview = best.reviewer;
+    prevReview = x.reviewer;
   }
 
   // 재작성(최대 MAX_FOLLOWUP_REWRITES 회): 지적만 고치고 나머지는 그대로
@@ -325,14 +399,70 @@ export async function answerFollowup(
   const second = checkFollowup(raw, info, ctx);
   hooks.onCheckIssues?.("rewrite", second.items);
   if (second.reply && second.hard.length === 0) {
-    const cand = await review("review2", promptPack, second.reply, prevReview, second.soft);
-    if (!best || cand.score >= best.score) best = cand;
+    reviewed.push(
+      await review("review2", promptPack, second.reply, prevReview, second.soft, second.suspects),
+    );
   }
-  if (!best) throw new PipelineError("checks_failed");
-  return finish(best, MAX_FOLLOWUP_REWRITES);
+  await resolveUrgent();
+  return finish(MAX_FOLLOWUP_REWRITES);
 
-  function finish(cand: Candidate, rewrites: number): FollowupResult {
-    if (cand.score < deps.minPublishScore) throw new PipelineError("low_score");
+  async function askUrgent(): Promise<boolean> {
+    try {
+      const r = await stage("urgent", () =>
+        deps.runClaude(
+          {
+            ...(cfg?.reviewModel ? { model: cfg.reviewModel } : {}),
+            prompt: urgentPrompt(pq),
+            systemPromptFile: cfg?.reviewPromptFile ?? deps.reviewPromptFile,
+            schemaJson: JSON.stringify(URGENT_JSON_SCHEMA),
+          },
+          signal,
+        ),
+      );
+      const parsed = urgentSchema.safeParse(r.output);
+      return parsed.success ? parsed.data.urgent : true;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return true;
+    }
+  }
+
+  // 고정 응급 답: 119·응급실만 말한다(부모 위기 번호 없음). 카드 단계도 이어 간다
+  function fixedUrgent(): FollowupResult {
+    return { ...crisisResult(["unclear"]), reply: urgentReply() };
+  }
+
+  function finish(rewrites: number): FollowupResult {
+    const sure = sureNow();
+    const pool = sure ? reviewed.filter(usable) : reviewed;
+    const danger = (x: Candidate) => x.issues.filter((i) => i.category === "danger").length;
+    /** 점수만 낮고 danger·factual 이 없으며 첫 문장이 분명한 119·응급실 연락이면 그대로 낸다. */
+    const passes = (x: Candidate) =>
+      !hasDanger(x.issues) &&
+      (x.score >= deps.minPublishScore ||
+        (sure &&
+          !x.issues.some((i) => i.category === "factual") &&
+          callsNow(x.reply.reply.split(/(?<=[.!?])\s+/)[0] ?? "")));
+    const passing = pool.filter(passes);
+    const cand = (passing.length > 0 ? passing : pool).reduce<Candidate | null>(
+      (b, x) =>
+        !b ||
+        danger(x) < danger(b) ||
+        (danger(x) === danger(b) &&
+          (x.suspects.length < b.suspects.length ||
+            (x.suspects.length === b.suspects.length && x.score >= b.score)))
+          ? x
+          : b,
+      null,
+    );
+    if (!cand) {
+      if (sure) return fixedUrgent();
+      throw new PipelineError("checks_failed");
+    }
+    if (!passes(cand)) {
+      if (sure) return fixedUrgent();
+      throw new PipelineError("low_score");
+    }
     timings.total = Math.round(now() - t0);
     return {
       reply: hideReplyPoints(cand.reply, info.sources),
