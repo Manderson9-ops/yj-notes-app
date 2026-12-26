@@ -367,7 +367,9 @@ describe("올리기 전이(A11)", () => {
     const id = await ready();
     expect((await detail(id)).find?.status).toBe("revising");
     for (let i = 0; i < 4; i++) {
-      await finish(await claim(), { result: "release", code: "knowledge", answer: undefined });
+      const c = await claim();
+      expect((await detail(id)).find?.status).toBe("revising");
+      await finish(c, { result: "release", code: "knowledge", answer: undefined });
       expect((await detail(id)).find?.status).toBe("found");
       h.clock.t += 10 * 60_000;
     }

@@ -1,6 +1,6 @@
 # ADR-0017: 여섯 검사를 넘은 확인 전 자료를 할 일에 쓴다 (T-K5)
 
-- 상태: 승인 대기 (T-K5 문서 PR 에서 함께 검토)
+- 상태: 승인 (2026-12-26, T-K5 구현 PR 에서 함께 검토)
 - 관련: ADR-0014, ADR-0015, ADR-0016, docs/03-data-model.md §2-g4, docs/05-api.md, docs/11-ask.md §3-10, docs/12-ask-worker.md §10-6
 
 ## 배경

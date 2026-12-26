@@ -1606,6 +1606,16 @@ describe("찾은 자료로 답 고치기", () => {
     },
   );
 
+  it("다른 나이의 절에서 뽑은 인용은 글의 대상 나이가 맞아도 고치지 않는다", async () => {
+    const { w } = await searched({
+      html: HTML.replace(`<p>${QUOTE}</p>`, `<h2>Ages 9 to 12 years</h2><p>${QUOTE}</p>`),
+      revise: {},
+    });
+    expect(await w.idle()).toMatchObject({ ran: false });
+    expect(reviseRows()).toEqual([{ status: "kept", code: "not_usable", attempts: 0 }]);
+    expect(w.reviseCalls).toEqual([]);
+  });
+
   it("정식 DB 읽기가 실패하면 모델을 부르지 않고 2판도 없다", async () => {
     // 진짜 읽기 함수에 실행할 수 없는 파이썬 경로를 물린다
     const knowledge = (domains: readonly string[], signal: AbortSignal) =>

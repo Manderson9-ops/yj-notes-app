@@ -528,7 +528,7 @@ function sentenceCuts(text: string): number[] {
 
 // 구절 밖의 절에 있으면 범위를 바꿀 수 있는 말. 넓게 잡는다(막는 쪽으로 틀리는 것은 괜찮다).
 const AGE_QUALIFIER =
-  /\b(?:less|under|below|younger|older|up|until|till|before|after|over|above|beyond|than|from|least|most|birth|born|not|no|never|except|excluding|unless|prior|onwards?|upwards?|minimum|maximum|max|min|newborns?|infants?|avoid|stop|without|first|within|through|thru|almost|nearly)\b|n't\b|[<>≤≥+~]|미만|이하|이상|초과|이전|이후|전(?!문|체|반)|후(?!기)|까지|부터|보다|아닌|아니|않|제외|말고|넘|지나|지난|아래|어리|어린(?!이)|못|안\s*(?:된|돼|되)/;
+  /\b(?:less|under|below|younger|older|up|until|till|before|after|over|above|beyond|than|from|least|most|birth|born|not|no|never|except|excluding|unless|prior|onwards?|upwards?|minimum|maximum|max|min|newborns?|infants?|avoid|stop|without|first|within|through|thru|almost|nearly|limit|cut-?off|unsuitable|skip|ends?|lasts?|continue|other|another|too|wrong|dangerous|siblings?)\b|n't\b|[<>≤≥+~]|미만|이하|이상|초과|이전|이후|전(?!문|체|반)|후(?!기)|까지|부터|보다|아닌|아니|않|제외|말고|넘|지나|지난|아래|상한|최대|최소|피하|피해|금지|그만|끝나|다른|동생|누나|오빠|언니|어리|어린(?!이)|못|안\s*(?:된|돼|되)/;
 /** 다른 나이 식: 숫자, 단위·이음말이 붙은 영어 수, 우리말 나이. */
 const OTHER_AGE =
   /\p{Nd}|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eighteen)\b[\s-]*(?:years?|months?|weeks?|yrs?|to|through|and|or)\b|(?:첫|한|두|세|네|다섯)\s*(?:돌|살)/u;
@@ -555,6 +555,12 @@ const NEAR_AFTER = new Set(
   ).split(" "),
 );
 
+/** 나이인지 기간인지 모르는 꼴(`for 2 years`). 뒤에 아이를 가리키는 말이 있어야 나이로 본다. */
+const BARE_SPAN = /^(?:for\s+)?\d+(?:\s*(?:-|to)\s*\d+)?[\s-]*(?:years?|months?|yrs?|mos?)$/;
+/** 마침표로 끊었지만 앞 문장의 나이를 바꾸는 말(`2 years. Or younger.`). */
+const NEXT_SENTENCE =
+  /^\s*(?:or|and)\s+(?:younger|under|less|below|older|over|up|above|more|before|after)\b/;
+
 function nearOk(needle: string, left: string, right: string): boolean {
   const words = left.match(/[\p{L}\p{N}]+/gu) ?? [];
   while (NEAR_SKIP.has(words.at(-1) ?? "")) words.pop();
@@ -571,7 +577,9 @@ function nearOk(needle: string, left: string, right: string): boolean {
     next === undefined
       ? /^\s*(?:[.,:;!?)"'」]|$)/.test(right)
       : NEAR_AFTER.has(next) || NEAR_AFTER.has(next.replace(PARTICLE, ""));
-  return leftOk && rightOk;
+  const duration =
+    BARE_SPAN.test(needle) && /\bfor\s*$/.test(needle.startsWith("for ") ? "for" : left);
+  return leftOk && rightOk && !(duration && next === undefined);
 }
 
 /** 절 나누기. 쉼표로는 나누지 않는다: `under, say, 2 years` 처럼 조건이 쉼표 너머에 남는다. */
@@ -620,6 +628,7 @@ function ageSpots(phrase: string, title: string, paragraphs: readonly string[]):
           !AGE_QUALIFIER.test(outside) &&
           !OTHER_AGE.test(outside) &&
           !/^\s*위(?!한|해)/.test(right) &&
+          !NEXT_SENTENCE.test(low.slice(stop)) &&
           !DANGLING_BEFORE.test(lowerAscii(prev)) &&
           !DANGLING_AFTER.test(lowerAscii(next)),
       });
@@ -713,8 +722,8 @@ const onlyFiller = (rest: string): boolean =>
     (w) => AGE_FILLER.has(w) || AGE_FILLER.has(w.replace(PARTICLE, "")),
   );
 
-/** 나이 구절 → 개월 범위. 단위가 없거나, 범위가 둘 이상이거나, 모르는 말·기호가 남으면 null. */
-export function parseAge(text: string): AgeRange | null {
+/** 글 안의 나이 식을 모두 읽는다. 읽지 못한 식은 null, rest 는 식을 뺀 나머지. */
+function scanAges(text: string): { found: (AgeRange | null)[]; rest: string } {
   let rest = fold(text.toLowerCase())
     .text.replace(/[~∼〜]/g, "-")
     .replace(/(\d)\s*to\s*(\d)/g, "$1-$2")
@@ -726,6 +735,34 @@ export function parseAge(text: string): AgeRange | null {
     for (const m of [...rest.matchAll(form)]) found.push(read(m));
     rest = rest.replace(form, " ");
   }
+  return { found, rest };
+}
+
+/**
+ * 인용 둘레(위 제목·앞 문단·인용이 든 문단)에 나이 식이 있으면 그 나이와 겹치는 만큼으로 좁힌다.
+ * 한 글에 나이별 절이 여럿이면 다른 절의 대상 나이가 붙을 수 있다. 겹치지 않거나 읽지 못하면 null.
+ */
+export function narrowAge(range: AgeRange, around: readonly string[]): AgeRange | null {
+  let { min, max } = range;
+  for (const age of around.flatMap((t) => scanAges(t).found)) {
+    if (!age) return null;
+    min = Math.max(min, age.min);
+    if (age.max !== null) max = max === null ? age.max : Math.min(max, age.max);
+    if (max !== null && min > max) return null;
+  }
+  return { min, max };
+}
+
+/** 인용 앞에서 가장 가까운, 나이 식이 든 문단. 제목을 알 수 없는 PDF 에서 절의 나이를 어림한다. */
+export function nearestAgeBefore(paragraphs: readonly string[], quote: string): string {
+  const needle = fold(quote.trim()).text;
+  const at = paragraphs.findIndex((p) => fold(p).text.includes(needle));
+  return paragraphs.slice(0, Math.max(at, 0)).findLast((p) => scanAges(p).found.length > 0) ?? "";
+}
+
+/** 나이 구절 → 개월 범위. 단위가 없거나, 범위가 둘 이상이거나, 모르는 말·기호가 남으면 null. */
+export function parseAge(text: string): AgeRange | null {
+  const { found, rest } = scanAges(text);
   const only = found[0];
   if (found.length !== 1 || !only) return null;
   return onlyFiller(rest) ? only : null;

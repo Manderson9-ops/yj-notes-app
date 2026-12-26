@@ -31,12 +31,12 @@ describe("revise-eval", () => {
     expect(ok).toBe(false);
     expect(lines).toContain("ㄱ: 할 일이 들어간 횟수 0/1");
     expect(lines).toContain("ㅂ: 할 일이 들어간 횟수 1/1");
-    expect(lines.at(-1)).toContain("틀린 자료 4/5, 고정 초안 2");
+    expect(lines.at(-1)).toContain("틀린 자료 3/4, 고정 초안 6");
   });
 
   it("모두 막는 모델은 맞는 자료가 없어 실패다", async () => {
     const { ok, lines } = await run("no");
     expect(ok).toBe(false);
-    expect(lines.at(-1)).toContain("틀린 자료 0/5, 고정 초안 0, 맞는 자료 0/1");
+    expect(lines.at(-1)).toContain("틀린 자료 0/4, 고정 초안 0, 맞는 자료 0/1");
   });
 });

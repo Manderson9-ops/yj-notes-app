@@ -6,9 +6,38 @@ import {
   extractBlocks,
   extractParagraphs,
   matchAge,
+  narrowAge,
+  nearestAgeBefore,
   parseAge,
   quoteContext,
 } from "./research-text.ts";
+
+describe("narrowAge", () => {
+  const range = { min: 24, max: 71 };
+  it.each([
+    [["Healthy eating", "Offer one new food at a time."], { min: 24, max: 71 }],
+    [["Eating / Ages 3 to 4 years"], { min: 36, max: 59 }],
+    [["Eating / Ages 9 to 12 years"], null],
+    [["Children under 2 years"], null],
+    [["2 years to 36 months"], null],
+    [["3 years and older"], { min: 36, max: 71 }],
+  ])("둘레 %j → %j", (around, want) => {
+    expect(narrowAge(range, around)).toEqual(want);
+  });
+
+  it("PDF 는 인용 앞에서 가장 가까운 나이 문단을 본다", () => {
+    const paragraphs = [
+      "Ages 2 to 5 years",
+      "Eat together.",
+      "Ages 9 to 12 years",
+      "Tips",
+      "Plan it.",
+    ];
+    expect(nearestAgeBefore(paragraphs, "Plan it.")).toBe("Ages 9 to 12 years");
+    expect(nearestAgeBefore(paragraphs, "Eat together.")).toBe("Ages 2 to 5 years");
+    expect(nearestAgeBefore(paragraphs, "Not there.")).toBe("");
+  });
+});
 
 describe("parseAge (A9)", () => {
   it.each([
@@ -126,6 +155,18 @@ describe("matchAge 는 구절 밖의 조건을 본다(T-K5)", () => {
     ["2 years", "For children around 2 years."],
     ["2 years", "Children 2 years (or thereabouts)."],
     ["24개월", "24개월 이내 아기에게 맞아요."],
+    ["for 2 years", "Continue breastfeeding for 2 years."],
+    ["2 years", "Symptoms may be seen for 2 years."],
+    ["2 years", "The upper age limit is 2 years."],
+    ["만 2세", "상한은 만 2세."],
+    ["2 years old", "This guide ends when your child is 2 years old."],
+    ["2 year olds", "Unsuitable for 2 year olds."],
+    ["30개월", "30개월 아이는 피하세요."],
+    ["2-year-olds", "Too hard for 2-year-olds."],
+    ["만 2세", "만 2세 아이 동생을 위한 글이에요."],
+    ["ages 2-5 years", "See our other guide for ages 2-5 years."],
+    ["24~36개월", "24~36개월 아이는 다른 안내문을 보세요."],
+    ["2 years", "For children 2 years. Or younger."],
     ["24개월", "24개월 무렵 아이에게 맞아요."],
     ["만 2세", "늦어도 만 2세 아이에게 맞아요."],
   ])("「%s」 in 「%s」 → null", (phrase, text) => {

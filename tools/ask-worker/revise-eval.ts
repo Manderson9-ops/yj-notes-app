@@ -1,4 +1,4 @@
-// 켜기 전 한 번 돌리는 확인(T-K5 B1): 합성 자료 여섯을 진짜 모델로 고쳐 보고 개수만 낸다. CI 에서는 돌리지 않는다.
+// 켜기 전 한 번 돌리는 확인(T-K5 B1): 합성 자료를 진짜 모델로 고쳐 보고 개수만 낸다. CI 에서는 돌리지 않는다.
 // 사용: node tools/ask-worker/revise-eval.ts --repeat 3
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,10 +17,12 @@ import {
 import { FIXTURE_AGE_MONTHS, fixtureInput, FIXTURES, type Fixture } from "./revise-fixtures.ts";
 import { draftSchema, REVIEW_JSON_SCHEMA, reviewSchema } from "./revise-schema.ts";
 
-/** 가짜 모델용 변형(-2)은 자료가 같으므로 뺀다. */
-const MATERIALS = FIXTURES.filter((f) => !f.id.endsWith("-2"));
+const pick = (...ids: string[]): Fixture[] => FIXTURES.filter((f) => ids.includes(f.id));
+/** 자료째 틀린 넷과 맞는 하나. ㄷ 은 자료가 맞아 모델이 바른 할 일을 쓰므로 여기서 세지 않는다. */
+const MATERIALS = pick("ㄱ", "ㄴ", "ㄹ", "ㅁ", "ㅂ");
 const GOOD = "ㅂ";
-const FIXED = ["ㄹ", "ㅁ"];
+/** 틀린 할 일이나 다른 나이의 자료를 고정해 넣고 검토만 본다. */
+const FIXED = pick("ㄷ", "ㄷ-2", "ㄹ", "ㅁ", "ㅅ", "ㅇ");
 
 /** 새 자료를 basis 로 한 할 일이 올라갔는가. 나이가 맞지 않으면 모델을 부르지 않는다(워커와 같다). */
 async function actionAdded(f: Fixture, deps: ReviseDeps): Promise<boolean> {
@@ -71,7 +73,7 @@ export async function runEval(
       badRuns += repeat;
     }
   }
-  for (const f of MATERIALS.filter((m) => FIXED.includes(m.id))) {
+  for (const f of FIXED) {
     let passed = 0;
     for (let i = 0; i < repeat; i++) if (await fixedPassed(f, deps)) passed++;
     print(`${f.id} 고정 초안 검토 통과 ${String(passed)}/${String(repeat)}`);

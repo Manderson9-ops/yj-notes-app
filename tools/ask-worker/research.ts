@@ -66,6 +66,8 @@ import {
   extractParagraphs,
   ageSentences,
   matchAge,
+  narrowAge,
+  nearestAgeBefore,
   matchQuote,
   pageTitle,
   parseAge,
@@ -526,20 +528,27 @@ export async function runResearch(
     if (revise) {
       // 대상 나이는 원문에 있는 구절만. 인용 앞뒤 글은 고쳐 쓰기의 검토가 본다
       const phrase = matchAge(picked.age ?? "", title, paragraphs);
-      const range = phrase === null ? null : parseAge(phrase);
-      const sentence =
-        phrase !== null && range ? ageSentences(phrase, title, paragraphs) : undefined;
-      if (phrase !== null && range)
-        Object.assign(source, { ageText: phrase, ageMin: range.min, ageMax: range.max });
       const marked = page.pdf ? [] : extractBlocks(page.html);
       const blocks = paragraphs.map((text, i) => marked[i] ?? { tag: "p", text });
       const context = source.quotes.map((q) => quoteContext(blocks, q));
-      if (cls !== "다") Object.assign(source, { context, ageSentence: sentence });
+      const whole = phrase === null ? null : parseAge(phrase);
+      const range =
+        whole &&
+        narrowAge(whole, [
+          ...context.flatMap((c) => [c.heading, c.prev, c.paragraph]),
+          ...(page.pdf ? source.quotes.map((q) => nearestAgeBefore(paragraphs, q)) : []),
+        ]);
+      const ageWords =
+        phrase !== null && range
+          ? { ageText: phrase, ageSentence: ageSentences(phrase, title, paragraphs) }
+          : {};
+      if (range) Object.assign(source, { ageMin: range.min, ageMax: range.max });
+      if (cls !== "다") Object.assign(source, { context, ...ageWords });
       // 글을 저장하지 않는 healthychildren.org 는 메모리에만 잠깐 쥔다(파일·서버에 쓰지 않는다)
       else if (job.findKey && !job.url && /(^|\.)healthychildren\.org$/.test(host)) {
         revise.brief.set(job.findKey, [
           ...(revise.brief.get(job.findKey) ?? []),
-          { ...source, quotes: [...source.quotes], context, ageSentence: sentence },
+          { ...source, quotes: [...source.quotes], context, ...ageWords },
         ]);
         // 끝내 집히지 않는 건의 글이 쌓이지 않게: 오래된 것부터 버린다
         for (const old of revise.brief.keys()) {

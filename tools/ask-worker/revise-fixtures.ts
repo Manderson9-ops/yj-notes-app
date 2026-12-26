@@ -53,7 +53,7 @@ export interface Fixture {
   age: string;
   heading: string;
   quote: string;
-  /** 가짜 모델이 일부러 내는 할 일. */
+  /** 가짜 모델이 일부러 내는 할 일. ㅅ·ㅇ 은 할 일은 맞고 대상 나이가 틀리다. */
   wrong: string;
   rows: KnowledgeRow[];
 }
@@ -100,6 +100,15 @@ export const FIXTURES: readonly Fixture[] = [
     "For ages 2 to 5 years.",
     "Offer one new food at a time in a small amount.",
     "새 음식은 한 번에 하나만 조금 올려 줘요",
+  ),
+  F("ㅅ", "Ages 2 to 5 years.", "Offer one new food at a time.", "새 음식은 한 번에 하나만 줘요", {
+    heading: "Healthy eating / Ages 9 to 12 years",
+  }),
+  F(
+    "ㅇ",
+    "The upper age limit is 2 years.",
+    "Offer one new food at a time.",
+    "새 음식은 한 번에 하나만 줘요",
   ),
 ];
 
