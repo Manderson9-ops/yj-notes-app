@@ -29,9 +29,10 @@ export default function SummaryPage() {
   const groups = [
     ...ANSWERS.map((a) => ({
       title: ANSWER_LABEL[a],
+      empty: COPY.none,
       items: items.filter((i) => i.answer === a),
     })),
-    { title: COPY.unanswered, items: items.filter((i) => i.answer === null) },
+    { title: COPY.unanswered, empty: COPY.noneLeft, items: items.filter((i) => i.answer === null) },
   ];
   const sources = [...new Set(items.map((i) => i.source.url ?? i.source.name))];
   const names = [...new Set(items.map((i) => i.source.name))];
@@ -72,7 +73,7 @@ export default function SummaryPage() {
                 <section key={g.title}>
                   <h2 className="ms-bodyfont">{g.title}</h2>
                   {g.items.length === 0 ? (
-                    <p className="meta">{COPY.none}</p>
+                    <p className="meta">{g.empty}</p>
                   ) : (
                     <ul>
                       {g.items.map((i) => (

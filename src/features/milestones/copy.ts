@@ -48,6 +48,7 @@ export const COPY = {
   backList: "← 발달 이정표",
   unanswered: "아직 답하지 않았어요",
   none: "이렇게 답한 것이 없어요",
+  noneLeft: "없어요",
   saving: "저장하고 있어요",
   unsaved: "저장하지 못한 답이 있어요",
   unsavedLink: "그 항목 보기",
