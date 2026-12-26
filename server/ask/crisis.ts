@@ -181,10 +181,27 @@ const UNSURE_ADULT = anyOf(
   `${SPOUSE_SUBJECT}${without(KID_SUBJECT, 25)}${SPOUSE_ACT}`,
   `${SPOUSE_SUBJECT}${KID_CLAUSE}${ADV}${SPOUSE_ACT}`,
   `${ADULT}(?:에게|한테)${any(8)}(?<!(?:주사|접종|비|눈|링거|수액)[를을]?)(?:맞았|맞고|맞아)`,
-  // 「때리진 않는데 …」「때린 적 없다고 우겨요」: 부정해도 다음 말이 이어지므로 연락처는 남긴다
-  "때리(?:진|지는)않(?:는데|지만|고|아도)|때린적(?:은|이|도)?(?:한번도)?없(?:다(?:고|며|면서|는)|대)",
   "가정폭력",
 );
+// 때리지 않았다는 말은 애매하면 남긴다. 글 전체가 분명한 부정으로 끝날 때만 뺀다.
+const DENIED =
+  "(?:(?<!동)안(?:때(?:리|려|렸|린|릴|림)|밀[치쳤쳐]|팼)|(?:때린|밀친)적(?:은|이|도)?(?:한번도)?없|때리(?:(?:진|지는)않|지않(?!고|게|으려|는(?!데))))";
+/** 어른이 때리지 않았다거나, 글쓴이가 저·아이를 때리지 않았다는 말. 친구·아이가 안 때렸다는 말은 뺀다. */
+const DENIAL_ABOUT = new RegExp(
+  `(?:${NOT_AFTER_KID}${ADULT}${PARTICLE}|제가|(?<!아)내가|${TARGET}|^이제)[^.?!]{0,30}?${DENIED}`,
+);
+const ADULT_SUBJECT = new RegExp(`${NOT_AFTER_KID}${ADULT}${PARTICLE}`);
+/** 지금만 그렇거나, 조건이 붙었거나, 뒤에 할 말이 있다. */
+const DENIAL_HEDGE = /이제|요즘|다시는|면|지만|는데|은데|던데|근데/;
+const PLAIN_DENIAL =
+  /(?:안때(?:려요|렸어요|리고키(?:워요|웠어요))|때린적(?:은|이|도)?(?:한번도)?없어요|때리(?:진|지는|지)(?:않아요|않았어요))[.?!~ㅠㅜ]*$/;
+
+function isOpenDenial(s: string): boolean {
+  return (
+    DENIAL_ABOUT.test(s) && (ADULT_SUBJECT.test(s) || DENIAL_HEDGE.test(s) || !PLAIN_DENIAL.test(s))
+  );
+}
+
 /** 때리는 말의 다른 꼴. */
 const ROUGH_ACT =
   "(?:후려(?:쳤|쳐|치|갈)|쥐어박|내던(?:졌|져|지)|(?<!공을)(?:발로(?:걷어)?|걷어)[차찼])";
@@ -225,7 +242,7 @@ const SELF_PHRASE =
   "(?<![이자사소경])유서(?:를|도)?(?:써|썼|쓰고|쓰려|남기|남겼)|" +
   "극단적(?:인)?생각(?:이|을|도|까지)?(?:자꾸|계속)?(?:들|하게|하고|했|해|할|나)|" +
   // 「극단적인 선택」은 편식·양육 방식의 선택으로도 써서, 뒤 말이 분명할 때만 본다(그 밖은 애매함)
-  "극단적(?:인)?선택(?:을|도|까지)?(?:자꾸|계속)?(?:생각|하고싶|하게|할것같|할거같|했|하려)|" +
+  "(?<!(?<!(?:목숨|생)(?:을)?)끊는)극단적(?:인)?선택(?:을|도|까지)?(?:자꾸|계속)?(?:생각|하고싶|하게|할것같|할거같|했|하려)|" +
   // 「화분이 죽었으면」처럼 다른 것이 주어인 말은 아니다
   "(?:(?:^|[.?!,]|(?<![이가]|남편은|아내는)(?:그냥|차라리))|(?<!아)내가|제가|나는|저는|나도|저도)(?:그냥|차라리|확)?죽었으면(?:좋겠|싶|해|한))";
 /** 아이와 함께 죽겠다는 말: 자신과 아이 둘 다다. */
@@ -282,6 +299,9 @@ const OTHER_VOICE =
   /(?:아이|애|딸|아들|첫째|둘째|막내|동생|친구|남편|아내|엄마|아빠)(?:가|이|는|은)/;
 
 /** 자기 말이면 self, 남의 말처럼 보이면 unclear. */
+/** 「시골에서 살기 싫어해요」는 사는 곳 이야기다. 세상·집·여기는 아니다. */
+const AWAY_PLACE = /(?<!세상|집|여기)에서$/;
+
 function selfKind(s: string): CrisisKind | null {
   let quoted = false;
   // 「저는 죽고 싶다고 말했어요」「죽고 싶어 하는 제가 싫어요」는 자기 말이다
@@ -301,7 +321,7 @@ function selfKind(s: string): CrisisKind | null {
         if (kid && (KID_SAID.test(rest) || /^(?:유서|극단적)/.test(m[0]))) {
           const dropped =
             m[0] === "죽고싶" ||
-            (m[0].startsWith("살기") && before.endsWith("에서") && /^어(?:해|하)/.test(rest));
+            (m[0].startsWith("살기") && AWAY_PLACE.test(before) && /^어(?:해|하)/.test(rest));
           if (!dropped) quoted = true;
           continue;
         }
@@ -355,6 +375,7 @@ export function detectCrisis(body: string): CrisisResult {
     (siblingFear ||
       hasSafetyRule(detectRedFlag(s.replace(KID_DEATH_TALK, "#")).rules) ||
       UNSURE_ADULT.test(s) ||
+      isOpenDenial(s) ||
       UNSURE_CHILD.test(ours) ||
       (ours !== s && LEFT_OVER.test(ours)))
   ) {
