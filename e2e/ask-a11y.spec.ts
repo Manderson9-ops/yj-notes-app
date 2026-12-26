@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { settle, stableShot, tallViewport } from "./helpers";
 
 // 물어보기(S50)의 접근성(axe serious/critical 0), 3테마 × 라이트/다크, 큰 글씨, 터치 영역, 진행 흐름.
-// 목업 API(vite-plugins/mock/ask.ts): 1 완료(단계 5) · 2 완료(단계 1) · 3 완료(위급, 단계 10) · 4 대기 · 5 작성 중 · 6 다시 작성 중. 합성 자료만.
+// 목업 API(vite-plugins/mock/ask.ts): 1 완료(할 일의 크기 5) · 2 완료(할 일의 크기 1) · 3 완료(위급, 단계 10) · 4 대기 · 5 작성 중 · 6 다시 작성 중. 합성 자료만.
 // 360px 스크린샷은 e2e/__screenshots__/ask-<화면>-<테마>-<scheme>.png (mobile-chromium 만).
 
 const THEMES = ["basic", "crayon", "forest"] as const;
@@ -67,16 +67,16 @@ for (const theme of THEMES) {
         // 답변 카드: 단계 5 / 단계 1 / 위급 단계 10
         await page.goto("/ask/1");
         await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
-        await expect(page.getByText("단계 5", { exact: true })).toBeVisible();
+        await expect(page.getByText("지금 할 일의 크기 5", { exact: true })).toBeVisible();
         await check();
         await shot("answer5", true);
 
         await page.goto("/ask/2");
-        await expect(page.getByText("단계 1", { exact: true })).toBeVisible();
+        await expect(page.getByText("지금 할 일의 크기 1", { exact: true })).toBeVisible();
         await check();
 
         await page.goto("/ask/3");
-        await expect(page.getByText("단계 10", { exact: true })).toBeVisible();
+        await expect(page.getByText("지금 할 일의 크기 10", { exact: true })).toBeVisible();
         // 답 카드 아래의 연락처 줄(T-K1)에도 119 가 있어 위급 고정 줄 안에서 확인한다
         await expect(page.getByTestId("ask-red-top")).toContainText("119");
         await check();
@@ -129,7 +129,9 @@ test("위급 질문을 보내면 상세에서도 경고가 먼저, 답은 단계
   await page.getByLabel("궁금한 것").fill("합성 질문: 경련을 했어요");
   await page.getByRole("button", { name: "보내기", exact: true }).click();
   await expect(page.getByTestId("ask-red-top")).toContainText("119");
-  await expect(page.getByText("단계 10", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("지금 할 일의 크기 10", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
 });
 
 test("「죽고 싶어요」를 쓰면 첫 줄에 109 가 바로 보인다(T-K1)", async ({ page }) => {
@@ -185,7 +187,7 @@ test.describe("큰 글씨", () => {
       await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
       await noOverflow("answer");
       await page.goto("/ask/3");
-      await expect(page.getByText("단계 10", { exact: true })).toBeVisible();
+      await expect(page.getByText("지금 할 일의 크기 10", { exact: true })).toBeVisible();
       await noOverflow("redflag");
       await page.goto("/ask/4");
       await expect(page.getByRole("list", { name: "진행 단계" })).toBeVisible();

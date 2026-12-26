@@ -251,9 +251,9 @@
 
 /* 「근거와 한계」 펼치기 */
 .ask-basis > summary {
-  display: flex;
-  align-items: center;
+  display: list-item; /* 펼침 세모를 남긴다 */
   min-height: var(--tap);
+  padding: var(--space-3) 0;
   font-weight: 700;
   cursor: pointer;
 }
