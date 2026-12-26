@@ -53,10 +53,52 @@ function namedPlace(token: string, next: string): boolean {
   return josa !== "" || (!place.endsWith("면") && PLACE_NOUN.test(next));
 }
 
+/** 첫 자리의 낱말로 흔히 오는 어찌씨·매김말(이름으로 보지 않는다). */
+const LEADING_WORDS = new Set(
+  `자주 매일 매번 가끔 항상 늘 계속 다시 갑자기 요즘 최근 아침 점심 저녁 밤에 낮에 혼자 같이 함께 먼저 자꾸 점점 조금 너무 많이 잘 안 못 더 덜 또 왜 꼭 잠시 한번 하루 주말 평일 새벽 오전 오후 종일 내내 좋은 많은 작은 적은 같은 싫은 낮은 높은 늦은 잦은 젖은 낮선 나오는 세우는 처음 마지막 특히 유독 거의 전혀 별로 아직 이미 벌써 금방 바로 서로 따로 모두 전부 일부 이상 이하 정도 부쩍 훨씬 가장 제일 보통 대신 직접 억지로`.split(
+    /\s+/,
+  ),
+);
+
+/** 조사를 뗀 앞말이 아는 낱말인가. */
+function knownWithJosa(token: string): boolean {
+  if (known(token) || LEADING_WORDS.has(token)) return true;
+  const josa =
+    /(?:에서|에게|한테|까지|부터|처럼|보다|으로|하고|이랑|와|과|을|를|은|는|이|가|랑|에|의|로|도|만)$/.exec(
+      token,
+    )?.[0];
+  if (!josa) return false;
+  const stem = token.slice(0, -josa.length);
+  return stem.length === 1 || knownWithJosa(stem);
+}
+
+/** `지우가`·`하준이랑`: 두세 글자 모르는 낱말에 사람 조사가 붙었다. */
+function mayBeSubject(token: string): boolean {
+  const m = /^([가-힣]{2,3}?)(가|는|랑|이가)$/.exec(token);
+  const stem = m?.[1] ?? "";
+  if (!m || knownWithJosa(token) || known(stem)) return false;
+  // 「자다가」, 「떼쓰는」「싫어하는」 같은 풀이말은 이름이 아니다
+  if (stem.endsWith("다")) return false;
+  return !(m[2] === "는" && /(?:하|되|쓰|주|보|지|내|치|드)$/.test(stem));
+}
+
+/** 문구 맨 앞에 홀로 선 두세 글자 모르는 낱말(`하준 떼쓰기`). */
+function mayBeLeading(token: string, rest: number): boolean {
+  if (rest === 0 || !/^[가-힣]{2,3}$/.test(token) || knownWithJosa(token)) return false;
+  return !/(?:요|다|게|며|던|히|듯|기|져|해|워|려|고|면|할|될|운|한|인|른|쁜|을|를|에)$/.test(
+    token,
+  );
+}
+
 /** 이름이나 동네로 보이는 낱말이 있는가. */
 export function looksNamed(text: string): boolean {
   const tokens = text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return tokens.some(
-    (t, i) => namedSubject(t) || namedParent(t) || namedPlace(t, tokens[i + 1] ?? ""),
+    (t, i) =>
+      namedSubject(t) ||
+      namedParent(t) ||
+      namedPlace(t, tokens[i + 1] ?? "") ||
+      mayBeSubject(t) ||
+      (i === 0 && mayBeLeading(t, tokens.length - 1)),
   );
 }
