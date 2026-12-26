@@ -1,4 +1,4 @@
-// 동시에 찾기 계약 시험(T-K4 수용 기준): 실제 워커 클라이언트·루프·파이프라인·찾기 줄을 실제 Hono 앱(가짜 D1)에 붙여 돌린다.
+// 동시에 찾기(T-K4)와 찾은 자료로 답 고치기(T-K5)의 계약 시험: 실제 워커 클라이언트·루프·파이프라인·찾기 줄을 실제 Hono 앱(가짜 D1)에 붙여 돌린다.
 // claude·웹은 가짜다(바깥에 나가지 않는다). 합성 자료만(테스트아이). 차례는 promise 로 잡는다.
 import {
   existsSync,
@@ -23,11 +23,12 @@ import {
 } from "../server/test-utils/harness";
 import { GAP_KINDS } from "../shared/research-schema";
 import { ClaudeError, type ClaudeRunner, type Probe } from "../tools/ask-worker/claude.ts";
-import { createClient, type FindClient } from "../tools/ask-worker/client.ts";
+import { ApiError, createClient, type FindClient } from "../tools/ask-worker/client.ts";
 import type { Expansion } from "../tools/ask-worker/expand.ts";
 import { goodAnswer, goodFollowup, PACK, review } from "../tools/ask-worker/fixtures.ts";
 import { answerFollowup, cardQuestion } from "../tools/ask-worker/followup.ts";
 import { handleOne, runLoop, type LoopDeps } from "../tools/ask-worker/loop.ts";
+import { readKnowledgeStrict } from "../tools/ask-worker/pack.ts";
 import { answerQuestion, type PipelineDeps } from "../tools/ask-worker/pipeline.ts";
 import {
   FIND_JUDGE_PROMPT_FILE,
@@ -39,7 +40,12 @@ import {
 } from "../tools/ask-worker/prompts.ts";
 import { parseAllowlist } from "../tools/ask-worker/research-fetch.ts";
 import { createResearcher, type Researcher } from "../tools/ask-worker/research.ts";
-import { scrubNeedResults } from "../tools/ask-worker/research-store.ts";
+import {
+  readHeld,
+  scrubNeedResults,
+  type ResearchSource,
+} from "../tools/ask-worker/research-store.ts";
+import { readOutcomes } from "../tools/ask-worker/family.ts";
 
 const COMMON = GAP_KINDS[1];
 const HANDLE = GAP_KINDS[0];
@@ -47,11 +53,17 @@ const QUOTE =
   "Many young children eat less on some days and this is usually a normal part of growth.";
 const CDC = "https://www.cdc.gov/synthetic/eating";
 const AAP = "https://www.healthychildren.org/synthetic/eating";
-const HTML = `<html><head><title>Synthetic eating page</title></head><body><h1>Eating</h1><p>${QUOTE}</p><p>${"Filler sentence about meals and rest. ".repeat(50)}</p></body></html>`;
+const HTML = `<html><head><title>Synthetic eating page</title></head><body><h1>Eating</h1><p>This page is for ages 2 to 5 years.</p><p>${QUOTE}</p><p>${"Filler sentence about meals and rest. ".repeat(50)}</p></body></html>`;
 const KDCA = "https://health.kdca.go.kr/synthetic/eating";
 const KO_QUOTE =
   "어린이는 날마다 먹는 양이 다를 수 있으며 이는 자라는 동안 흔히 보이는 모습입니다.";
 const KO_HTML = `<html><head><title>합성 식사 안내</title></head><body><h1>식사</h1><p>${KO_QUOTE}</p><p>${"식사와 휴식에 대한 합성 안내 문장이에요. ".repeat(80)}</p><p>공공누리 제4유형</p></body></html>`;
+const AGE = "ages 2 to 5 years";
+const NEW_ACTION = "반만 먹어도 그날은 그대로 두어요";
+const DRAFT = {
+  tryNow: [{ slot: 2, action: NEW_ACTION, source: "N1" }],
+  evidence: [{ source: "N1", point: "날마다 먹는 양이 다를 수 있다고 해요" }],
+};
 const UNMATCHED = "this sentence is not on the page at all, synthetic";
 const BODY = "테스트아이가 점심을 잘 안 먹고 친구와 장난감 때문에 자주 울어요";
 
@@ -146,8 +158,20 @@ interface World {
   pingMs?: number;
   /** 판정이 요지를 보고 돌려주는 주제 문구. */
   judgeTopic?: string;
+  /** 영어 기관 글의 본문(기본 HTML). */
+  html?: string;
+  mirrorPath?: string;
   /** 받기가 연결 오류인 주소. */
   down?: string[];
+  /** 고쳐 쓰기(T-K5)를 켠다. */
+  revise?: {
+    draft?: unknown;
+    error?: () => ClaudeError | undefined;
+    /** 기본은 켬: 자료가 말하는 대상 나이 구절. */
+    age?: string;
+    /** 고쳐 쓰기의 정식 DB 읽기(실패 시험). */
+    knowledge?: (domains: readonly string[], signal: AbortSignal) => Promise<unknown[]>;
+  };
 }
 
 function start(world: World = {}) {
@@ -175,6 +199,7 @@ function start(world: World = {}) {
         quotes: world.quotes ?? [QUOTE],
         summary: "",
         kind: COMMON,
+        ...(world.revise ? { age: world.revise.age ?? AGE } : {}),
       });
     }
     if (req.systemPromptFile === RESEARCH_REVIEW_PROMPT_FILE) return done({ pass: true });
@@ -207,6 +232,23 @@ function start(world: World = {}) {
     fetchFn: ((url: string, init: RequestInit) =>
       h.handle(new Request(url, init))) as unknown as typeof fetch,
   });
+  const brief = new Map<string, ResearchSource[]>();
+  const heldPath = join(home, "research-held.json");
+  const reviseCalls: string[] = [];
+  const reviseClaude: ClaudeRunner = (req) => {
+    const done = (output: unknown) => Promise.resolve({ output, ms: 1, model: "opus-synthetic" });
+    events.push(req.systemPromptFile);
+    reviseCalls.push(req.prompt);
+    const err = world.revise?.error?.();
+    if (err) return Promise.reject(err);
+    const draft = world.revise?.draft ?? DRAFT;
+    if (req.systemPromptFile === "revise.md") return done(draft);
+    const ids = [...req.prompt.matchAll(/^([\w.]+) \((?:자료|잇는)/gm)].map((m) => m[1]);
+    return done({
+      units: ids.map((id) => ({ id, support: "yes", conflict: "none", harm: "none" })),
+      sources: [{ id: "N1", ageIsAudience: "yes" }],
+    });
+  };
   const dataDir = join(home, "data");
   const needsDir = join(home, "needs");
   mkdirSync(dataDir, { recursive: true });
@@ -224,7 +266,8 @@ function start(world: World = {}) {
     },
     fetch: (url) => {
       if (world.down?.includes(url)) return Promise.reject(new TypeError("synthetic network"));
-      const html = url === CDC || url === AAP ? HTML : url === KDCA ? KO_HTML : null;
+      const html =
+        url === CDC || url === AAP ? (world.html ?? HTML) : url === KDCA ? KO_HTML : null;
       return Promise.resolve(
         html === null
           ? new Response("", { status: 404 })
@@ -235,6 +278,7 @@ function start(world: World = {}) {
     dailyMax: world.dailyMax ?? 5,
     judgeDailyMax: 20,
     needsDir,
+    ...(world.mirrorPath ? { mirrorPath: world.mirrorPath } : {}),
     denylist: () => ["테스트아이", "교사a"],
     log: (event, fields) => logs.push(JSON.stringify({ event, ...fields })),
     ping: () => Promise.resolve(),
@@ -247,7 +291,23 @@ function start(world: World = {}) {
       knowledge: () => Promise.resolve(world.rows ?? []),
       judgePrompt: FIND_JUDGE_PROMPT_FILE,
       deferHour: 22,
+      ...(world.revise ? { revise: { brief, held: () => readHeld(heldPath) } } : {}),
     },
+    ...(world.revise
+      ? {
+          revise: {
+            client,
+            runClaude: reviseClaude,
+            model: "opus",
+            reviewModel: "opus",
+            prompts: { write: "revise.md", review: "revise-review.md" },
+            heldPath,
+            brief,
+            history: () => client.history(60),
+            knowledge: world.revise.knowledge,
+          },
+        }
+      : {}),
   });
   made.push(research);
 
@@ -289,6 +349,10 @@ function start(world: World = {}) {
   return {
     research,
     calls,
+    client,
+    reviseCalls,
+    brief,
+    heldPath,
     answerPrompts,
     events,
     home,
@@ -1108,6 +1172,35 @@ describe("꺼 둔 설정·재시작·지름길(검토 지적)", () => {
   });
 });
 
+describe("켤 때의 정리", () => {
+  async function twoDeferred() {
+    const w = start({ dailyMax: 0 });
+    for (let i = 0; i < 2; i++) {
+      await ask();
+      await w.one();
+      await w.settled();
+    }
+  }
+
+  it("연결 오류면 첫 건에서 멈춘다", async () => {
+    await twoDeferred();
+    const findReport = vi.fn(() => Promise.reject(new TypeError("synthetic network")));
+    const next = start({ find: { findReport } });
+    next.research.resume?.(new AbortController().signal);
+    await next.settled();
+    expect(findReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("중단 신호가 이미 섰으면 알리지 않는다", async () => {
+    await twoDeferred();
+    const findReport = vi.fn(() => Promise.reject(new TypeError("synthetic network")));
+    const next = start({ find: { findReport } });
+    next.research.resume?.(AbortSignal.abort());
+    await next.settled();
+    expect(findReport).not.toHaveBeenCalled();
+  });
+});
+
 describe("로그인 만료와 루프", () => {
   const authError = () => new ClaudeError("claude_error", "auth");
 
@@ -1339,5 +1432,350 @@ describe("T-K4 남은 지적", () => {
     const needsDir = join(w.home, "needs");
     expect(scrubNeedResults(join(w.home, "research"), needsDir)).toEqual({ changed: 0, failed: 0 });
     expect(readNeeds(w.home).map((n) => n.lastResult)).toEqual(["found", "found"]);
+  });
+});
+
+// ── 찾은 자료로 답 고치기(T-K5) ────────────────────────────
+
+interface Revised {
+  answer: {
+    answer: {
+      tryNow: { action: string; basis: string }[];
+      fromRecords: unknown[];
+      evidence: { ref: string; point: string }[];
+    };
+  };
+  cardUpdates: { used: number };
+  find: { status: string; line: string } | null;
+  revisions: { version: number; changed: string[]; sources: { url: string; tag: string }[] }[];
+}
+const revised = async (id: number): Promise<Revised> =>
+  (await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`)).json<Revised>();
+const reviseRows = () =>
+  h.fake.sqlite.prepare("SELECT status, code, attempts FROM ask_revise ORDER BY id").all();
+
+/** 첫 답을 게시하고 찾기까지 끝낸다(고쳐 쓰기는 아직). */
+async function searched(world: World) {
+  const w = start(world);
+  const id = await ask();
+  await w.one();
+  await w.settled();
+  return { w, id };
+}
+const actions = (r: Revised) => r.answer.answer.tryNow.map((t) => t.action);
+
+describe("찾은 자료로 답 고치기", () => {
+  it("A1·A5: 0줄 질문은 첫 답 뒤에 단추 없이 2판이 나오고 카드 갱신 횟수는 0이다", async () => {
+    const { w, id } = await searched({ revise: {} });
+    const first = await revised(id);
+    expect(first.find).toMatchObject({ status: "revising" });
+    expect(await w.idle()).toMatchObject({ ran: true });
+    const after = await revised(id);
+    expect(actions(after)).toEqual(["식사 시간을 정해 두어요", NEW_ACTION]);
+    expect(after.answer.answer.fromRecords).toEqual(first.answer.answer.fromRecords);
+    expect(after.cardUpdates.used).toBe(0);
+    expect(after.find).toMatchObject({ status: "found", line: "자료를 찾았어요" });
+    expect(after.revisions).toMatchObject([
+      { version: 2, changed: [NEW_ACTION], sources: [{ url: CDC, tag: "확인 전 · CDC" }] },
+    ]);
+    expect(reviseRows()).toEqual([{ status: "done", code: "ok", attempts: 1 }]);
+  });
+
+  it("A2: 직접 답하는 줄에 기댄 할 일은 고쳐 내도 그대로다", async () => {
+    const draft = {
+      ...DRAFT,
+      tryNow: [{ slot: 1, action: "잠긴 줄을 바꿔요", source: "N1" }, ...DRAFT.tryNow],
+    };
+    const { w, id } = await searched({
+      rows: [knowledgeRow({ item_id: "SYN-IV-01" })],
+      direct: ["K1"],
+      revise: { draft },
+    });
+    await w.idle();
+    expect(actions(await revised(id))).toEqual(["식사 시간을 정해 두어요", NEW_ACTION]);
+  });
+
+  it("A3: 줄은 있어도 직접 답이 아니면 그 줄에 기댄 할 일이 바뀐다", async () => {
+    const draft = { tryNow: [{ slot: 1, action: NEW_ACTION, source: "N1" }] };
+    const { w, id } = await searched({
+      rows: [knowledgeRow({ item_id: "SYN-IV-01" })],
+      revise: { draft },
+    });
+    await w.idle();
+    const after = await revised(id);
+    expect(actions(after)[0]).toBe(NEW_ACTION);
+    expect(after.answer.answer.tryNow[0]?.basis).not.toBe("SYN-IV-01");
+  });
+
+  it("나이가 맞지 않으면 모델을 부르지 않고 링크만 남는다", async () => {
+    const { w, id } = await searched({ revise: { age: "" } });
+    expect(await w.idle()).toMatchObject({ ran: false });
+    expect(reviseRows()).toEqual([{ status: "kept", code: "not_usable", attempts: 0 }]);
+    expect(w.reviseCalls).toEqual([]);
+    expect((await revised(id)).find).toMatchObject({ status: "none" });
+  });
+
+  it("A12: 10단계가 된 질문은 kept closed 이고 모델 호출이 0번이다", async () => {
+    const { w } = await searched({ revise: {} });
+    h.fake.sqlite.exec("UPDATE ask_answer SET level = 10");
+    await w.idle();
+    expect(reviseRows()).toEqual([{ status: "kept", code: "closed", attempts: 0 }]);
+    expect(w.reviseCalls).toEqual([]);
+  });
+
+  it("A13: 고쳐 쓰기를 기다리는 동안 온 질문이 먼저다", async () => {
+    const { w } = await searched({ revise: {} });
+    await ask();
+    w.events.length = 0;
+    const stop = new AbortController();
+    const running = w.loop(stop.signal);
+    await until(() => w.events.includes("revise-review.md"));
+    stop.abort();
+    await running;
+    expect(w.events.indexOf("answer")).toBeLessThan(w.events.indexOf("revise.md"));
+  });
+
+  it("A16: 「다」 글은 근거 줄에만 쓰고 파일·서버 표에 남지 않는다", async () => {
+    const draft = {
+      tryNow: [{ slot: 2, action: NEW_ACTION, source: "N1" }],
+      evidence: [{ source: "N1", point: "날마다 먹는 양이 다를 수 있다고 해요" }],
+    };
+    const { w, id } = await searched({ urls: [AAP], revise: { draft } });
+    await w.idle();
+    expect(w.reviseCalls[0]).toContain(QUOTE);
+    const after = await revised(id);
+    expect(actions(after)).not.toContain(NEW_ACTION);
+    expect(after.answer.answer.evidence.some((e) => e.point.startsWith("확인 전 자료:"))).toBe(
+      true,
+    );
+    const stored = [
+      ...records(w.home),
+      readFileSync(jobFile(w.home, id), "utf8"),
+      ...["ask_find", "ask_find_link", "evidence_found", "ask_revise", "ask_answer"].map((t) =>
+        JSON.stringify(h.fake.sqlite.prepare(`SELECT * FROM ${t}`).all()),
+      ),
+    ].join("\n");
+    expect(stored).not.toContain(QUOTE);
+  });
+
+  it("A17: 1판에 남긴 의견은 2판의 새 할 일을 안 된 방법으로 만들지 않는다", async () => {
+    const { w, id } = await searched({ revise: {} });
+    const res = await sessionCall(h, cookie, "POST", `/api/ask/${String(id)}/feedback`, {
+      by: "엄마",
+      note: "반만 먹어도 두었는데 효과가 없었어요",
+      version: 1,
+    });
+    expect(res.status).toBeLessThan(300);
+    await w.idle();
+    const item = (await w.client.history(60)).find((i) => i.id === id);
+    expect(item?.tryNowActions).toContain(NEW_ACTION);
+    expect(item && readOutcomes(item).failed).not.toContain(NEW_ACTION);
+  });
+
+  it("사용량 한도면 시도를 돌려주고 그날은 다시 집지 않는다", async () => {
+    const { w } = await searched({
+      revise: { error: () => new ClaudeError("claude_exit", "usage_limit") },
+    });
+    await w.idle();
+    expect(reviseRows()).toEqual([{ status: "waiting", code: "usage_limit", attempts: 0 }]);
+    await w.idle();
+    expect(w.reviseCalls).toHaveLength(1);
+  });
+
+  it("A19: 꺼져 있으면 고쳐 쓰기 행이 없고 claim 을 부르지 않는다", async () => {
+    const { w } = await searched({});
+    const claim = vi.spyOn(w.client, "reviseClaim");
+    await w.idle();
+    expect(reviseRows()).toEqual([]);
+    expect(claim).not.toHaveBeenCalled();
+    expect(w.calls.pick).toHaveLength(1);
+  });
+
+  it.each(["For ages 9 to 12 years.", "Tips for toddlers."])(
+    "A4 ㄱ: 본문의 「%s」로는 고치지 않고 링크 하나만 남는다",
+    async (phrase) => {
+      const { w, id } = await searched({
+        html: HTML.replace(AGE, phrase),
+        revise: { age: phrase },
+      });
+      expect(await w.idle()).toMatchObject({ ran: false });
+      expect(reviseRows()).toEqual([{ status: "kept", code: "not_usable", attempts: 0 }]);
+      expect(w.reviseCalls).toEqual([]);
+      expect((await revised(id)).find).toMatchObject({ status: "none" });
+      expect(h.fake.sqlite.prepare("SELECT * FROM ask_find_link").all()).toHaveLength(1);
+    },
+  );
+
+  it.each(["<h2>Ages 9 to 12 years</h2>", "<p><b>Ages 9 to 12 years</b></p><p>Eat together.</p>"])(
+    "다른 나이의 절(%s)에서 뽑은 인용은 글의 대상 나이가 맞아도 고치지 않는다",
+    async (head) => {
+      const { w } = await searched({
+        html: HTML.replace(`<p>${QUOTE}</p>`, `${head}<p>${QUOTE}</p>`),
+        revise: {},
+      });
+      expect(await w.idle()).toMatchObject({ ran: false });
+      expect(reviseRows()).toEqual([{ status: "kept", code: "not_usable", attempts: 0 }]);
+      expect(w.reviseCalls).toEqual([]);
+    },
+  );
+
+  it("정식 DB 읽기가 실패하면 모델을 부르지 않고 2판도 없다", async () => {
+    // 진짜 읽기 함수에 실행할 수 없는 파이썬 경로를 물린다
+    const knowledge = (domains: readonly string[], signal: AbortSignal) =>
+      readKnowledgeStrict(
+        { pythonBin: join(tmpdir(), "no-such-python"), dataDir: tmpdir(), cacheDir: tmpdir() },
+        domains,
+        signal,
+      );
+    const { w } = await searched({ revise: { knowledge } });
+    expect(await w.idle()).toMatchObject({ ran: false });
+    expect(reviseRows()).toEqual([{ status: "waiting", code: "knowledge", attempts: 0 }]);
+    expect(w.reviseCalls).toEqual([]);
+    expect(h.fake.sqlite.prepare("SELECT * FROM ask_answer_history").all()).toEqual([]);
+  });
+
+  it("DB 를 못 읽으면 10분 쉬고(그동안 답과 찾기는 돈다) 돌아오면 고친다", async () => {
+    let down = true;
+    let reads = 0;
+    const knowledge = () => {
+      reads += 1;
+      return down ? Promise.reject(new Error("synthetic no db")) : Promise.resolve([]);
+    };
+    const { w } = await searched({ revise: { knowledge } });
+    await w.idle();
+    const second = await ask();
+    await w.one();
+    await w.settled();
+    expect((await detail(second)).status).toBe("done");
+    expect(w.calls.search.length).toBeGreaterThan(0);
+    expect(serverRows()).toHaveLength(2);
+    down = false;
+    clock = new Date(clock.getTime() + 9 * 60_000);
+    await w.idle();
+    expect(reads).toBe(1);
+    clock = new Date(clock.getTime() + 2 * 60_000);
+    await w.idle();
+    expect(reviseRows()[0]).toEqual({ status: "done", code: "ok", attempts: 1 });
+  });
+
+  it("로그인 만료 뒤 10분은 claim 하지 않고, 지나면 한 번 한다", async () => {
+    let expired = true;
+    const { w } = await searched({
+      revise: {
+        error: () => (expired ? new ClaudeError("claude_exit", "auth") : undefined),
+      },
+    });
+    const claim = vi.spyOn(w.client, "reviseClaim");
+    expect(await w.idle()).toMatchObject({ authFailed: true });
+    expired = false;
+    clock = new Date(clock.getTime() + 9 * 60_000);
+    await w.idle();
+    expect(claim).toHaveBeenCalledTimes(1);
+    clock = new Date(clock.getTime() + 2 * 60_000);
+    await w.idle();
+    expect(claim).toHaveBeenCalledTimes(2);
+    expect(reviseRows()).toEqual([{ status: "done", code: "ok", attempts: 1 }]);
+  });
+
+  it("메모리의 「다」 글은 진행 파일 20개 몫까지이고 가장 오래된 것부터 버린다", async () => {
+    const w = start({ urls: [AAP], revise: {} });
+    for (let i = 0; i < 20; i++) w.brief.set(`old-${String(i)}`, []);
+    const id = await ask();
+    await w.one();
+    await w.settled();
+    expect(w.brief.size).toBe(20);
+    expect(w.brief.has("old-0")).toBe(false);
+    expect(w.brief.has("old-1")).toBe(true);
+    expect(w.brief.has(`${String(id)}-0`)).toBe(true);
+  });
+
+  it("본문이 「2세 미만」 글이면 구절만 잘라 와도 고치지 않는다", async () => {
+    const { w } = await searched({
+      html: HTML.replace(AGE, "children less than 3 years old"),
+      revise: { age: "3 years old" },
+    });
+    await w.idle();
+    expect(reviseRows()).toEqual([{ status: "kept", code: "not_usable", attempts: 0 }]);
+    expect(w.reviseCalls).toEqual([]);
+  });
+
+  it("검토 입력에 나이 구절이 든 문장 전체가 실린다", async () => {
+    const { w } = await searched({ revise: {} });
+    await w.idle();
+    expect(w.reviseCalls[1]).toContain(
+      "대상 나이 구절이 든 문장: This page is for ages 2 to 5 years.",
+    );
+  });
+
+  it("고칠 일이 없거나 끝나면 메모리의 「다」 글을 지운다(A16)", async () => {
+    const draft = { evidence: [{ source: "N1", point: "날마다 다를 수 있다고 해요" }] };
+    const done = await searched({ urls: [AAP], revise: { draft } });
+    expect(done.w.brief.size).toBe(1);
+    await done.w.idle();
+    expect(reviseRows()).toEqual([{ status: "done", code: "ok", attempts: 1 }]);
+    expect(done.w.brief.size).toBe(0);
+  });
+
+  it("나이가 안 맞아 revise:no 인 「다」 글은 바로 지운다", async () => {
+    const { w } = await searched({ urls: [AAP], revise: { age: "" } });
+    expect(w.brief.size).toBe(0);
+  });
+
+  it("올리기가 stale 이면 글을 남겨 다시 고칠 수 있다", async () => {
+    const { w } = await searched({ urls: [AAP], revise: {} });
+    vi.spyOn(w.client, "reviseFinish").mockRejectedValueOnce(new ApiError(409, "stale"));
+    await w.idle();
+    expect(w.brief.size).toBe(1);
+  });
+
+  it("관리자가 버린 자료로는 고치지 않는다", async () => {
+    const { w } = await searched({ revise: {} });
+    h.fake.sqlite.exec("UPDATE evidence_found SET status = 'discarded'");
+    await w.idle();
+    expect(reviseRows()).toEqual([{ status: "kept", code: "no_material", attempts: 1 }]);
+    expect(w.reviseCalls).toEqual([]);
+  });
+
+  const mirrorFile = () => {
+    const dir = mkdtempSync(join(tmpdir(), "yj-mirror-"));
+    temps.push(dir);
+    const path = join(dir, "research-approved.json");
+    const item = {
+      id: 1,
+      url: CDC,
+      title: "합성 확인 안내문",
+      org: "CDC",
+      domain: "feeding",
+      gapKind: COMMON,
+      quotes: [QUOTE],
+      decidedAt: null,
+    };
+    writeFileSync(path, JSON.stringify({ items: [item] }));
+    return path;
+  };
+
+  it("켜져 있으면 나이를 모르는 확인 사본으로는 found 를 끝내지 않고 새로 찾는다", async () => {
+    const { w } = await searched({ mirrorPath: mirrorFile(), direct: ["F1"], revise: {} });
+    expect(w.calls.search).toHaveLength(1);
+    expect(reviseRows()).toEqual([{ status: "waiting", code: null, attempts: 0 }]);
+  });
+
+  it("확인 사본에 오른 주소는 찾기에서도 집 PC 의 보류를 이긴다", async () => {
+    const world: World = { mirrorPath: mirrorFile(), revise: {} };
+    const w = start(world);
+    writeFileSync(w.heldPath, JSON.stringify({ [CDC]: { code: "conflict", at: "2030-01-01" } }));
+    await ask();
+    await w.one();
+    await w.settled();
+    expect(reviseRows()).toEqual([{ status: "waiting", code: null, attempts: 0 }]);
+  });
+
+  it("A20: 로그에 질문·답·인용·주소가 없다", async () => {
+    const { w } = await searched({ revise: {} });
+    await w.idle();
+    const all = logs.join("\n");
+    expect(all).toContain('"step":"revise"');
+    for (const secret of [BODY, NEW_ACTION, QUOTE, CDC, "식사 시간을 정해"])
+      expect(all).not.toContain(secret);
   });
 });

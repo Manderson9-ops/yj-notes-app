@@ -417,6 +417,16 @@ CREATE INDEX idx_research_audit_at ON research_audit(at, id);
 - 세 표 모두 가족 등급(S1)이다. 백업 추출의 앱 표 목록에 더한다(`09` §5-1).
 - 서버 상태 전이: 없음→보고한 상태, `searching`→`searching`(시각만)·끝 상태·`deferred`, `deferred`→`searching`·끝 상태(`deferred` 가 다시 오면 시각도 그대로), 끝 상태(`found`·`none`·`failed`)는 바뀌지 않는다. 질문이 지워지거나 위급 잠금·위기면 있던 행은 `closed` 가 되고 행이 없으면 만들지 않는다.
 
+### 2-g4. 찾은 자료로 답 고치기 표 (마이그레이션 `0016_ask_revise.sql`, T-K5, 흐름은 `11` §3-10, API 는 `05`, ADR-0017)
+
+| 표 | 열 | 뜻 |
+|---|---|---|
+| `ask_revise` | `find_id`(UNIQUE), `question_id`, `turn_id`(첫 답 0), `status`(`waiting`·`working`·`done`·`kept`·`failed`), `code`, `attempts`(0~3), `lease_until`, `base_version`, `version`, `change`(`action`·`fill`), `changed`(바뀐 글 JSON 배열), `sources`(출처 JSON 배열), `after_turn_id`, `created_at`, `updated_at` | 찾기 하나에 고쳐 쓰기 하나. `version` 은 고친 답의 판 번호 |
+| `evidence_hold` | `evidence_id`(PK), `code`(`earlier_consult`·`conflict`), `created_at` | 정식 DB 와 어긋나 관리자가 볼 때까지 보류한 자료 |
+
+- 두 표 모두 새 표만 만든다(`CREATE` 문). `evidence_found.status` 의 CHECK 는 바꾸지 않는다.
+- `sources` 에는 ref·기관·주소와 「나」 등급의 인용만 있다. 「다」 등급의 글은 넣지 않는다. 두 표 모두 가족 등급(S1)이고 백업 추출의 앱 표 목록에 더한다(`09` §5-1).
+
 ## 3. 가족 기록 종류 (`log_type.schema_json`)
 
 | code | 필드 (모두 목록 선택, 메모 제외) | 출처 |

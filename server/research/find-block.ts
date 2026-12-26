@@ -1,5 +1,5 @@
 // GET /api/ask/:id 의 `find` 와 목록의 알림 글(동시에 찾기, T-K4 · docs/05).
-import { FIND_COPY, foundTag } from "./labels";
+import { FIND_COPY, foundTag, REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { researchEnabled, showUnconfirmed } from "./settings";
 import type { FindStatus } from "../../shared/research-schema";
@@ -9,6 +9,8 @@ import type { FindBlock } from "../../shared/research-view";
 export const FIND_STALE_MS = 15 * 60_000;
 /** 미뤘다가 찾은 자료를 목록에서 알리는 기간. */
 export const FIND_NOTE_MS = 7 * 24 * 60 * 60_000;
+/** 이 시간 넘게 고치는 중이면 「자료를 찾았어요」로 돌아간다(T-K5). */
+export const REVISE_STALE_MS = 30 * 60_000;
 
 async function findOn(db: D1Database): Promise<boolean> {
   return (await researchEnabled(db)) && (await showUnconfirmed(db));
@@ -23,18 +25,24 @@ function strings(json: string): string[] {
   }
 }
 
-/** 미뤘다가 찾은 지 7일 안인 질문 번호. */
-export async function laterFound(db: D1Database, now: number): Promise<Set<number>> {
-  if (!(await findOn(db))) return new Set();
+/** 미뤘다가 찾은 지 7일 안인 질문의 목록 알림 글. 고쳤으면 그 말, 고칠 것이 없었으면 없다. */
+export async function laterFound(db: D1Database, now: number): Promise<Map<number, string>> {
+  if (!(await findOn(db))) return new Map();
   const { results } = await db
     .prepare(
-      `SELECT f.question_id FROM ask_find f JOIN ask_question q ON q.id = f.question_id
+      `SELECT f.question_id, r.status AS revise, r.code AS revise_code FROM ask_find f
+       JOIN ask_question q ON q.id = f.question_id
+       LEFT JOIN ask_revise r ON r.find_id = f.id
        WHERE f.status = 'found' AND f.code = 'later' AND f.updated_at > ?1
          AND q.deleted_at IS NULL AND q.red_lock = 0 AND q.red_flag = 0`,
     )
     .bind(new Date(now - FIND_NOTE_MS).toISOString())
-    .all<{ question_id: number }>();
-  return new Set(results.map((r) => r.question_id));
+    .all<{ question_id: number; revise: string | null; revise_code: string | null }>();
+  return new Map(
+    results
+      .filter((r) => r.revise !== "kept" || r.revise_code === "closed")
+      .map((r) => [r.question_id, r.revise === "done" ? REVISE_COPY.note : FIND_COPY.found]),
+  );
 }
 
 /**
@@ -72,9 +80,38 @@ export async function findBlock(
     .bind(row.id)
     .all<{ kind: string; url: string; title: string; org: string; state: string | null }>();
   const kept = results.filter((l) => l.state !== "discarded");
-  let status: FindStatus = row.status;
+  let status: FindBlock["status"] = row.status;
   if (status === "searching" && now - Date.parse(row.updated_at) > FIND_STALE_MS) status = "failed";
   if (status === "found" && kept.length === 0) status = "none";
+  const revise = await db
+    .prepare(
+      `SELECT r.status, r.code, r.version, r.updated_at,
+         (SELECT a.created_at FROM ask_answer a WHERE a.question_id = r.question_id) AS answered_at,
+         (SELECT COALESCE(MAX(h.version), 0) + 1 FROM ask_answer_history h WHERE h.question_id = r.question_id) AS current
+       FROM ask_revise r WHERE r.find_id = ?1`,
+    )
+    .bind(row.id)
+    .first<{
+      status: string;
+      code: string | null;
+      version: number | null;
+      updated_at: string;
+      answered_at: string | null;
+      current: number;
+    }>();
+  if (revise && status === "found") {
+    const pending = revise.status === "waiting" || revise.status === "working";
+    // 첫 답이 나오기 전에 만들어진 행은 첫 답이 게시된 때부터 센다
+    // 정식 DB 를 못 읽어 쉬는 건은 다시 집을 때마다 시각이 새로 적힌다: 쉬는 동안은 「고치는 중」으로 묶어 두지 않는다
+    const resting = revise.status === "waiting" && revise.code === "knowledge";
+    if (pending && !resting && revise.answered_at !== null) {
+      const since = Math.max(Date.parse(revise.updated_at), Date.parse(revise.answered_at));
+      if (now - since <= REVISE_STALE_MS) status = "revising";
+    }
+    if (revise.status === "kept" && revise.code !== "closed") status = "none";
+  }
+  const revised =
+    revise?.status === "done" && revise.version !== null && revise.current >= revise.version;
   const links = kept
     .filter((l) => !hidden.has(l.url))
     .map((l) => ({
@@ -100,7 +137,8 @@ export async function findBlock(
   return {
     status,
     line: FIND_COPY[status],
-    missing: missing.length > 0 && !renewed ? FIND_COPY.missing + missing.join(", ") : null,
+    missing:
+      missing.length > 0 && !renewed && !revised ? FIND_COPY.missing + missing.join(", ") : null,
     links,
     places:
       status === "none" && links.length === 0 && places.length > 0

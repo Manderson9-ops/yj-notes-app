@@ -765,8 +765,8 @@ KNOWLEDGE_COLUMNS = (
 )  # fmt: skip
 
 
-def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict]:
-    """주제가 맞는 지식 보기 줄(읽기 전용). 출처의 이용 조건 등급(use_class)을 붙인다. 보기가 없으면 빈 목록."""
+def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict] | None:
+    """주제가 맞는 지식 보기 줄(읽기 전용). 출처의 이용 조건 등급(use_class)을 붙인다. 보기가 없으면 None."""
     db = data_dir / "evidence" / "ops_master_evidence.db"
     if not topics or not db.exists():
         return []
@@ -775,7 +775,10 @@ def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict]:
         marks = ",".join("?" for _ in topics)
         cols = ", ".join(KNOWLEDGE_COLUMNS)
         sql = f"SELECT {cols} FROM v_knowledge WHERE topic IN ({marks}) ORDER BY item_id"
-        rows = [dict(zip(KNOWLEDGE_COLUMNS, r, strict=True)) for r in _rows(conn, sql, tuple(topics))]
+        # 보기가 없는 DB(옛 것·만들다 만 것)는 0줄과 구분한다. 깨진 파일·잠김은 올려서 실패로 알린다
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'v_knowledge'").fetchone():
+            return None
+        rows = [dict(zip(KNOWLEDGE_COLUMNS, r, strict=True)) for r in conn.execute(sql, tuple(topics))]
         terms = dict(_rows(conn, "SELECT source_id, use_class FROM source_terms"))
         for r in rows:
             r["use_class"] = terms.get(r["source_id"])
@@ -803,12 +806,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--knowledge", default=None)  # 영역,영역: 지식 보기 줄만 내고 끝낸다(질문을 받지 않는다)
     args = ap.parse_args(argv)
     if args.knowledge is not None:
+        out: dict = {"rows": []}
         try:
             topics = [t for t in args.knowledge.split(",") if t]
-            rows = knowledge_rows(Path(args.data_dir), topics) if args.data_dir else []
+            # DB 파일이 없는 것(폴더가 안 붙음 따위)은 0줄이 아니라 읽기 실패다
+            if topics and not (
+                args.data_dir and (Path(args.data_dir) / "evidence" / "ops_master_evidence.db").is_file()
+            ):
+                out["error"] = "no_db"
+            elif topics:
+                rows = knowledge_rows(Path(args.data_dir), topics)
+                if rows is None:
+                    out["error"] = "no_view"
+                else:
+                    out["rows"] = rows
         except Exception:
-            rows = []
-        print(json.dumps({"rows": rows}, ensure_ascii=False))
+            out["error"] = "read_failed"
+        print(json.dumps(out, ensure_ascii=False))
         return 0
     try:
         req = json.loads(sys.stdin.read() or "{}")

@@ -127,8 +127,23 @@ export function readKnowledge(
   domains: readonly string[],
   signal?: AbortSignal,
 ): Promise<unknown[]> {
+  return readKnowledgeStrict(o, domains, signal).catch(() => []);
+}
+
+/**
+ * 같은 줄을 읽되 **실패와 0줄을 구분한다**(T-K5): 실행 오류·시간 초과·깨진 출력·DB 읽기 오류는 던진다.
+ * 고쳐 쓰기는 0줄이면 「견줄 것 없음」이므로 실패를 0줄로 보면 어긋남 검사가 꺼진다.
+ */
+export function readKnowledgeStrict(
+  o: PackOptions,
+  domains: readonly string[],
+  signal?: AbortSignal,
+): Promise<unknown[]> {
   const args = [CONTEXT_PY, "--data-dir", o.dataDir, "--knowledge", domains.join(",")];
-  return new Promise((resolveRun) => {
+  return new Promise((resolveRun, reject) => {
+    const fail = () => {
+      reject(new PackError("pack_failed"));
+    };
     const child = spawn(o.pythonBin, args, {
       shell: false,
       windowsHide: true,
@@ -143,15 +158,19 @@ export function readKnowledge(
     child.stdout.on("data", (b: Buffer) => out.push(b));
     child.on("error", () => {
       clearTimeout(timer);
-      resolveRun([]);
+      fail();
     });
-    child.on("close", () => {
+    child.on("close", (code) => {
       clearTimeout(timer);
       try {
-        const json = JSON.parse(Buffer.concat(out).toString("utf8")) as { rows?: unknown };
-        resolveRun(Array.isArray(json.rows) ? (json.rows as unknown[]) : []);
+        const json = JSON.parse(Buffer.concat(out).toString("utf8")) as {
+          rows?: unknown;
+          error?: unknown;
+        };
+        if (code !== 0 || json.error !== undefined || !Array.isArray(json.rows)) fail();
+        else resolveRun(json.rows as unknown[]);
       } catch {
-        resolveRun([]);
+        fail();
       }
     });
   });

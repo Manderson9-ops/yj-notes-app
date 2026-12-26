@@ -367,3 +367,80 @@ describe("완료인데 답이 없으면·실패한 질문", () => {
     );
   });
 });
+
+describe("threadItems — 찾은 자료로 고친 답(T-K5, A14)", () => {
+  const answer = previewAnswer(5, "예시");
+  const card = (version: number) => ({
+    version,
+    level: 5,
+    createdAt: "2020-01-15T03:00:00.000Z",
+    answer,
+  });
+  const revision = (version: number, afterTurnId: number | null) => ({
+    version,
+    afterTurnId,
+    lines: ["할 일이 바뀌었어요"],
+    changed: [],
+    sources: [],
+  });
+  const detail = (over: Partial<AskDetail>): AskDetail =>
+    ({
+      status: "done",
+      redFlag: false,
+      redLock: false,
+      originQuestionId: null,
+      workerOnline: true,
+      turnsUsed: 0,
+      research: null,
+      threadActive: false,
+      answer: { level: 5, answer, createdAt: "2020-01-15T05:00:00.000Z" },
+      history: [card(1), card(2)],
+      turns: [],
+      ...over,
+    }) as unknown as AskDetail;
+  const order = (d: AskDetail) =>
+    threadItems(d).flatMap((i) =>
+      i.kind === "card"
+        ? [`c${String(i.card.no)}`]
+        : i.kind === "turn"
+          ? [`t${String(i.turn.id)}`]
+          : [],
+    );
+
+  it("afterTurnId 가 null 이면 턴보다 앞, 있으면 그 턴 바로 아래에 번호 순서로 한 번씩", () => {
+    const turns = [turn({ id: 11, seq: 1 }), turn({ id: 12, seq: 2 })];
+    expect(order(detail({ turns, revisions: [revision(2, null)] }))).toEqual([
+      "c1",
+      "c2",
+      "c3",
+      "t11",
+      "t12",
+    ]);
+    expect(order(detail({ turns, revisions: [revision(3, 11), revision(2, 11)] }))).toEqual([
+      "c1",
+      "t11",
+      "c2",
+      "c3",
+      "t12",
+    ]);
+  });
+  it("고친 카드는 카드를 만든 턴의 자리로 다시 잡지 않는다", () => {
+    const turns = [
+      turn({ id: 11, seq: 1 }),
+      turn({ id: 12, seq: 2, kind: "reask", cardStatus: "done", cardVersion: null }),
+    ];
+    expect(order(detail({ turns, revisions: [revision(3, 11)] }))).toEqual([
+      "c1",
+      "c2",
+      "t11",
+      "c3",
+      "t12",
+    ]);
+  });
+  it("고치는 중이면 5초 조회", () => {
+    const find = { status: "revising" } as NonNullable<AskDetail["find"]>;
+    expect(detailPollMs({ status: "done", threadActive: false, workerOnline: true, find })).toBe(
+      POLL_MS,
+    );
+  });
+});

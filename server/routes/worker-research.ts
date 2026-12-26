@@ -5,6 +5,7 @@ import type { AppEnv } from "../app";
 import { parseCard } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { cleanSource } from "../research/sanitize";
+import { discardedUrls } from "../research/discarded";
 import { researchEnabled } from "../research/settings";
 import { linkOnly } from "../../shared/research-hosts";
 import {
@@ -277,8 +278,10 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
 
   routes.get("/api/worker/research/approved", async (c) => {
     const db = c.env.DB;
+    // 물을 때만 싣는다: 옛 워커의 받기 검사는 모르는 칸이 있으면 통째로 거절한다
+    const extra = c.req.query("discarded") === "1" ? { discarded: await discardedUrls(db) } : {};
     if (!(await researchEnabled(db))) {
-      return jsonResponse(200, { enabled: false, items: [] }, NO_STORE);
+      return jsonResponse(200, { enabled: false, items: [], ...extra }, NO_STORE);
     }
     const rows = await db
       .prepare(
@@ -326,6 +329,6 @@ export function registerWorkerResearchRoutes(routes: Hono<AppEnv>): void {
     ) {
       items.pop();
     }
-    return jsonResponse(200, { enabled: true, items }, NO_STORE);
+    return jsonResponse(200, { enabled: true, items, ...extra }, NO_STORE);
   });
 }

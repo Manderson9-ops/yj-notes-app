@@ -60,6 +60,17 @@ const sourceSchema = z.object({
   useClass: z.enum(USE_CLASSES).optional(),
   /** 이 글이 답하는 빈칸 종류(여러 종류를 한 번에 찾았을 때, T-K4). */
   gap: z.string().optional(),
+  // 고쳐 쓰기(T-K5)가 켜져 있을 때만: 글이 말하는 대상 나이(개월, 위가 열렸으면 null)와 인용 앞뒤 글
+  ageText: z.string().optional(),
+  /** 나이 구절이 든 문장 전체(검토가 본다). */
+  ageSentence: z.string().optional(),
+  ageMin: z.number().optional(),
+  ageMax: z.number().nullable().optional(),
+  context: z
+    .array(
+      z.object({ heading: z.string(), prev: z.string(), paragraph: z.string(), next: z.string() }),
+    )
+    .optional(),
 });
 export type ResearchSource = z.infer<typeof sourceSchema>;
 
@@ -97,7 +108,9 @@ export function writeRecord(dir: string, r: ResearchRecord): void {
 
 /** 글을 쓰면 안 되는 출처는 인용·요약이 없는 것으로 읽는다(정리에 실패했거나 아직 안 돌았어도 묶음에 안 실린다). */
 const usable = (s: ResearchSource): ResearchSource =>
-  storedLinkOnly(s) ? { ...s, quotes: [], summary: null } : s;
+  storedLinkOnly(s)
+    ? { ...s, quotes: [], summary: null, context: undefined, ageSentence: undefined }
+    : s;
 
 /** 폴더가 없으면 빈 목록. 깨진 파일은 뺀다. */
 export function readRecords(dir: string): ResearchRecord[] {
@@ -568,8 +581,11 @@ export function scrubLinkRecords(dir: string): Scrubbed {
         (s) => storedLinkOnly(s) && (s.quotes.length > 0 || s.summary !== null),
       );
       if (stale.length === 0) continue;
-      for (const s of stale)
+      for (const s of stale) {
+        delete s.context;
+        delete s.ageSentence;
         Object.assign(s, { quotes: [], summary: null, summaryReview: "skipped", useClass: "다" });
+      }
       writeAtomic(path, record);
       out.changed += 1;
     } catch {
@@ -685,7 +701,47 @@ interface SectionSource {
   org: string;
   quotes: string[];
   confirmed: boolean;
+  /** 더 이른 상담 신호라 보류한 자료: 상의할 때 줄에만. */
+  held?: boolean;
 }
+
+// ── 보류(T-K5): 정식 DB 와 어긋난 자료의 집 PC 목록 ─────────────
+
+export const HELD_FILE = "research-held.json";
+const heldSchema = z.record(
+  z.string(),
+  z.object({ code: z.enum(["earlier_consult", "conflict"]), at: z.string() }),
+);
+export type HeldCodes = ReadonlyMap<string, "earlier_consult" | "conflict">;
+
+/** 없거나 깨졌으면 빈 목록. */
+export function readHeld(path: string): HeldCodes {
+  try {
+    const p = heldSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    return new Map(Object.entries(p).map(([url, v]) => [url, v.code]));
+  } catch {
+    return new Map();
+  }
+}
+
+export function addHeld(
+  path: string,
+  holds: readonly { url: string; code: "earlier_consult" | "conflict" }[],
+  now: Date,
+): void {
+  if (holds.length === 0) return;
+  let had: z.infer<typeof heldSchema> = {};
+  try {
+    had = heldSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    // 처음이면 빈 목록
+  }
+  for (const h of holds) had[h.url] ??= { code: h.code, at: now.toISOString() };
+  writeAtomic(path, had);
+}
+
+export const TAG_HELD = "(보류 · 상의할 때에만)";
+const HELD_RULE = "이 자료는 `upIf`에만 써요";
 
 export const TAG_CONFIRMED = "(관리자 확인)";
 export const TAG_UNCONFIRMED = "(확인 전)";
@@ -707,6 +763,8 @@ export function buildResearchSection(
   records: readonly ResearchRecord[],
   q: { domains: readonly string[]; topic: string; gapKinds?: readonly string[] },
   mirror: readonly ApprovedItem[] = [],
+  /** 집 PC 보류 목록. 관리자 확인 사본에 오른 주소는 보류를 이긴다. */
+  held: HeldCodes = new Map(),
 ): ResearchSection | null {
   const domain = researchDomain(q.domains);
   const wanted = new Set(words(q.topic));
@@ -730,7 +788,11 @@ export function buildResearchSection(
     .filter((r) => !r.hidden && r.domain === domain)
     .filter((r) => domain !== "other" || words(r.topic).some((w) => wanted.has(w)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  for (const s of matching.flatMap((r) => r.sources)) add({ ...s, confirmed: false });
+  // 보류: 어긋난 자료는 빼고, 더 이른 상담 신호는 1건까지 꼬리표를 달아 싣는다
+  const found = matching.flatMap((r) => r.sources);
+  for (const s of found) if (!held.has(s.url)) add({ ...s, confirmed: false });
+  const early = found.find((s) => held.get(s.url) === "earlier_consult" && s.quotes.length > 0);
+  if (early) add({ ...early, confirmed: false, held: true });
   if (sources.length === 0) return null;
   const mixed = sources.some((s) => !s.confirmed);
   const refs: string[] = [];
@@ -746,7 +808,9 @@ export function buildResearchSection(
     if (refs.includes(ref)) ref = `${ref.slice(0, 115)} (${String(i + 1)})`;
     refs.push(ref);
     if (s.confirmed) confirmedRefs.push(ref);
-    lines.push(s.confirmed ? TAG_CONFIRMED : TAG_UNCONFIRMED, `[ref: ${ref}]`);
+    lines.push(s.confirmed ? TAG_CONFIRMED : TAG_UNCONFIRMED);
+    if (s.held) lines.push(TAG_HELD, HELD_RULE);
+    lines.push(`[ref: ${ref}]`);
     for (const quote of s.quotes) lines.push(`"${quote}"`);
   }
   return { text: lines.join("\n"), refs, confirmedRefs };

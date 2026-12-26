@@ -23,6 +23,8 @@ export const RESEARCH_JUDGE_PROMPT_FILE = join(HERE, "prompts", "research-judge.
 /** 근거 빈칸 조사(T-G1)의 찾기·고르기·검토 지시. 찾기는 허용 목록 기관 이름을 붙여 쓴다. */
 export const RESEARCH_SEARCH_PROMPT_FILE = join(HERE, "prompts", "research-search.md");
 /** 동시에 찾기(T-K4)의 판정 지시. */
+export const REVISE_PROMPT_FILE = join(HERE, "prompts", "revise.md");
+export const REVISE_REVIEW_PROMPT_FILE = join(HERE, "prompts", "revise-review.md");
 export const FIND_JUDGE_PROMPT_FILE = join(HERE, "prompts", "find-judge.md");
 export const RESEARCH_PICK_PROMPT_FILE = join(HERE, "prompts", "research-pick.md");
 export const RESEARCH_REVIEW_PROMPT_FILE = join(HERE, "prompts", "research-review.md");

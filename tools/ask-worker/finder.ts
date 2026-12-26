@@ -45,7 +45,7 @@ import {
   type FindJob,
 } from "./find-store.ts";
 import type { Logger } from "./logger.ts";
-import { readMirror } from "./research-mirror.ts";
+import { effectiveHeld, readMirror } from "./research-mirror.ts";
 import {
   localDay,
   needKey,
@@ -57,8 +57,10 @@ import {
   type NeedResult,
   type ResearchRecord,
   type ResearchSource,
+  type HeldCodes,
 } from "./research-store.ts";
 import { cleanWeb } from "./research-text.ts";
+import { reviseMaterials, sourceFitsAge } from "./revise-material.ts";
 
 export const FIND_MAX_TRIES = 3;
 export const FIND_REVISIT_MAX = 2;
@@ -77,6 +79,14 @@ export interface FindOptions {
   knowledge: (domains: readonly string[], signal: AbortSignal) => Promise<readonly unknown[]>;
   judgePrompt: string;
   deferHour: number;
+  /** 찾은 자료로 답 고치기(`ASK_RESEARCH_REVISE=1`, T-K5). 있으면 보고에 `revise` 를 붙이고 나이가 맞는 출처만 센다. */
+  revise?:
+    | {
+        /** healthychildren.org 글: 메모리에만 둔다. */
+        brief: Map<string, ResearchSource[]>;
+        held: () => HeldCodes;
+      }
+    | undefined;
 }
 
 export interface FindSearchJob {
@@ -163,7 +173,7 @@ export interface Finder {
   answered: (o: { questionId: number; turnId: number; general: boolean }) => void;
   /** 지금 도는 일을 끊고 줄에 선 건을 미룬다(그날 쉼은 호출한 쪽이 먼저 정한다). */
   halt: () => void;
-  resume: () => void;
+  resume: (signal?: AbortSignal) => void;
   close: () => Promise<void>;
   busy: () => boolean;
   /** 지금 도는 일이 끝날 때까지(시험·종료). */
@@ -221,16 +231,22 @@ export function createFinder(host: FinderHost): Finder {
     sources,
   });
 
+  /** 마지막 보고가 연결 오류였는가: 정리는 여기서 멈춘다. */
+  let offline = false;
+  const cutOff = (): boolean => offline;
+
   const send = async (report: FindReport): Promise<Sent> => {
     try {
       const r = await options.report(report);
+      offline = false;
       return r.enabled ? { kind: "ok", status: r.status } : { kind: "disabled" };
     } catch (e) {
       // 다시 보내도 받지 않을 보고(404·409·422)만 닫는다
       const status = (e as { status?: unknown }).status;
       if (status === 404 || status === 409) return { kind: "closed", gone: true };
       if (status === 422) return { kind: "closed", gone: false };
-      return { kind: "retry", network: typeof status !== "number" };
+      offline = typeof status !== "number";
+      return { kind: "retry", network: offline };
     }
   };
 
@@ -238,6 +254,7 @@ export function createFinder(host: FinderHost): Finder {
     if (gone) host.forget(job); // 주제 문구를 비우기 전에(확보 목록의 열쇠)
     Object.assign(job, { state: "closed", topic: "", outcome: null });
     save(job);
+    options.revise?.brief.delete(findKeyOf(job));
     gists.delete(findKeyOf(job));
     note("closed");
   };
@@ -261,7 +278,11 @@ export function createFinder(host: FinderHost): Finder {
     code: string,
     sources: FindSource[] = [],
   ): Promise<void> => {
-    job.outcome = body(job, status, code, sources);
+    const revise = status === "found" ? reviseMark(job, sources) : undefined;
+    // 고쳐 쓸 일이 없으면 메모리의 글을 바로 지운다
+    if (revise !== "yes" && (status === "found" || status === "none" || status === "failed"))
+      options.revise?.brief.delete(findKeyOf(job));
+    job.outcome = { ...body(job, status, code, sources), ...(revise ? { revise } : {}) };
     job.state = "reporting";
     job.reportingAt = now().toISOString();
     save(job);
@@ -364,6 +385,31 @@ export function createFinder(host: FinderHost): Finder {
 
   const found = (job: FindJob, sources: FindSource[]): Promise<void> =>
     report(job, "found", job.deferredDay === null ? "ok" : "later", sources);
+
+  /** 고쳐 쓸 출처가 있는가(T-K5). */
+  const reviseMark = (job: FindJob, sources: readonly FindSource[]): "yes" | "no" | undefined => {
+    const on = options.revise;
+    if (!on) return undefined;
+    const usable = reviseMaterials({
+      records: readRecords(host.recordsDir),
+      job,
+      urls: new Set(sources.map((s) => s.url)),
+      brief: on.brief,
+      held: effectiveHeld(on.held(), host.mirrorPath),
+    });
+    return usable.length > 0 ? "yes" : "no";
+  };
+
+  /** 켜져 있으면 찾아 둔 출처는 나이가 맞고 보류되지 않은 것만 센다. */
+  const counted = (records: ResearchRecord[], job: FindJob): ResearchRecord[] => {
+    const on = options.revise;
+    if (!on) return records;
+    const held = effectiveHeld(on.held(), host.mirrorPath);
+    return records.map((r) => ({
+      ...r,
+      sources: r.sources.filter((s) => sourceFitsAge(s, job.ageMonths) && !held.has(s.url)),
+    }));
+  };
 
   const recent = (job: FindJob, record: ResearchRecord, kinds: GapKind[]): Promise<void> => {
     noteGaps(job, kinds, false);
@@ -507,8 +553,18 @@ export function createFinder(host: FinderHost): Finder {
     const records = readRecords(host.recordsDir);
     let mirror: readonly ApprovedItem[] = [];
     if (host.mirrorPath) mirror = readMirror(host.mirrorPath);
+    // 고쳐 쓰기가 켜져 있으면 확인 사본도 조사 기록에서 나이가 맞다고 확인된 주소만 센다
+    if (options.revise) {
+      const fitting = new Set(
+        records
+          .flatMap((r) => r.sources)
+          .filter((s) => sourceFitsAge(s, job.ageMonths))
+          .map((s) => s.url),
+      );
+      mirror = mirror.filter((m) => fitting.has(m.url));
+    }
     const foundList = foundRows(
-      records,
+      counted(records, job),
       mirror,
       { domain: job.domain, topic: job.topic, asks: job.asks },
       now(),
@@ -633,6 +689,7 @@ export function createFinder(host: FinderHost): Finder {
   const sweep = async (signal?: AbortSignal): Promise<void> => {
     sweptDay = localDay(now());
     pruneFinds(dir, now());
+    offline = false;
     for (const job of listFinds(dir).filter((j) => j.state === "deferred")) {
       if (closed || signal?.aborted) return;
       if (!expired(job.createdAt)) await tellDeferred(job);
@@ -641,6 +698,10 @@ export function createFinder(host: FinderHost): Finder {
       else {
         job.topic = "";
         await report(job, "failed", "expired");
+      }
+      if (cutOff()) {
+        sweptDay = ""; // 남은 건은 다음 쉬는 차례에 다시 본다
+        return;
       }
     }
   };
@@ -707,7 +768,7 @@ export function createFinder(host: FinderHost): Finder {
       live?.ctrl.abort("halt");
       kick();
     },
-    resume() {
+    resume(signal) {
       for (const job of listFinds(dir)) {
         if (job.state === "judging") {
           job.state = "queued";
@@ -724,7 +785,7 @@ export function createFinder(host: FinderHost): Finder {
         }
       }
       closeRunningRecords(host.recordsDir);
-      boot = sweep()
+      boot = sweep(signal)
         .catch(() => {
           log("research_off", { code: "internal_error" });
         })

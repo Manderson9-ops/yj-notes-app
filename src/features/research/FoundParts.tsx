@@ -82,6 +82,7 @@ export function FoundItem({
         <blockquote key={`${String(item.id)}-${String(i)}`}>{q}</blockquote>
       ))}
       {item.summary !== null && <p className="meta">{item.summary}</p>}
+      {item.hold !== undefined && <p className="meta">{item.hold}</p>}
       {error !== null && error !== undefined && movable && (
         <Notice tone="warn">{errorLine(error)}</Notice>
       )}

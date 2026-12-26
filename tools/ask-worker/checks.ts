@@ -4,6 +4,7 @@
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { checkLevelTemplate, checkSpecialist, LEVEL_TEMPLATES } from "../../shared/ask-levels.ts";
 import {
+  AnswerSchema,
   ASK_LIMITS,
   ModelAnswerSchema,
   ModelFollowupSchema,
@@ -328,6 +329,29 @@ function checkRefs(
       );
     }
   }
+}
+
+/**
+ * 고친 답(T-K5)의 마지막 검사. 떨어진 까닭의 목록(비면 통과). 첫 답에도 있던 틀·전문 기관 지적은 봐준다.
+ */
+export function checkRevised(next: Answer, base: Answer, refs: ReadonlySet<string>): string[] {
+  const issues: string[] = [];
+  if (!AnswerSchema.safeParse(next).success) issues.push("schema");
+  if (collectStrings(next).some(hasForbiddenWord)) issues.push("forbidden");
+  if (familyStrings(next).some((s) => INTERNAL_LABEL.test(s))) issues.push("leak");
+  checkRefs(next, refs, () => issues.push("ref"));
+  const soft = (a: Answer): string[] => [
+    ...checkLevelTemplate({
+      level: a.level,
+      tryNow: a.tryNow,
+      upIf: a.upIf,
+      observe: { howLong: a.observe?.howLong ?? "" },
+    }),
+    ...checkSpecialist(a.level, a.upIf),
+  ];
+  const had = new Set(soft(base));
+  issues.push(...soft(next).filter((m) => !had.has(m)));
+  return issues;
 }
 
 export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): CheckResult {

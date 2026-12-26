@@ -9,7 +9,7 @@ import { workerOnline } from "../ask/seen";
 import { parseFollowup } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { findBlock, laterFound } from "../research/find-block";
-import { FIND_COPY } from "../research/labels";
+import { revisionsOf } from "../research/revisions";
 import { researchBlock } from "./research";
 import {
   AnswerSchema,
@@ -186,7 +186,7 @@ askRoutes.get("/api/ask", async (c) => {
       ...(r.level === null ? {} : { level: r.level }),
       createdAt: r.created_at,
       votes: { up: r.up, down: r.down },
-      ...(later.has(r.id) ? { note: FIND_COPY.found } : {}),
+      ...(later.has(r.id) ? { note: later.get(r.id) } : {}),
     })),
     nextBefore: results.length > LIST_LIMIT ? (page[page.length - 1]?.id ?? null) : null,
   });
@@ -427,6 +427,7 @@ askRoutes.get("/api/ask/:id", async (c) => {
     history,
     reask: { count: q.reask_count, reason: q.reask_reason, by: q.reask_by },
     research,
+    revisions: await revisionsOf(db, id),
     find: await findBlock(
       db,
       q,

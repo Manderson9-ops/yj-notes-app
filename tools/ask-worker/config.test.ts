@@ -132,6 +132,11 @@ describe("T-Q4a 설정 키", () => {
     }
     expect(load("").gestationWeeks).toBeUndefined();
   });
+  it("ASK_RESEARCH_REVISE(T-K5, A19): 정확히 1 일 때만 켬", () => {
+    expect(load("ASK_RESEARCH_REVISE=1\n").researchRevise).toBe(true);
+    for (const off of ["", "ASK_RESEARCH_REVISE=true\n", "ASK_RESEARCH_REVISE=0\n"])
+      expect(load(off).researchRevise).toBe(false);
+  });
   it("ASK_REVIEW_MODEL: 기본 opus, 허용 패턴 밖이면 opus", () => {
     expect(load("").reviewModel).toBe("opus");
     expect(load("ASK_REVIEW_MODEL=sonnet\n").reviewModel).toBe("sonnet");

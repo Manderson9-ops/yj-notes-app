@@ -18,6 +18,9 @@ import {
   type NeedItem,
   type ResearchFinish,
   type FindReport,
+  reviseClaimSchema,
+  type ReviseClaim,
+  type ReviseFinish,
 } from "../../shared/research-schema.ts";
 import type { Answer } from "./answer-schema.ts";
 
@@ -140,6 +143,14 @@ export interface FindClient {
   ): Promise<{ enabled: boolean; status?: string }>;
 }
 
+/** 찾은 자료로 답 고치기(T-K5). 본문이 있으니 로그에 쓰지 않는다. */
+export interface ReviseClient {
+  /** 고쳐 쓸 것 한 건(없으면 null). */
+  reviseClaim(signal?: AbortSignal): Promise<ReviseClaim | null>;
+  reviseProgress(id: number, attempts: number): Promise<void>;
+  reviseFinish(id: number, body: ReviseFinish): Promise<void>;
+}
+
 export const APPROVED_TIMEOUT_MS = 5_000;
 
 export interface AskClient {
@@ -159,7 +170,9 @@ export interface AskClient {
   ping(): Promise<void>;
 }
 
-export function createClient(o: ClientOptions): AskClient & ResearchClient & FindClient {
+export function createClient(
+  o: ClientOptions,
+): AskClient & ResearchClient & FindClient & ReviseClient {
   const doFetch = o.fetchFn ?? fetch;
   const timeoutMs = o.timeoutMs ?? 15_000;
   const base = o.origin.replace(/\/$/, "");
@@ -302,6 +315,25 @@ export function createClient(o: ClientOptions): AskClient & ResearchClient & Fin
         signal,
       );
     },
+    async reviseClaim(signal) {
+      const res = await call("/api/worker/ask/revise/claim", "POST", {}, signal);
+      if (res.status === 204) return null;
+      let json: unknown;
+      try {
+        json = await res.json();
+      } catch {
+        throw new ApiError(502);
+      }
+      const parsed = reviseClaimSchema.safeParse(json);
+      if (!parsed.success) throw new ApiError(502);
+      return parsed.data;
+    },
+    async reviseProgress(id, attempts) {
+      await call(`/api/worker/ask/revise/${String(id)}/progress`, "POST", { attempts });
+    },
+    async reviseFinish(id, body) {
+      await call(`/api/worker/ask/revise/${String(id)}/finish`, "POST", body);
+    },
     async findReport(body, signal) {
       const res = await call("/api/worker/ask/find", "POST", body, signal);
       let json: unknown;
@@ -322,7 +354,8 @@ export function createClient(o: ClientOptions): AskClient & ResearchClient & Fin
     },
     async researchApproved(signal) {
       const res = await call(
-        "/api/worker/research/approved",
+        // 버린 주소는 달라고 할 때만 온다(옛 워커는 모르는 칸을 받지 않는다)
+        "/api/worker/research/approved?discarded=1",
         "GET",
         undefined,
         signal,

@@ -33,7 +33,11 @@ function OldAnswers({ detail }: { detail: AskDetail }) {
             <ChevronIcon size={20} />
             <span>{oldAnswerLine(h.version, h.createdAt)}</span>
           </summary>
-          <AnswerCard level={h.level ?? h.answer.level} answer={h.answer} />
+          <AnswerCard
+            level={h.level ?? h.answer.level}
+            answer={h.answer}
+            sources={detail.revisions?.find((r) => r.version === h.version)?.sources}
+          />
         </details>
       ))}
     </div>
@@ -154,6 +158,7 @@ export default function AskSheets({
         <AnswerCard
           level={card.level}
           answer={card.answer}
+          sources={card.revision?.sources}
           reviewScore={card.reviewScore}
           label={`${answerName(card.no)} 전체`}
         />

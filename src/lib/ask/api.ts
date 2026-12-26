@@ -12,7 +12,7 @@ import {
 } from "../../../shared/ask-schema";
 import { CRISIS_KINDS, type REASK_AS_PARENTING } from "../../../shared/crisis";
 import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
-import type { FindBlock, ResearchBlock } from "../../../shared/research-view.ts";
+import type { FindBlock, ResearchBlock, Revision } from "../../../shared/research-view.ts";
 import { ApiError, api } from "../api";
 import { overviewKey } from "../notesApi";
 
@@ -161,6 +161,8 @@ const detailBase = z.object({
   research: z.unknown().transform(readBlock).optional(),
   /** T-K4 동시에 찾기. 꺼짐·행 없음·옛 서버 응답에는 없다(null). */
   find: z.unknown().transform(readFind).optional(),
+  /** T-K5 찾은 자료로 고친 답. 옛 서버 응답에는 없다(빈 목록). */
+  revisions: z.unknown().transform(readRevisions).optional(),
 });
 /** cardUpdates 가 없는 옛 응답은 다시 답변 횟수(reask.count)를 쓴다(서버 이행: card_updates = reask_count). */
 const detailSchema = detailBase.transform((d) => ({
@@ -187,6 +189,25 @@ function readFind(x: unknown): FindBlock | null {
   return typeof o?.line === "string" && Array.isArray(o.links) ? (x as FindBlock) : null;
 }
 
+/** 상세 응답의 revisions: 모양이 어긋난 항목은 버린다. */
+function readRevisions(x: unknown): Revision[] {
+  if (!Array.isArray(x)) return [];
+  return (x as unknown[]).filter((r): r is Revision => {
+    const o = (r ?? {}) as {
+      version?: unknown;
+      lines?: unknown;
+      changed?: unknown;
+      sources?: unknown;
+    };
+    return (
+      typeof o.version === "number" &&
+      Array.isArray(o.lines) &&
+      Array.isArray(o.changed) &&
+      Array.isArray(o.sources)
+    );
+  });
+}
+
 export const askKey = ["ask"] as const;
 
 export function useAskList() {
@@ -205,7 +226,7 @@ export function useAskList() {
  * 상세를 다시 볼 간격(ms), 멈추면 false. 순수 함수라 단위 시험이 간격 세 갈래를 직접 확인한다.
  * - 질문이 아직 끝나지 않았다(pending~reviewing): 지금처럼 5초(집 PC 켜짐 여부와 무관 — 첫 질문 경로 그대로).
  * - 끝났고 활성 턴이 있다: 집 PC가 켜져 있으면 5초, 꺼져 있으면 30초(+ 화면의 「집 PC가 켜지면 답변해요」).
- * - 끝났고 자료 찾기 요청이 대기·진행 중이다: 5초(끝나면 아래로 돌아간다).
+ * - 끝났고 자료 찾기 요청이 대기·진행 중이거나 답을 고치는 중이다: 5초(끝나면 아래로 돌아간다).
  * - 끝났고(done) 활성 턴이 없다: 60초(다른 가족의 후속을 보이게. 화면이 숨으면 TanStack 이 멈춘다).
  * - 실패한 질문(활성 턴 없음): 멈춘다(더 바뀌는 것이 없다).
  */
@@ -217,7 +238,8 @@ export function detailPollMs(
   if (d.threadActive) return d.workerOnline ? POLL_MS : POLL_OFFLINE_MS;
   if (d.research?.request && ["waiting", "working"].includes(d.research.request.status))
     return POLL_MS;
-  if (d.status === "done" && d.find?.status === "searching") return POLL_MS;
+  if (d.status === "done" && (d.find?.status === "searching" || d.find?.status === "revising"))
+    return POLL_MS;
   return d.status === "done" ? POLL_IDLE_MS : false;
 }
 

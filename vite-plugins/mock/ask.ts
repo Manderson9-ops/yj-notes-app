@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { detectRedFlag } from "../../server/ask/redflags.ts";
-import { FIND_COPY, foundTag, needLabel, requestLine } from "../../server/research/labels.ts";
+import {
+  FIND_COPY,
+  foundTag,
+  needLabel,
+  REVISE_COPY,
+  requestLine,
+} from "../../server/research/labels.ts";
 import type { MockContext, MockModule } from "./index.ts";
 import { researchMode } from "./research.ts";
 
@@ -389,11 +395,87 @@ function conversationSeeds(mk: Mk): Q[] {
 }
 
 /**
- * 동시에 찾기(T-K4)의 다섯 상태 합성 질문(번호 101~105). 저장소·목록에는 넣지 않고 그 번호를 열 때만 만든다.
+ * 동시에 찾기(T-K4)의 다섯 상태와 「고치는 중」(T-K5) 합성 질문(번호 101~106). 저장소·목록에는 넣지 않고
+ * 그 번호를 열 때만 만든다. 107 은 찾은 자료로 두 번 고친 답(1번째 답 → 2번째 → 짧은 답 아래 3번째)이다.
  */
-const FIND_DEMO = ["searching", "found", "none", "deferred", "failed"] as const;
+const FIND_DEMO = ["searching", "found", "none", "deferred", "failed", "revising"] as const;
 const FIND_DEMO_BASE = 101;
+const REVISED_DEMO = 107;
+const REVISED_ACTION = "반만 먹어도 그날은 그대로 두어요";
+const REVISED_FILL = "날마다 먹는 양이 다를 수 있어요";
+
+function revisedDemo(): Q {
+  const q: Q = {
+    ...seedBlank(REVISED_DEMO, "점심을 반만 먹어요 (합성 예시)", "엄마"),
+    status: "done",
+    level: 5,
+    polls: 99,
+    listed: false,
+    history: [1, 2].map((version) => ({
+      version,
+      level: 5,
+      createdAt: `2020-01-15T0${String(5 + version)}:00:00.000Z`,
+    })),
+    answerAt: "2020-01-15T09:00:00.000Z",
+  };
+  const turn = turnOf(q, {
+    kind: "followup",
+    askedBy: "아빠",
+    body: "저녁도 반만 먹어요 (합성 예시)",
+  });
+  q.turns = [
+    {
+      ...turn,
+      status: "done",
+      reply: replyFor(turn.body, false),
+      cardStatus: "none",
+      frozen: true,
+    },
+  ];
+  return q;
+}
+
+const sourceOf = (ref: string, quote: string | null) => ({
+  ref,
+  tag: `${REVISE_COPY.unconfirmed} · 합성 기관`,
+  url: "https://www.cdc.gov/synthetic-example-revise",
+  quote,
+});
+
+/** 판 번호의 답: 고친 판(2·3)은 할 일 하나가 찾은 자료에 기댄다. */
+function demoAnswer(q: Q, version: number, level: number) {
+  const answer = answerFor(level, q.askedBy);
+  if (q.id !== REVISED_DEMO || version < 2) return answer;
+  return {
+    ...answer,
+    tryNow: [answer.tryNow[0], { action: REVISED_ACTION, basis: "합성 안내문" }],
+    evidence: [...answer.evidence, { ref: "합성 안내문", point: REVISED_FILL }],
+  };
+}
+
+function revisionsFor(q: Q) {
+  if (q.id !== REVISED_DEMO) return [];
+  const sources = [sourceOf("합성 안내문", "Children may eat less on some days (synthetic).")];
+  return [
+    {
+      version: 2,
+      afterTurnId: null,
+      lines: [REVISE_COPY.action],
+      changed: [REVISED_ACTION],
+      sources,
+    },
+    {
+      version: 3,
+      afterTurnId: q.turns[0]?.id ?? null,
+      lines: [REVISE_COPY.card, REVISE_COPY.fill],
+      changed: [],
+      sources,
+    },
+  ];
+}
+
 function findDemo(id: number): Q | undefined {
+  if (id === REVISED_DEMO) return revisedDemo();
   if (FIND_DEMO[id - FIND_DEMO_BASE] === undefined) return undefined;
   return {
     ...seedBlank(id, "점심을 반만 먹어요 (합성 예시)", "엄마"),
@@ -637,7 +719,7 @@ async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
             ? {
                 answer: {
                   level: q.level,
-                  answer: answerFor(q.level, q.askedBy),
+                  answer: demoAnswer(q, q.history.length + 1, q.level),
                   createdAt: q.answerAt,
                   totalMs: 150_000,
                 },
@@ -649,8 +731,9 @@ async function handle(req: IncomingMessage, ctx: MockContext): Promise<void> {
             version: o.version,
             level: o.level,
             createdAt: o.createdAt,
-            answer: answerFor(o.level, q.askedBy),
+            answer: demoAnswer(q, o.version, o.level),
           })),
+          revisions: revisionsFor(q),
           reask: q.reask,
           workerOnline: q.workerOnline,
           ...workerTimes(q),

@@ -25,7 +25,7 @@ export type ResearchMe = z.infer<typeof meSchema>;
 
 /** GET /api/ask/:id 의 `find`(동시에 찾기, T-K4). 문구는 서버가 만든다. */
 export const findBlockSchema = z.object({
-  status: z.enum(["searching", "found", "none", "deferred", "failed"]),
+  status: z.enum(["searching", "revising", "found", "none", "deferred", "failed"]),
   line: z.string(),
   missing: z.string().nullable(),
   links: z.array(
@@ -42,6 +42,24 @@ export const findBlockSchema = z.object({
   updatedAt: z.string(),
 });
 export type FindBlock = z.infer<typeof findBlockSchema>;
+
+/** GET /api/ask/:id 의 `revisions`(T-K5): 찾은 자료로 고친 답. 문구는 서버가 만든다. */
+export const revisionSchema = z.object({
+  version: z.number().int(),
+  afterTurnId: z.number().int().nullable(),
+  lines: z.array(z.string()),
+  changed: z.array(z.string()),
+  sources: z.array(
+    z.object({
+      ref: z.string(),
+      tag: z.string(),
+      /** 관리자가 뺀 자료면 null(링크를 그리지 않는다). */
+      url: z.string().nullable(),
+      quote: z.string().nullable(),
+    }),
+  ),
+});
+export type Revision = z.infer<typeof revisionSchema>;
 
 export const researchBlockSchema = z.object({
   request: z
@@ -97,6 +115,8 @@ export const adminFoundSchema = z.object({
       fetchedAt: z.string(),
       decidedAt: z.string().nullable(),
       movedAt: z.string().nullable(),
+      /** 보류 문구(정식 자료와 어긋나 새 답에 쓰지 않는 자료, T-K5). */
+      hold: z.string().optional(),
     }),
   ),
 });

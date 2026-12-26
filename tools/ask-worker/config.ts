@@ -83,6 +83,8 @@ export interface WorkerConfig {
   researchUse: boolean;
   /** 동시에 찾기(T-K4). 정확히 "1" 일 때만 참. */
   researchParallel?: boolean;
+  /** 찾은 자료로 답 고치기(T-K5). 정확히 "1" 일 때만 참. */
+  researchRevise?: boolean;
   /** 미룬 빈칸을 다시 찾기 시작하는 집 PC 현지 시각(0~23). */
   researchDeferHour?: number;
   researchDailyMax: number;
@@ -184,6 +186,7 @@ export function loadConfig(opts: LoadOptions = {}): WorkerConfig {
     research: (f.ASK_RESEARCH ?? "").trim() === "1",
     researchUse: (f.ASK_RESEARCH_USE ?? "").trim() === "1",
     researchParallel: (f.ASK_RESEARCH_PARALLEL ?? "").trim() === "1",
+    researchRevise: (f.ASK_RESEARCH_REVISE ?? "").trim() === "1",
     researchDeferHour: Math.floor(num(f.ASK_RESEARCH_DEFER_HOUR, 22, 0, 23)),
     researchDailyMax: Math.floor(num(f.ASK_RESEARCH_DAILY_MAX, 5, 0, 20)),
     researchJudgeDailyMax: Math.floor(num(f.ASK_RESEARCH_JUDGE_DAILY_MAX, 20, 0, 100)),

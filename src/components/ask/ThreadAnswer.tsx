@@ -48,6 +48,22 @@ export function ThreadAnswer({
     <div className="ask-ans-head">
       <p className="meta">{answerHeadLine(card.no, card.createdAt)}</p>
       {comparable && <p className="ask-change">{changeLine(comparable, card)}</p>}
+      {card.revision && (
+        <div data-testid="ask-revised">
+          {card.revision.lines.map((line) => (
+            <p key={line} className="ask-change">
+              {line}
+            </p>
+          ))}
+          {card.revision.changed.length > 0 && (
+            <ul className="ask-list">
+              {card.revision.changed.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {redo && (
         <p className="meta" data-testid="ask-card-redo-top">
           {COPY.cardRedoTop}
@@ -82,6 +98,7 @@ export function ThreadAnswer({
       <AnswerCard
         level={card.level}
         answer={answer}
+        sources={card.revision?.sources}
         reviewScore={card.reviewScore}
         label={name}
         actionFirst={urgent}
@@ -102,7 +119,7 @@ export function ThreadAnswer({
       <p className="ask-reason">{answer.levelReason}</p>
       <section className="ask-act" data-sec="now">
         <h3>{SECTION_TITLES.tryNow}</h3>
-        <TryNowList answer={answer} />
+        <TryNowList answer={answer} sources={card.revision?.sources} />
       </section>
       <section className="ask-act" data-sec="avoid">
         <h3>{SECTION_TITLES.avoid}</h3>

@@ -25,6 +25,7 @@ import type { LogFields } from "./logger.ts";
 import type { PipelineDeps } from "./pipeline.ts";
 import { createResearcher, type ResearchDeps, type Researcher } from "./research.ts";
 import { parseAllowlist, type HttpFetch } from "./research-fetch.ts";
+import { HELD_FILE } from "./research-store.ts";
 import { MIRROR_FILE, readMirror, refreshMirror } from "./research-mirror.ts";
 import {
   buildResearchSection,
@@ -938,6 +939,55 @@ describe("관리자 확인 미러(§10-3)", () => {
     expect(researchDirAllowed(join(home, "data"), join(home, "data"))).toBe(false);
     expect(researchDirAllowed(home, join(home, "data"))).toBe(true); // 미러는 폴더로 검사한다
   });
+
+  it("makePipelineDeps: 더 이른 상담으로 보류한 자료도 관리자가 버렸으면 묶음에서 뺀다", () => {
+    const home = mkdtempSync(join(tmpdir(), "yj-app-home-"));
+    const file = join(home, "worker.env");
+    writeFileSync(file, "ASK_RESEARCH=1\n");
+    const cfg = loadConfig({ file, env: { USERPROFILE: home }, requireToken: false });
+    const pack = { dataDir: "", cacheDir: join(home, "cache") };
+    const temp = join(home, "temp");
+    mkdirSync(temp);
+    const url = "https://www.cdc.gov/synthetic/held";
+    writeFileSync(
+      join(temp, "r1.json"),
+      JSON.stringify(
+        rec({
+          id: "r1",
+          domain: "sleep",
+          sources: [
+            {
+              url,
+              title: "합성 안내",
+              org: "CDC",
+              fetchedAt: "2030-01-01T00:00:00.000Z",
+              bodySha256: "0",
+              quotes: ["A synthetic held quote sentence."],
+              summary: null,
+              summaryReview: "skipped",
+              dropped: [],
+              useClass: "가",
+            },
+          ],
+        }),
+      ),
+    );
+    writeFileSync(
+      join(home, HELD_FILE),
+      JSON.stringify({ [url]: { code: "earlier_consult", at: "2030-01-01T00:00:00.000Z" } }),
+    );
+    const path = join(home, MIRROR_FILE);
+    const section = (discarded: string[]) => {
+      writeFileSync(path, JSON.stringify({ items: [], discarded }));
+      return makePipelineDeps(cfg, pack, undefined, temp, path).researchSection?.({
+        domains: ["sleep"],
+        topic: "",
+        questionId: 1,
+      });
+    };
+    expect(section([])?.text).toContain("held quote");
+    expect(section([url])?.text ?? "").not.toContain("held quote");
+  });
 });
 
 describe("허용 목록 파일은 서버 상수로 한 번 더 거른다(S2)", () => {
@@ -1272,7 +1322,9 @@ describe("클라이언트: 앱 안 자료 찾기 경로", () => {
     const c = createClient({ ...opts, fetchFn: good.fn });
     expect((await c.researchApproved()).items).toHaveLength(1);
     expect(good.calls[0]?.init.method).toBe("GET");
-    expect(good.calls[0]?.url).toBe("https://app.example.test/api/worker/research/approved");
+    expect(good.calls[0]?.url).toBe(
+      "https://app.example.test/api/worker/research/approved?discarded=1",
+    );
     await expect(c.researchApproved()).rejects.toMatchObject({ status: 502 });
   });
 });

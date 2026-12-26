@@ -32,6 +32,10 @@ export function linkOnly(url: string): boolean {
   }
 }
 
+/** NHS 안내를 우리 말로 옮긴 줄에 붙이는 고정 글(T-K5). */
+export const NHS_LICENSE =
+  "Contains public sector information licensed under the Open Government Licence v3.0.";
+
 export const RESEARCH_HOSTS: readonly string[] = Object.keys(HOSTS);
 export const RESEARCH_HOSTS_DENY: readonly string[] = [
   "publications.aap.org",
