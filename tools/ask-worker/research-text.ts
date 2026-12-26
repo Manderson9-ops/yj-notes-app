@@ -1,6 +1,7 @@
 // 근거 빈칸 조사(T-G1)의 글 처리: 주제 문구 검사, 본문 뽑기, 글자 대조, 요약 검사, 화면에 보일 ref. 전부 순수 함수.
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { ILLNESS } from "./checks.ts";
+import { looksNamed } from "./topic-names.ts";
 
 // ── 주제 문구 검사(docs/04 §3-3) ─────────────────────────────
 
@@ -22,6 +23,19 @@ export function parseDenylist(text: string): string[] {
     .map((l) => l.toLowerCase().replace(/\s+/g, ""));
 }
 
+/** 문장부호·가운뎃점·붙임표를 없앤 꼴(「테스트.아이」). */
+const unpunct = (s: string): string => s.replace(/[\s\p{P}\p{S}\p{Cf}ㆍᆞ]+/gu, "");
+
+/** 실명 목록의 낱말이 글에 있는가. 공백을 없앤 꼴과 문장부호까지 없앤 꼴로 견준다. */
+export function hasDenied(text: string, denylist: readonly string[]): boolean {
+  const packed = text.toLowerCase().replace(/\s+/g, "");
+  const bare = unpunct(packed);
+  return denylist.some((w) => {
+    const b = unpunct(w);
+    return packed.includes(w) || (b !== "" && bare.includes(b));
+  });
+}
+
 /**
  * 검색에 실어도 되는 주제 문구면 정리한 값, 아니면 빈 문자열.
  * 실명 목록이 없거나 비었으면 항상 빈 문자열(fail closed).
@@ -34,8 +48,7 @@ export function checkTopic(topic: string, denylist: readonly string[] | null): s
     .replace(/\s+/g, " ")
     .trim();
   if (t === "" || t.length > 40) return "";
-  const packed = t.toLowerCase().replace(/\s+/g, "");
-  if (denylist.some((w) => packed.includes(w))) return "";
+  if (hasDenied(t, denylist) || looksNamed(t)) return "";
   const bad = [DATE, LONG_NUMBER, DISEASE, ILLNESS, ORG, PERSON].some((re) => re.test(t));
   return bad || hasForbiddenWord(t) ? "" : t;
 }
