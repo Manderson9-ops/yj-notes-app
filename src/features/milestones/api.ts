@@ -11,7 +11,12 @@ import {
   type HomeToday,
   type Milestones,
 } from "../../lib/milestoneSchemas";
-import { noteReactionSchema, type NoteDay, type NoteReaction } from "../../lib/notesSchemas";
+import {
+  noteDaySchema,
+  noteReactionSchema,
+  type NoteDay,
+  type NoteReaction,
+} from "../../lib/notesSchemas";
 import { handleUnauthorized } from "../../lib/queryClient";
 import type { Recorder } from "../../../shared/recorders";
 import { COPY } from "./copy";
@@ -162,12 +167,21 @@ export function useReactionSaver(date: string) {
     enqueue(qc, reactionKey(date, recorder), { reaction: { on, note } }, async () => {
       const path = `/notes/${date}/reaction`;
       let reaction: NoteReaction | null = null;
-      if (on) {
-        reaction = await api("PUT", path, {
-          body: { recorder, note },
-          schema: noteReactionSchema,
-        });
-      } else await api("DELETE", `${path}?recorder=${encodeURIComponent(recorder)}`);
+      try {
+        if (on) {
+          reaction = await api("PUT", path, {
+            body: { recorder, note },
+            schema: noteReactionSchema,
+          });
+        } else await api("DELETE", `${path}?recorder=${encodeURIComponent(recorder)}`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) throw e;
+        // 답만 끊겼을 수 있다(이정표 답과 같다).
+        const now = await api("GET", `/notes/${date}`, { schema: noteDaySchema }).catch(() => null);
+        const found = now?.reactions.find((r) => r.recorder === recorder) ?? null;
+        if (!now || !!found !== on || (found?.note ?? null) !== (on ? note : null)) throw e;
+        reaction = found;
+      }
       const key = ["notes", "day", date];
       await qc.cancelQueries({ queryKey: key });
       qc.setQueryData<NoteDay>(key, (old) => {

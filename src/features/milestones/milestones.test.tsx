@@ -438,6 +438,20 @@ describe("화면을 떠난 뒤의 저장", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("저장하지 못했어요.");
   });
 
+  it("응답만 끊긴 반응 저장도 서버 값이 같으면 실패로 알리지 않는다", async () => {
+    mount(<NoteFamily day={day} />);
+    await userEvent.click(heart());
+    await sent(1);
+    expect(heart()).toHaveAttribute("aria-pressed", "true");
+    const mine = { recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...day, reactions: [mine] }));
+    writes[0]?.respond(cut());
+    await waitFor(() => {
+      expect(heart()).toHaveAttribute("aria-pressed", "false");
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("저장 중에 다른 사람이 누른 하트도 보낸다", async () => {
     mount(<NoteFamily day={day} />);
     await userEvent.click(heart());
