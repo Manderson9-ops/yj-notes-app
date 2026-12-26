@@ -73,6 +73,7 @@ import {
   parseAge,
   parseDenylist,
   quoteContext,
+  sectionLabel,
   summaryPasses,
 } from "./research-text.ts";
 
@@ -530,7 +531,14 @@ export async function runResearch(
       const phrase = matchAge(picked.age ?? "", title, paragraphs);
       const marked = page.pdf ? [] : extractBlocks(page.html);
       const blocks = paragraphs.map((text, i) => marked[i] ?? { tag: "p", text });
-      const context = source.quotes.map((q) => quoteContext(blocks, q));
+      // 굵은 글씨로만 쓴 대상·금지 소제목도 「위 제목」에 싣는다
+      const context = source.quotes.map((q) => {
+        const c = quoteContext(blocks, q);
+        const label = sectionLabel(blocks, q);
+        return label === "" || c.heading.includes(label)
+          ? c
+          : { ...c, heading: [c.heading, label].filter(Boolean).join(" / ") };
+      });
       const whole = phrase === null ? null : parseAge(phrase);
       const range =
         whole &&

@@ -149,6 +149,9 @@ export async function handleOne(
         onStage: (stage, ms) => {
           log("stage", { id: q.id, stage, ms });
         },
+        onExpandFailed: () => {
+          log("expand_failed", { id: q.id, code: "crisis_unsorted" });
+        },
         ...(deps.research?.parallel
           ? {
               onPlanned: ({ expansion, pack }) => {
@@ -367,6 +370,9 @@ async function handleTurn(
     onReviewing: () => step("reviewing"),
     onStage: (s, ms) => {
       log("turn_stage", { turnId, stage: s, ms });
+    },
+    onExpandFailed: () => {
+      log("expand_failed", { turnId, code: "crisis_unsorted" });
     },
     onCheckIssues: (s, issues) => {
       if (issues.length > 0) {

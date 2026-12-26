@@ -1,6 +1,6 @@
 // 동시에 찾기의 찾기 줄(T-K4, docs/11 §3-10, docs/12 §9-3). 줄은 하나이고 답 쓰기와 동시에 돈다.
 // 로그에는 걸음과 코드만 남긴다(질문 글·요지·주제 문구·주소 없음).
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -36,6 +36,7 @@ import {
 import {
   findKeyOf,
   FIND_KEEP_DAYS,
+  brokenFinds,
   listFinds,
   pruneFinds,
   readFind,
@@ -690,11 +691,55 @@ export function createFinder(host: FinderHost): Finder {
   const expired = (since: string): boolean =>
     now().getTime() - Date.parse(since) > FIND_KEEP_DAYS * 86_400_000;
 
+  /** 번호를 모르는 깨진 파일은 한 번만 적는다. */
+  const unnamed = new Set<string>();
+
+  /** 깨진 진행 파일은 서버에 「실패」로 알리고 치운다(안 알리면 「찾는 중」으로 남는다). */
+  const salvage = async (signal?: AbortSignal): Promise<void> => {
+    for (const { name, ids } of brokenFinds(dir)) {
+      if (closed || signal?.aborted) return;
+      if (!ids) {
+        if (!unnamed.has(name)) note("bad_file");
+        unnamed.add(name);
+        continue;
+      }
+      const key = findKeyOf(ids);
+      if (live && findKeyOf(live.job) === key) continue;
+      const r = await send({
+        ...ids,
+        status: "failed",
+        code: "error",
+        domain: "other",
+        missing: [],
+        places: [],
+        sources: [],
+      });
+      if (r.kind === "retry" || r.kind === "disabled") {
+        note("report_retry");
+        if (r.kind === "retry" && r.network) return;
+        continue;
+      }
+      try {
+        unlinkSync(join(dir, name));
+      } catch {
+        continue; // 다음 차례에 다시
+      }
+      options.revise?.brief.delete(key);
+      gists.delete(key);
+      note("bad_file");
+    }
+  };
+
   /** 켤 때와 하루 한 번: 미룬 건을 서버에 다시 알리고(지운 질문이면 닫힌다), 오래된 건을 끝낸다. */
   const sweep = async (signal?: AbortSignal): Promise<void> => {
     sweptDay = localDay(now());
     pruneFinds(dir, now());
     offline = false;
+    await salvage(signal);
+    if (cutOff()) {
+      sweptDay = "";
+      return;
+    }
     for (const job of listFinds(dir).filter((j) => j.state === "deferred")) {
       if (closed || signal?.aborted) return;
       if (!expired(job.createdAt)) await tellDeferred(job);
@@ -818,6 +863,7 @@ export function createFinder(host: FinderHost): Finder {
       await boot;
       if (signal.aborted || closed) return;
       if (sweptDay !== localDay(now())) await sweep(signal);
+      else await salvage(signal);
       // 받지 않는 건 하나가 뒤를 막지 않게 다음 건으로 넘어간다. 30일 동안 못 보낸 건은 그만 보낸다
       for (const job of listFinds(dir).filter((j) => j.state === "reporting")) {
         if (isCut(signal)) return;

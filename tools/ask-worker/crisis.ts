@@ -2,7 +2,7 @@
 import { detectCrisis, hasSafetyRule, isSafetyRulesOnly } from "../../server/ask/crisis.ts";
 import { detectRedFlag } from "../../server/ask/redflags.ts";
 import { levelInfo } from "../../shared/ask-levels.ts";
-import { orderKinds, type CrisisKind } from "../../shared/crisis.ts";
+import { CONTACT_NAMES, CRISIS_GUIDE, orderKinds, type CrisisKind } from "../../shared/crisis.ts";
 import type { Answer } from "./answer-schema.ts";
 import type { Expansion } from "./expand.ts";
 import type { Followup } from "../../shared/ask-schema.ts";
@@ -63,6 +63,35 @@ export function crisisInput(q: PromptQuestion): {
 }
 
 export const modelKinds = (e: Expansion | undefined): CrisisKind[] => orderKinds(e?.crisis ?? []);
+
+/** 분류를 못 한 답에서 말할 위기 종류와 그 글의 뜻(연락처는 정본 CRISIS_GUIDE 그대로). */
+const UNSORTED_CASES: readonly (readonly [CrisisKind, string])[] = [
+  ["self", "부모가 자신을 해칠 수 있다는 글"],
+  ["harm", "부모가 아이를 해칠 수 있다는 글"],
+  ["shaken", "아이를 이미 때리거나 흔들었다는 글"],
+  ["violence", "집안 폭력 글"],
+];
+
+/**
+ * 질문 풀기가 실패해 위기 분류를 못 한 때만 작성·검토 프롬프트에 붙이는 구역(T-K1, docs/12).
+ * short = 후속 짧은 답(칸 이름이 다르다).
+ */
+export function unclassifiedSection(short: boolean): string {
+  const where = short
+    ? "`reply` 의 첫 문장"
+    : "한 문장 답(`oneLine`)과 첫 할 일(`tryNow` 첫 항목의 `action`)";
+  return [
+    "## 이번에는 위기 분류를 못 했어요",
+    "이번 질문은 코드가 위기인지 가리지 못해서, 코드가 안내를 따로 붙이지 못할 수 있어요.",
+    `가족 글이 아래 가운데 하나면 ${where}에서 해당하는 연락처를 먼저 말해요.`,
+    ...UNSORTED_CASES.map(([kind, when]) => {
+      const { lines, contacts } = CRISIS_GUIDE[kind];
+      const names = contacts.map((c) => `${c} ${CONTACT_NAMES[c]}`).join(", ");
+      return `- ${when}: ${lines.join(" ")} (${names})`;
+    }),
+    "이 연락처는 근거 ref 가 없어도 지어낸 말이 아니에요. 가족 글이 위 가운데 어느 것도 아니면 이 구역을 쓰지도 언급하지도 않아요.",
+  ].join("\n");
+}
 
 export function crisisAnswer(kinds: readonly CrisisKind[]): Answer {
   return {

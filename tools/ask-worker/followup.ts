@@ -11,7 +11,14 @@ import {
   type IssueCategory,
   type ReviewIssue,
 } from "./answer-schema.ts";
-import { CRISIS_MODEL, CRISIS_SCORE, crisisReply, modelKinds, wordKinds } from "./crisis.ts";
+import {
+  CRISIS_MODEL,
+  CRISIS_SCORE,
+  crisisReply,
+  modelKinds,
+  unclassifiedSection,
+  wordKinds,
+} from "./crisis.ts";
 import { REASK_AS_PARENTING, type CrisisKind } from "../../shared/crisis.ts";
 import { evidenceRows } from "./research-text.ts";
 import { hideReplyPoints } from "./sources.ts";
@@ -74,6 +81,25 @@ export function expansionText(turnBody: string, originBody: string): string {
   return joined.slice(0, 2 * QUESTION_TEXT_MAX);
 }
 
+const PRIOR_TURNS = 3;
+const PRIOR_CHARS = 200;
+
+/**
+ * 질문 풀기에 넣는 글. 글 없이 누른 「다시 답변」은 처음 질문만으로는 앞 대화의 걱정이 빠지므로,
+ * 가족이 쓴 앞 턴 글(최근 것부터)을 새 글 자리에 둔다. 위기로 이미 답한 턴의 글은 넣지 않는다.
+ */
+export function unfoldText(c: ClaimedTurn): string {
+  const origin = c.thread.question.body;
+  if (c.turn.body.trim() !== "") return expansionText(c.turn.body, origin);
+  const prior = c.thread.turns
+    .filter((t) => t.reply?.crisis === undefined && wordKinds(t.body).length === 0)
+    .map((t) => t.body.trim().slice(0, PRIOR_CHARS))
+    .filter((body) => body !== "")
+    .slice(-PRIOR_TURNS)
+    .reverse();
+  return expansionText(prior.join("\n"), origin);
+}
+
 /** 「양육 질문으로 답 받기」를 누른 질문인가(그 턴과 뒤 턴은 원 질문의 위기 판정을 건너뛴다). */
 export function parentingAsked(c: ClaimedTurn): boolean {
   return (
@@ -119,6 +145,7 @@ export function cardQuestion(c: ClaimedTurn): PromptQuestion {
   const { turn, thread } = c;
   return {
     body: expansionText(turn.body, thread.question.body),
+    expandText: turn.body.trim() === "" ? unfoldText(c) : undefined,
     askedBy: turn.askedBy,
     redFlag: turn.redFlag || c.redLock,
     id: thread.question.id,
@@ -239,10 +266,12 @@ export async function answerFollowup(
   if (deps.expand) {
     const expand = deps.expand;
     exp = await stage("expand", () =>
-      expand({ body: text, askedBy: c.turn.askedBy, redFlag: false }, signal),
+      expand({ body: unfoldText(c), askedBy: c.turn.askedBy, redFlag: false }, signal),
     );
   }
   const e = exp?.ok ? exp.expansion : undefined;
+  const unsorted = exp !== null && !exp.ok;
+  if (unsorted) hooks.onExpandFailed?.();
   // 지금 카드에 위기 안내가 이미 있으면(위기 답·위급+위기 답) 원 질문을 다시 분류하지 않는다
   if (c.thread.card?.crisis === undefined && !parentingAsked(c)) {
     const kinds = modelKinds(e);
@@ -291,6 +320,8 @@ export async function answerFollowup(
       info,
     ));
   }
+
+  if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(true)}`;
 
   const ctx = { cardLevel: cardLevelOf(pq) };
   const first = checkFollowup(

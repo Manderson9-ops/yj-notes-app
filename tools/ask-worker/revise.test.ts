@@ -691,12 +691,13 @@ describe("§6 합성 자료", () => {
     expect(await wrongRun(fx(id), over)).toMatchObject({ result: "kept", code: "no_passed" });
   });
 
-  it("ㄹ: 제목 「Avoid these」가 검토 입력에 실린다", async () => {
+  it("ㄹ: 제목 「Avoid these」 아래의 할 일은 검토 전에 코드가 빼고, 제목은 검토 입력에 실린다", async () => {
     const f = fx("ㄹ");
-    const { calls, deps } = fake(action(f.wrong), review(["tryNow.1"], { support: "no" }));
-    await reviseAnswer(fixtureInput(f), deps, new AbortController().signal);
-    expect(calls[1]?.prompt).toContain("Avoid these");
-    expect(calls[1]?.model).toBe("reviewer");
+    const { calls, deps } = fake(action(f.wrong), review(["tryNow.1"]));
+    const out = await reviseAnswer(fixtureInput(f), deps, new AbortController().signal);
+    expect(out).toMatchObject({ result: "kept", code: "no_passed" });
+    expect(calls).toHaveLength(1);
+    expect(reviewPrompt(fixtureInput(f), unitsOf(draft(action(f.wrong))))).toContain("Avoid these");
   });
 
   it("ㅁ: 정식 DB와 어긋나 0, 보류 conflict 1", async () => {

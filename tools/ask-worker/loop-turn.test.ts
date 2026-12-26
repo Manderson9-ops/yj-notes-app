@@ -169,6 +169,22 @@ const reply = (over: Parameters<typeof claimTurn>[0] = {}) =>
   claimTurn({ ...over, stage: "reply" });
 const card = (over: Parameters<typeof claimTurn>[0] = {}) => claimTurn({ ...over, stage: "card" });
 
+describe("풀기 실패 로그(턴)", () => {
+  it("짧은 답 단계도 코드만 남긴다", async () => {
+    const { deps, rec, ac } = make({
+      claims: [reply()],
+      turn: {
+        reply: (_c, hooks) => {
+          hooks.onExpandFailed?.();
+          return Promise.resolve(REPLY);
+        },
+      },
+    });
+    await handleOne(deps, ac.signal);
+    expect(logOf(rec, "expand_failed")).toEqual({ turnId: 11, code: "crisis_unsorted" });
+  });
+});
+
 describe("decideCard: 카드 갱신 판단", () => {
   const c = (over: { redLock?: boolean; left?: number; red?: boolean }) => ({
     redLock: over.redLock ?? false,
