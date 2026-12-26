@@ -32,11 +32,10 @@ export function useMilestones() {
     queryKey: milestonesKey,
     queryFn: async () => {
       const list = await api("GET", "/milestones", { schema: milestonesSchema });
-      // 못 저장한 답이 서버에 이미 있거나 번호가 목록에서 빠졌으면 알림을 거둔다.
+      // 못 저장한 답이 서버에 이미 있으면 알림을 거둔다. 번호가 없을 때는 둔다(밤 적재 중에는 목록이 잠깐 빈다).
       dropFailed(qc, (id, { failed }) => {
-        if (failed === undefined) return false;
         const item = list.items.find((i) => i.id === id);
-        return !item || (item.check?.answer ?? null) === failed;
+        return failed !== undefined && !!item && (item.check?.answer ?? null) === failed;
       });
       return list;
     },
@@ -79,6 +78,8 @@ export interface Saving {
   /** 저장하지 못한 이정표 답 */
   failed?: Answer | null | undefined;
   error?: string | undefined;
+  /** 가족이 알림을 닫았다. 쓰던 메모와 그 항목의 실패 글은 남는다 */
+  closed?: boolean | undefined;
 }
 type SaveState = Partial<Record<string, Saving>>;
 
@@ -104,7 +105,10 @@ function dropFailed(qc: QueryClient, done: (key: string, entry: Saving) => boole
 export function useDismiss() {
   const qc = useQueryClient();
   return (key: string) => {
-    dropFailed(qc, (k) => k === key);
+    qc.setQueryData<SaveState>(saveKey, (old) => {
+      const entry = old?.[key];
+      return entry && { ...old, [key]: { ...entry, closed: true } };
+    });
   };
 }
 
@@ -178,8 +182,6 @@ async function sendCheck(
   } catch (e) {
     const status = e instanceof ApiError ? e.status : undefined;
     if (status === 401) throw e;
-    // 목록에서 빠진 번호: 다시 읽고 끝낸다.
-    if (status === 404) return applyCheck(qc, id, null);
     // 답만 끊겼을 수 있다: 서버 값이 보낸 값과 같으면 저장된 것이다.
     const list = await api("GET", "/milestones", { schema: milestonesSchema }).catch(() => null);
     const item = list?.items.find((i) => i.id === id);

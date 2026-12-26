@@ -406,17 +406,20 @@ describe("화면을 떠난 뒤의 저장", () => {
     expect(radio("A", "집에서 봤어요")).toBeChecked();
   });
 
-  it("목록에서 빠진 번호(404)는 실패 표시를 남기지 않는다", async () => {
+  it.each([
+    ["빠진 번호", [item("B")]],
+    ["밤 적재로 잠깐 빈 목록", []],
+  ])("%s(404)로 답이 저장되지 않으면 알린다", async (_, items) => {
     mount(<MilestonesPage />);
     await screen.findByText("합성 이정표 A");
     await userEvent.click(radio("A", "집에서 봤어요"));
     await sent(1);
-    stubFetch(() => json({ ...data, items: [item("B")] }));
+    stubFetch(() => json({ ...data, items }));
     writes[0]?.respond(json({ error: "not_found", message: "x" }, 404));
     await waitFor(() => {
       expect(screen.queryByText("합성 이정표 A")).toBeNull();
     });
-    expect(screen.queryByText(UNSAVED, { exact: false })).toBeNull();
+    expect(await screen.findByText(UNSAVED, { exact: false })).toBeInTheDocument();
   });
 
   it("반응 저장이 화면을 떠난 뒤 실패하면 알리고, 돌아오면 쓴 메모가 있다", async () => {
@@ -500,6 +503,68 @@ describe("화면을 떠난 뒤의 저장", () => {
     await gone();
   });
 
+  it("다른 화면에서 반응 실패 알림을 닫아도 쓰던 메모는 남는다", async () => {
+    const qc = createQueryClient();
+    const first = on(qc, <NoteFamily day={day} />);
+    await userEvent.type(memo(), "합성 메모");
+    await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    first.unmount();
+    const home = on(qc, <TodayCards />);
+    await userEvent.click(await screen.findByRole("button", { name: "닫기" }));
+    await gone();
+    home.unmount();
+    on(qc, <NoteFamily day={day} />);
+    expect(memo()).toHaveValue("합성 메모");
+  });
+
+  it("마지막 알림을 닫으면 초점이 화면 제목으로 간다", async () => {
+    const qc = createQueryClient();
+    await failA(qc);
+    on(qc, <SummaryPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "닫기" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("그 날 화면에서 다른 사람의 실패 알림에는 이름만 있고 링크가 없다", async () => {
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/notes/2020-03-02"]}>
+          <NoteFamily day={day} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(heart());
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    await userEvent.click(screen.getByRole("radio", { name: "할머니" }));
+    expect(await screen.findByText(UNSAVED, { exact: false })).toHaveTextContent("(엄마)");
+    expect(screen.queryByRole("link", { name: "그 날 보기" })).toBeNull();
+  });
+
+  it("적재 중 빈 목록을 읽어도 못 저장한 답 알림은 남는다", async () => {
+    const qc = createQueryClient();
+    await failA(qc);
+    stubFetch(() => json({ ...data, items: [] }));
+    on(qc, <MilestonesPage />);
+    await screen.findByText("아직 올라온 이정표가 없어요.");
+    expect(screen.getByText(UNSAVED, { exact: false })).toBeInTheDocument();
+  });
+
+  it("저장 중에 인쇄하면 종이에도 저장 중이라고 나온다", async () => {
+    const qc = createQueryClient();
+    const first = on(qc, <MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    first.unmount();
+    on(qc, <SummaryPage />);
+    expect(await screen.findByText("저장하고 있어요")).not.toHaveClass("no-print");
+  });
+
   it.each([
     [
       "서버 값이 보내려던 값과 같으면",
@@ -509,7 +574,6 @@ describe("화면을 떠난 뒤의 저장", () => {
         }),
       ],
     ],
-    ["그 번호가 목록에 없으면", [item("B")]],
   ])("다시 읽은 %s 실패 표시를 거둔다", async (_, items) => {
     const qc = createQueryClient();
     await failA(qc);

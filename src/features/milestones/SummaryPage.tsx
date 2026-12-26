@@ -53,7 +53,7 @@ export default function SummaryPage() {
           <p className="ms-print-only">{COPY.unsaved}</p>
         )}
         {saving && (
-          <p className="meta no-print" role="status">
+          <p className="meta" role="status">
             {COPY.saving}
           </p>
         )}
