@@ -174,7 +174,7 @@ const UNRELATED =
 const LABEL_WORD = /묶음|(?<![가-힣])전수/;
 /** 흔한 말일 수 없는 표지·파일·ID. 옮긴 글에서도 막는다. */
 const LABEL_MARK =
-  /권장\s*보다|권장\s*단계|[(（]\s*장소\s*모름\s*[)）]|장소\s*모름|[(（]\s*반\s*친구일\s*수\s*있음\s*[)）]|records\/|가이드\s*§|guide:|INT-|NORM-|EMERG-|FAMILY-|(?:CDC|WHO)-\d{2}M-/;
+  /권장\s*보다|권장\s*단계|[(（]\s*장소\s*모름\s*[)）]|장소\s*모름|근거\s*묶음|[(（]\s*반\s*친구일\s*수\s*있음\s*[)）]|records\/|가이드\s*§|guide:|INT-|NORM-|EMERG-|FAMILY-|(?:CDC|WHO)-\d{2}M-/;
 /** 가족에게 보이는 글에 쓰면 안 되는 내부 표지·파일·ID(refs 는 evidence.ref·tryNow.basis 에만). */
 export const INTERNAL_LABEL = new RegExp(`${LABEL_WORD.source}|${LABEL_MARK.source}`);
 /** 「이번엔 바꿔서」처럼 다시 권하는 이유(바뀐 점)를 밝히는 말. */

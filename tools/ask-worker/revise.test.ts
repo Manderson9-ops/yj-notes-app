@@ -282,6 +282,22 @@ describe("마지막 검사(A6)", () => {
     expect(checkRevised({ ...base, summary: "묶음에서 봤어요" }, base, refs)).toContain("leak");
   });
 
+  it("첫 답에 옮긴 글의 「묶음」은 봐주고 새로 쓴 줄의 「묶음」은 떨어뜨린다", () => {
+    const quoted = {
+      ...base,
+      fromRecords: [
+        {
+          date: "2020-03-02",
+          what: "「색종이 한 묶음을 다 썼어요」라고 적혀 있어요",
+          link: "합성 연결",
+          source: "알림장" as const,
+        },
+      ],
+    };
+    expect(checkRevised(quoted, quoted, refs)).toEqual([]);
+    expect(checkRevised({ ...quoted, summary: "묶음에서 봤어요" }, quoted, refs)).toContain("leak");
+  });
+
   it("잇는 문장 때문에 떨어지면 첫 답 글로 되돌려 올린다", async () => {
     const written = {
       ...action("새 음식은 한 번에 하나만 조금 올려 줘요"),
