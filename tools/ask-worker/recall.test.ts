@@ -421,8 +421,8 @@ describe("근거–행동 주제 대조(basis)", () => {
   const act = (action: string, basis: string) =>
     goodAnswer({
       tryNow: [
-        { action, basis },
-        { action: "둘째 행동이에요", basis: "일반 권고" },
+        { action, why: "합성 까닭", basis },
+        { action: "둘째 행동이에요", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
   it("질문 주제와 같은 주제 ref 는 통과", () => {

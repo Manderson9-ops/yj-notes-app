@@ -145,7 +145,7 @@ describe("AskPage (S50 입력·목록)", () => {
     expect(await screen.findByText("합성 질문 본문")).toBeInTheDocument();
     expect(screen.getByText("완료")).toBeInTheDocument();
     expect(screen.getByText("접수")).toBeInTheDocument();
-    expect(screen.getByText("단계 5")).toBeInTheDocument();
+    expect(screen.getByText("할 일 크기 5")).toBeInTheDocument();
   });
 
   it("기록자와 글이 없으면 보내기가 꺼져 있다", async () => {
@@ -380,6 +380,23 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(full.textContent).toContain("질문과 이어져요");
   });
 
+  it("힘들다고 한 질문이면 첫 화면과 전체 모두 「질문하신 분께」가 맨 위다(T-K6)", async () => {
+    const answer = { ...ANSWER, oneLine: "합성 한 문장 답이에요." };
+    routes["GET /ask/7"] = () =>
+      json(200, {
+        ...detail("done", { answer: { level: 5, answer, createdAt: "x", totalMs: 1 } }),
+        question: { ...detail("done").question, body: "너무 힘들어요" },
+      });
+    renderAt("/ask/7");
+    const card = await screen.findByRole("article", { name: "1번째 답" });
+    const top = (el: HTMLElement) => within(el).getAllByRole("heading", { level: 3 })[0];
+    expect(top(card)).toHaveTextContent("질문하신 분께");
+    await userEvent.click(within(card).getByRole("button", { name: "자세히 보기" }));
+    expect(top(await screen.findByRole("article", { name: "1번째 답 전체" }))).toHaveTextContent(
+      "질문하신 분께",
+    );
+  });
+
   it("행동 질문이 아닌 답(not_behavior)은 단계 배지·기록 없이 요약과 안내 한 줄만 보인다", async () => {
     const NB = {
       kind: "not_behavior",
@@ -443,24 +460,24 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect([...first.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
       "지금 해 볼 것",
       "피할 것",
-      "단계가 올라가는 신호",
+      "기록에서 본 것",
+      "지켜볼 것과 상의할 때",
+      "질문하신 분께",
     ]);
     await userEvent.click(within(first).getByRole("button", { name: "자세히 보기" }));
     const card = await screen.findByRole("article", { name: "1번째 답 전체" });
     const headings = [...card.querySelectorAll("h3")].map((h) => h.textContent);
     expect(headings).toEqual([
-      "상황 요약",
-      "기록에서 본 것",
-      "근거",
       "지금 해 볼 것",
       "피할 것",
-      "관찰 방법",
-      "단계가 올라가는 신호",
-      "단계가 내려가는 신호",
+      "기록에서 본 것",
+      "지켜볼 것과 상의할 때",
       "질문하신 분께",
-      "한계",
+      "자세한 상황",
     ]);
-    expect(card).toHaveTextContent("단계 5");
+    expect(card.querySelector("details.ask-basis")).toHaveAttribute("open");
+    expect(first.querySelector("details.ask-basis")).not.toHaveAttribute("open");
+    expect(card).toHaveTextContent("지금 할 일의 크기 5");
     expect(card.querySelector(".ask-say")).toHaveTextContent("많이 속상했구나");
     expect(screen.queryByRole("list", { name: "진행 단계" })).toBeNull();
     const before = calls.filter((c) => c.path === "/ask/7").length;

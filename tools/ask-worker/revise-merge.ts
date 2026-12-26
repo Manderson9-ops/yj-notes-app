@@ -141,6 +141,8 @@ export function mergeRevision(
       next.levelReason = reason.text;
       next.level = raised;
       next.levelTitle = levelTitle(raised);
+      // 첫 답의 한 문장은 낮은 단계의 말이라, 올린 답은 새 levelReason 이 첫 화면에 보이게 뺀다
+      delete next.oneLine;
     }
   }
   if (draft.observe && ok("observe", draft.observe.uses)) {
@@ -153,7 +155,6 @@ export function mergeRevision(
   const label = next.level > base.level ? LEVEL_TEMPLATES[next.level]?.howLongLabel : undefined;
   if (label && next.observe) next.observe = { ...next.observe, howLong: label };
   if (draft.downIf && ok("downIf", draft.downIf.uses)) next.downIf = draft.downIf.items.slice(0, 3);
-  if (draft.forAsker && ok("forAsker", draft.forAsker.uses)) next.forAsker = draft.forAsker.text;
   if (draft.limits && ok("limits", draft.limits.uses)) next.limits = draft.limits.text;
   return next;
 }

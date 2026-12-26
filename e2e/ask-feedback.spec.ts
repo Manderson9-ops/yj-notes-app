@@ -130,7 +130,7 @@ test("다시 답변 받기: 이유 → 대화에 카드 다시 정리 → 새 �
   await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
   await expect(page.getByRole("list", { name: "진행 단계" })).toHaveCount(0);
   await expect(page.getByText("다시 답변 요청: 더 자세히 알고 싶어요")).toBeVisible();
-  await expect(page.getByText("카드가 새로 정리됐어요 (단계 1 그대로)")).toBeVisible({
+  await expect(page.getByText("카드가 새로 정리됐어요 (할 일의 크기 1 그대로)")).toBeVisible({
     timeout: 30_000,
   });
   await expect(page.getByText("1번째 답 · 1월 15일")).toBeVisible();

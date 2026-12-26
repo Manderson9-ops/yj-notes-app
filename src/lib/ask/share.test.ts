@@ -65,7 +65,7 @@ describe("buildShareText 요약형", () => {
     expect(lines[0]).toBe("📝 아이 물어보기 (3월 5일 · 질문: 아빠)");
     expect(lines[1]).toBe("━━━━━━━━━━");
     expect(lines.slice(2, 5)).toEqual(["💬 질문", "점심에 밥을 자꾸 남겨요", "━━━━━━━━━━"]);
-    expect(t).toContain("📊 단계 5/10 · 방법 바꾸며 1주 기록\n30개월이고");
+    expect(t).toContain("📊 지금 할 일의 크기 5/10 · 방법 바꾸며 1주 기록\n30개월이고");
   });
   it("해 볼 것은 번호·할 말(👉 「…」), 피할 것은 - 줄, 지켜볼 것, 상담", () => {
     expect(t).toContain(
@@ -89,6 +89,70 @@ describe("buildShareText 요약형", () => {
     expect(t).not.toContain("\r");
     expect(t).toMatch(/📝|✅|❌/u);
     expect(t.length).toBeLessThanOrEqual(SHARE_MAX);
+  });
+});
+
+describe("T-K6 공유 글", () => {
+  const next = {
+    ...answer,
+    oneLine: "합성 한 문장 답이에요.",
+    tryNow: [{ action: "합성 할 일", why: "합성 까닭", basis: "일반 권고" }],
+    evidence: [
+      { ref: "A", point: "옮긴 말 A" },
+      { ref: "B", point: "옮긴 말 B" },
+    ],
+    sources: [
+      {
+        ref: "A",
+        mode: "link" as const,
+        status: "unconfirmed" as const,
+        org: "합성 기관",
+        url: "https://example.org/a",
+      },
+      {
+        ref: "B",
+        mode: "full" as const,
+        status: "sealed" as const,
+        org: "합성 기관 나",
+        url: "https://example.org/b",
+      },
+    ],
+  };
+
+  it("발췌 자료는 기관과 주소만, 이용 조건 글이 있는 자료는 근거 줄 다음에 글을 붙인다", () => {
+    const sources = next.sources.map((s) =>
+      s.ref === "A" ? { ...s, mode: "excerpt" as const } : { ...s, license: "합성 이용 조건 글" },
+    );
+    const t = buildShareText({ ...base, mode: "full", answer: { ...next, sources } });
+    expect(t).toContain(
+      "- 합성 기관 https://example.org/a\n- 옮긴 말 B https://example.org/b\n  합성 이용 조건 글",
+    );
+    expect(t).not.toContain("옮긴 말 A");
+  });
+
+  it("크기 줄 다음은 한 문장이고 까닭을 싣는다. 링크 자료는 옮긴 말 대신 기관과 주소", () => {
+    const t = buildShareText({ ...base, mode: "full", answer: next });
+    expect(t).toContain("· 방법 바꾸며 1주 기록\n합성 한 문장 답이에요.");
+    expect(t).toContain("1. 합성 할 일\n   까닭: 합성 까닭");
+    expect(t).toContain("- 합성 기관 https://example.org/a");
+    expect(t).not.toContain("옮긴 말 A");
+    expect(t).toContain("- 옮긴 말 B https://example.org/b");
+    expect(t).not.toMatch(/단계\s*\d|\d+\s*단계/);
+    const at = (s: string) => t.indexOf(s);
+    expect([
+      at("✅"),
+      at("❌"),
+      at("📖"),
+      at("👀"),
+      at("🙋"),
+      at("📌"),
+      at("🔎"),
+      at("ℹ️ 한계"),
+    ]).toEqual(
+      [at("✅"), at("❌"), at("📖"), at("👀"), at("🙋"), at("📌"), at("🔎"), at("ℹ️ 한계")].sort(
+        (a, b) => a - b,
+      ),
+    );
   });
 });
 

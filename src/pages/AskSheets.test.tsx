@@ -259,8 +259,8 @@ describe("질문이 바뀔 때·처음 자리·위급 줄", () => {
     const card = await screen.findByRole("article", { name: "1번째 답" });
     expect(screen.getByText("아래 답변은 연락한 뒤에 읽어 주세요.")).toBeInTheDocument();
     const heads = [...card.querySelectorAll("h3")].map((h) => h.textContent);
-    expect(heads.slice(0, 3)).toEqual(["지금 해 볼 것", "피할 것", "단계가 올라가는 신호"]);
-    expect(heads).toContain("상황 요약");
+    expect(heads.slice(0, 3)).toEqual(["지금 해 볼 것", "피할 것", "상의할 때"]);
+    expect(heads).toContain("자세한 상황");
   });
 
   it("입력 줄 위의 위급 안내에는 「아래 답변…」 문장이 없다", async () => {

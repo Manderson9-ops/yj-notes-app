@@ -651,3 +651,125 @@ describe("ref 겹침과 올라간 뒤 버린 자료", () => {
     expect(current().answer_json).toContain("앞 판 할 일");
   });
 });
+
+describe("답의 출처(T-K6)", () => {
+  const SOURCE = {
+    ref: "E-SYN-1",
+    mode: "excerpt" as const,
+    status: "confirmed" as const,
+    org: "합성 보건 기관",
+    quote: "합성 인용 문장이에요.",
+    quoteLang: "ko" as const,
+    url: URL_A,
+  };
+
+  it("출처가 든 답은 올라가고, 버린 자료의 링크·발췌는 지금 답과 이전 답에서 숨긴다", async () => {
+    const id = await ask();
+    expect((await report(id)).status).toBe(200);
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const res = await workerCall(
+      h,
+      "POST",
+      `/api/worker/ask/${String(id)}/answer`,
+      workerAnswerBody(5, { sources: [SOURCE] }),
+    );
+    expect(res.status).toBe(200);
+    sql(
+      `INSERT INTO ask_answer_history (question_id, version, level, answer_json, created_at)
+       SELECT question_id, 1, level, answer_json, created_at FROM ask_answer`,
+    );
+    interface Body {
+      answer: { answer: { sources: unknown[] } };
+      history: { answer: { sources: unknown[] } }[];
+    }
+    const get = async () =>
+      (await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`)).json<Body>();
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", URL_A);
+    expect((await get()).answer.answer.sources).toEqual([SOURCE]);
+    sql("UPDATE evidence_found SET status = 'discarded' WHERE url = ?", URL_A);
+    const after = await get();
+    const hidden = { ref: "E-SYN-1", mode: "link", status: "confirmed", org: "관리자가 뺀 자료" };
+    expect(after.answer.answer.sources).toEqual([hidden]);
+    expect(after.history[0]?.answer.sources).toEqual([hidden]);
+  });
+});
+
+describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
+  const source = (status: "sealed" | "unconfirmed") => ({
+    ref: REF,
+    mode: "link" as const,
+    status,
+    org: "합성 보건 기관",
+    url: URL_A,
+  });
+  async function uploaded(status: "sealed" | "unconfirmed"): Promise<number> {
+    const id = await ask();
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const body = workerAnswerBody(5, { sources: [source(status)] });
+    const res = await workerCall(h, "POST", `/api/worker/ask/${String(id)}/answer`, body);
+    expect(res.status).toBe(200);
+    await report(id);
+    return id;
+  }
+  const shown = async (id: number) => {
+    const res = await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`);
+    const d = await res.json<{ answer: { answer: { sources: Record<string, unknown>[] } } }>();
+    return d.answer.answer.sources[0];
+  };
+  const decide = (status: string) =>
+    sql("UPDATE evidence_found SET status = ?1 WHERE url = ?2", status, URL_A);
+
+  it("올린 뒤 관리자가 확인하면 「관리자 확인」, 거두면 「확인 전」", async () => {
+    const id = await uploaded("unconfirmed");
+    expect(await shown(id)).toMatchObject({ status: "unconfirmed" });
+    decide("confirmed");
+    expect(await shown(id)).toMatchObject({ status: "confirmed", url: URL_A });
+    decide("unconfirmed");
+    expect(await shown(id)).toMatchObject({ status: "unconfirmed" });
+  });
+
+  it("같은 주소를 버려도 정식 DB 항목은 그대로다", async () => {
+    const id = await uploaded("sealed");
+    decide("discarded");
+    expect(await shown(id)).toEqual(source("sealed"));
+  });
+
+  const upload = async (
+    sources: NonNullable<Parameters<typeof workerAnswerBody>[1]>["sources"],
+  ): Promise<number> => {
+    const id = await ask();
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const body = workerAnswerBody(5, { sources });
+    const res = await workerCall(h, "POST", `/api/worker/ask/${String(id)}/answer`, body);
+    expect(res.status).toBe(200);
+    await report(id);
+    return id;
+  };
+  const allShown = async (id: number) => {
+    const res = await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`);
+    return (await res.json<{ answer: { answer: { sources: unknown[] } } }>()).answer.answer.sources;
+  };
+
+  it("같은 주소의 정식 DB 항목과 찾은 자료가 함께 있으면 버릴 때 찾은 자료만 숨긴다", async () => {
+    const sealed = source("sealed");
+    const id = await upload([sealed, { ...source("unconfirmed"), ref: "E-SYN-2" }]);
+    decide("discarded");
+    expect(await allShown(id)).toEqual([
+      sealed,
+      { ref: "E-SYN-2", mode: "link", status: "unconfirmed", org: "관리자가 뺀 자료" },
+    ]);
+  });
+
+  it("확인됨으로 올라온 자료도 지금 확인이 없으면 링크만 남는다", async () => {
+    const id = await upload([
+      {
+        ...source("unconfirmed"),
+        mode: "full",
+        status: "confirmed",
+        quote: "합성 인용 문장이에요.",
+        quoteLang: "ko",
+      },
+    ]);
+    expect(await allShown(id)).toEqual([source("unconfirmed")]);
+  });
+});

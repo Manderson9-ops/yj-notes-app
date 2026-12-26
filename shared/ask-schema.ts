@@ -39,12 +39,46 @@ export const ASK_LIMITS = {
   recordWhat: 140,
   recordLink: 80,
   point: 200,
+  oneLine: 90,
+  tryWhy: 80,
+  homeAsk: 160,
 } as const;
+
+/** 근거 한 건에 화면이 보이는 칸(T-K6, docs/11 §3-13). 주소·기관은 코드만 채운다. */
+export const SOURCE_MODES = ["full", "excerpt", "brief", "link", "cite"] as const;
+export type SourceMode = (typeof SOURCE_MODES)[number];
+export const SOURCE_STATUSES = ["sealed", "confirmed", "unconfirmed"] as const;
+/** 답 하나에 싣는 출처 수 상한. */
+export const ANSWER_SOURCES_MAX = 6;
+/** 기관·서지 이름의 길이 상한(WHO 이정표의 서지가 81자라 90). */
+export const SOURCE_ORG_MAX = 90;
 
 /** 답 종류: 행동 질문이면 behavior, 이 기능이 도울 수 없는 글(상관없는 질문·지시 글 등)이면 not_behavior(단계 1, 요약+안내 한 줄만). */
 export const ANSWER_KINDS = ["behavior", "not_behavior", "crisis"] as const;
 /** 모델이 낼 수 있는 종류. crisis 는 코드만 만든다. */
 const MODEL_ANSWER_KINDS = ["behavior", "not_behavior"] as const;
+
+export const AnswerSourceSchema = z.strictObject({
+  /** evidence[].ref 나 tryNow[].basis 와 같은 값. */
+  ref: text(120),
+  mode: z.enum(SOURCE_MODES),
+  status: z.enum(SOURCE_STATUSES),
+  org: text(SOURCE_ORG_MAX),
+  title: text(200).optional(),
+  quote: text(300).optional(),
+  quoteLang: z.enum(["en", "ko"]).optional(),
+  url: z
+    .string()
+    .max(500)
+    .regex(/^https:\/\//)
+    .optional(),
+  checkedAt: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  license: text(300).optional(),
+});
+export type AnswerSource = z.infer<typeof AnswerSourceSchema>;
 
 /** 부모 위기 종류(T-K1). 코드만 붙인다. */
 const crisisKinds = z.array(z.enum(CRISIS_KINDS)).min(1).max(5);
@@ -57,6 +91,8 @@ const ModelAnswerBase = z.strictObject({
   /** behavior: 왜 이 단계인지. not_behavior: 이 기능이 도울 수 있는 일을 알리는 짧은 안내 한 줄. */
   levelReason: text(ASK_LIMITS.levelReason),
   summary: text(ASK_LIMITS.summary),
+  /** 첫 화면의 한 문장 답(T-K6). 옛 답에는 없다. */
+  oneLine: text(ASK_LIMITS.oneLine).optional(),
   fromRecords: z
     .array(
       z.strictObject({
@@ -82,6 +118,8 @@ const ModelAnswerBase = z.strictObject({
       z.strictObject({
         action: text(ASK_LIMITS.tryAction),
         say: text(ASK_LIMITS.tryNowSay).optional(),
+        /** 이 할 일을 하는 까닭 한 줄(T-K6). */
+        why: text(ASK_LIMITS.tryWhy).optional(),
         /** 근거 묶음 ref 또는 정확히 「일반 권고」. */
         basis: text(120),
       }),
@@ -99,6 +137,10 @@ const ModelAnswerBase = z.strictObject({
 const AnswerBase = ModelAnswerBase.extend({
   kind: z.enum(ANSWER_KINDS),
   crisis: crisisKinds.optional(),
+  /** 코드만 채운다(워커의 attachSources). */
+  sources: z.array(AnswerSourceSchema).max(ANSWER_SOURCES_MAX).optional(),
+  /** 코드만 채운다(집에 되묻는 말, 상태 표 카드). */
+  homeAsk: text(ASK_LIMITS.homeAsk).optional(),
 });
 
 /**

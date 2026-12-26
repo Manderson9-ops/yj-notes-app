@@ -1,0 +1,252 @@
+// 답 본문의 순서·근거 보이기(T-K6 A2·A3·A4·A9·A11). 합성 자료만.
+import { render } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { AnswerSchema, type Answer, type AnswerSource } from "../../../shared/ask-schema";
+import { previewAnswer } from "../../pages/previewAnswer";
+import { AnswerBody } from "./AnswerBody";
+
+const BASE: Answer = {
+  ...previewAnswer(5, "합성 이유예요."),
+  oneLine: "합성 한 문장 답이에요.",
+  homeAsk: "합성 집 기록 물음이에요.",
+  forAsker: "합성 마음 문장이에요.",
+  sources: undefined,
+};
+
+const draw = (
+  answer: Answer,
+  o: { level?: number; urgent?: boolean; hard?: boolean; full?: boolean } = {},
+) => render(<AnswerBody answer={answer} level={o.level ?? 5} {...o} />).container;
+
+/** 위에서부터 보이는 구획 순서. */
+const order = (c: HTMLElement): string[] =>
+  [
+    ...c.querySelectorAll(
+      ".ask-one, .ask-reason, .ask-level, h3, summary, [data-testid='ask-callline']",
+    ),
+  ].map((el) =>
+    el.matches(".ask-one, .ask-reason")
+      ? "한 문장"
+      : el.matches(".ask-level")
+        ? "크기"
+        : el.matches("[data-testid='ask-callline']")
+          ? "연락"
+          : el.textContent,
+  );
+
+const need = (root: Element, selector: string): Element => {
+  const el = root.querySelector(selector);
+  if (!el) throw new Error(`없음: ${selector}`);
+  return el;
+};
+
+const contacts = (c: HTMLElement) => c.querySelectorAll("[data-testid='ask-callline']").length;
+
+describe("구획 순서(A2)", () => {
+  const TAIL = ["기록에서 본 것", "지켜볼 것과 상의할 때", "질문하신 분께", "근거와 한계", "연락"];
+
+  it("보통 답", () => {
+    expect(order(draw(BASE))).toEqual(["한 문장", "크기", "지금 해 볼 것", "피할 것", ...TAIL]);
+  });
+
+  it("8 이상이면 상의할 때가 할 일 앞이다", () => {
+    expect(order(draw(BASE, { level: 8 }))).toEqual([
+      "한 문장",
+      "크기",
+      "상의할 때",
+      "지금 해 볼 것",
+      "피할 것",
+      "기록에서 본 것",
+      "지켜볼 것",
+      "질문하신 분께",
+      "근거와 한계",
+      "연락",
+    ]);
+  });
+
+  it("위급이면 연락 안내가 맨 위에 한 번이고 한 문장은 상의할 때 뒤다(A11)", () => {
+    const c = draw(BASE, { level: 10, urgent: true, full: true, hard: true });
+    expect(order(c)).toEqual([
+      "연락",
+      "크기",
+      "지금 해 볼 것",
+      "피할 것",
+      "상의할 때",
+      "한 문장",
+      "기록에서 본 것",
+      "지켜볼 것",
+      "질문하신 분께",
+      "자세한 상황",
+      "근거와 한계",
+    ]);
+    expect(contacts(c)).toBe(1);
+  });
+
+  it("힘들다고 한 질문이면 질문하신 분께가 맨 위다. 한 문장이 없으면 옮기지 않는다", () => {
+    expect(order(draw(BASE, { hard: true }))[0]).toBe("질문하신 분께");
+    expect(order(draw({ ...BASE, oneLine: undefined }, { hard: true }))[0]).toBe("한 문장");
+    expect(contacts(draw(BASE, { hard: true }))).toBe(1);
+  });
+
+  it("기록이 0건이어도 homeAsk 가 있으면 제목이 있고, 둘 다 없으면 없다", () => {
+    const only = draw({ ...BASE, fromRecords: [] });
+    expect(only).toHaveTextContent("기록에서 본 것");
+    expect(only).toHaveTextContent("합성 집 기록 물음이에요.");
+    expect(draw({ ...BASE, fromRecords: [], homeAsk: undefined })).not.toHaveTextContent(
+      "기록에서 본 것",
+    );
+  });
+
+  it("첫 화면은 기록 3건과 homeAsk 를 보이고 연결 글은 없다. 전체는 모두 보인다", () => {
+    const rec = (n: number, source: Answer["fromRecords"][number]["source"]) => ({
+      date: `2020-01-0${String(n)}`,
+      what: `합성 기록 ${String(n)}`,
+      link: `합성 연결 ${String(n)}`,
+      source,
+    });
+    const answer: Answer = {
+      ...BASE,
+      fromRecords: [rec(1, "알림장"), rec(2, "가족기록"), rec(3, "검진"), rec(4, "관찰")],
+      avoid: ["하나", "둘", "셋"],
+    };
+    const first = draw(answer);
+    expect(
+      [...first.querySelectorAll("[data-sec='records'] h4")].map((h) => h.textContent),
+    ).toEqual(["어린이집 알림장", "집 기록", "검진"]);
+    expect(first.querySelectorAll("[data-sec='records'] li")).toHaveLength(3);
+    expect(first).toHaveTextContent("합성 집 기록 물음이에요.");
+    expect(first).not.toHaveTextContent("합성 연결 1");
+    expect(first.querySelectorAll("[data-sec='avoid'] li")).toHaveLength(2);
+    const full = draw(answer, { full: true });
+    expect(full.querySelectorAll("[data-sec='records'] li")).toHaveLength(4);
+    expect(full).toHaveTextContent("합성 연결 4");
+    expect(full.querySelectorAll("[data-sec='avoid'] li")).toHaveLength(3);
+  });
+
+  it("A3: 새 칸이 없는 옛 답은 그대로 읽히고 이유가 맨 위다", () => {
+    const old = previewAnswer(3, "옛 답 이유예요.");
+    const parsed = AnswerSchema.parse(
+      JSON.parse(JSON.stringify({ ...old, oneLine: undefined, sources: undefined })),
+    );
+    expect(order(draw(parsed))[0]).toBe("한 문장");
+    expect(draw(parsed)).toHaveTextContent("옛 답 이유예요.");
+  });
+
+  it("A9: 고정 화면 글에 「단계 n」이 없다", () => {
+    for (const level of [1, 5, 8, 10])
+      expect(draw(BASE, { level, full: true }).textContent).not.toMatch(/단계\s*\d|\d+\s*단계/);
+  });
+});
+
+describe("근거 보이기(A4)", () => {
+  const source = (mode: AnswerSource["mode"], over: Partial<AnswerSource> = {}): AnswerSource => ({
+    ref: "REF-1",
+    mode,
+    status: "sealed",
+    org: "합성 기관",
+    url: "https://example.org/x",
+    checkedAt: "2020-01-10",
+    ...over,
+  });
+  const QUOTE = { quote: "Synthetic quote line.", quoteLang: "en" as const };
+  const basis = (s: AnswerSource) => {
+    const c = draw(
+      {
+        ...BASE,
+        tryNow: [{ action: "합성 할 일", basis: "일반 권고" }],
+        evidence: [{ ref: "REF-1", point: "모델이 옮긴 말", grade: "B" }],
+        sources: [s],
+      },
+      { full: true },
+    );
+    return need(c, ".ask-basis");
+  };
+
+  it("full: point·이용 조건·원문(lang)·확인한 날·열기", () => {
+    const b = basis(source("full", { ...QUOTE, license: "합성 이용 조건" }));
+    expect(b).toHaveTextContent("모델이 옮긴 말");
+    expect(b).toHaveTextContent("합성 이용 조건");
+    expect(b.querySelector("blockquote")?.getAttribute("lang")).toBe("en");
+    expect(b).toHaveTextContent("정식 DB · 확인한 날 2020-01-10");
+    expect(b).toHaveTextContent("근거 등급 B");
+    const a = need(b, "a");
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(a.getAttribute("aria-label")).toBe("합성 기관 열기");
+    expect(b).not.toHaveTextContent("REF-1");
+  });
+
+  it("full 에 원문이 없으면 기관 이름 없이 열기만", () => {
+    const b = basis(source("full"));
+    expect(b.querySelector("blockquote")).toBeNull();
+    expect(b).not.toHaveTextContent("합성 기관");
+    expect(b.querySelector("a")).not.toBeNull();
+  });
+
+  it("excerpt 는 point 가 없고, brief 는 원문이 없다", () => {
+    const e = basis(source("excerpt", QUOTE));
+    expect(e).not.toHaveTextContent("모델이 옮긴 말");
+    expect(e).toHaveTextContent("Synthetic quote line.");
+    const br = basis(source("brief", QUOTE));
+    expect(br).toHaveTextContent("모델이 옮긴 말");
+    expect(br.querySelector("blockquote")).toBeNull();
+    expect(br).toHaveTextContent("합성 기관");
+  });
+
+  it("link 는 point·원문이 0, cite 는 원문이 0 이고 서지를 보인다", () => {
+    const l = basis(source("link", { ...QUOTE, status: "unconfirmed" }));
+    expect(l).not.toHaveTextContent("모델이 옮긴 말");
+    expect(l.querySelector("blockquote")).toBeNull();
+    expect(l).toHaveTextContent("확인 전");
+    const ci = basis(source("cite", { ...QUOTE, title: "합성 제목" }));
+    expect(ci.querySelector("blockquote")).toBeNull();
+    expect(ci).toHaveTextContent("합성 기관 · 합성 제목");
+    expect(ci).toHaveTextContent("모델이 옮긴 말");
+  });
+
+  it("발췌 자료는 「해 볼 것」 아래에도 원문과 열기를 보인다", () => {
+    const c = draw({
+      ...BASE,
+      tryNow: [{ action: "합성 할 일", why: "합성 까닭", basis: "REF-1" }],
+      sources: [source("excerpt", QUOTE)],
+    });
+    const now = need(c, "[data-sec='now']");
+    expect(now).toHaveTextContent("까닭: 합성 까닭");
+    expect(now.querySelector("blockquote")).toHaveTextContent("Synthetic quote line.");
+    expect(now.querySelector("a")?.getAttribute("data-fb")).toBe("ask-detail.source.open");
+  });
+
+  it("출처가 없는 ref 는 종류 이름과 point 만 보인다", () => {
+    const c = draw({
+      ...BASE,
+      evidence: [{ ref: "checkup:1", point: "합성 검진 말" }],
+      sources: undefined,
+    });
+    const b = need(c, ".ask-basis");
+    expect(b).toHaveTextContent("검진 기록");
+    expect(b).not.toHaveTextContent("checkup:1");
+  });
+});
+
+describe("찾은 자료에 기댄 NHS 할 일", () => {
+  it("할 일 옆은 이용 조건 글, 근거 줄의 기관 이름은 NHS 한 번", () => {
+    const ref = "합성 NHS 자료";
+    const license =
+      "Contains public sector information licensed under the Open Government Licence v3.0.";
+    const url = "https://www.nhs.uk/synthetic/food";
+    const answer: Answer = {
+      ...BASE,
+      evidence: [{ ref, point: "합성 근거" }],
+      tryNow: [{ action: "합성 할 일", basis: ref }],
+      sources: [
+        { ref, mode: "full", status: "confirmed", org: "NHS", url, license, quote: "Synthetic." },
+      ],
+    };
+    const c = render(
+      <AnswerBody answer={answer} level={5} sources={[{ ref, tag: "합성", url, quote: null }]} />,
+    ).container;
+    expect(need(c, "[data-testid='ask-source']").textContent).toContain(`관리자 확인 · ${license}`);
+    const line = need(c, ".ask-basis li");
+    expect(line.querySelector(".ask-src-org")?.textContent).toBe("NHS");
+    expect(line.textContent.split(license)).toHaveLength(2);
+  });
+});

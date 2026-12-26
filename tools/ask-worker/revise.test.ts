@@ -68,6 +68,61 @@ function fake(written: unknown, checked: unknown) {
 const run = (i: ReviseInput, written: unknown, checked: unknown) =>
   reviseAnswer(i, fake(written, checked).deps, new AbortController().signal);
 
+describe("고친 답의 새 칸(T-K6 A14)", () => {
+  it("첫 답의 forAsker·oneLine·homeAsk 를 두고, 출처는 고친 답이 쓰는 ref 만 싣는다", async () => {
+    const base = {
+      ...fixtureAnswer(),
+      oneLine: "합성 한 문장이에요",
+      homeAsk: "합성 되묻는 말이에요",
+      sources: [
+        { ref: "안 쓰는 ref", mode: "brief" as const, status: "sealed" as const, org: "합성 기관" },
+      ],
+    };
+    const out = await run(input({ base }), action("조금만 담아 줘요"), review(["tryNow.1"]));
+    if (out.result !== "revised") throw new Error(out.result);
+    expect(out.answer).toMatchObject({
+      forAsker: base.forAsker,
+      oneLine: base.oneLine,
+      homeAsk: base.homeAsk,
+    });
+    expect(out.answer.sources?.map((s) => s.ref)).toEqual([REF]);
+  });
+
+  it("첫 답의 출처 중 계속 쓰는 것은 남고, 「해 볼 것」의 「나」 자료는 발췌와 확인한 날을 갖는다", async () => {
+    const base = {
+      ...fixtureAnswer(),
+      sources: [
+        { ref: "E-SYN-1", mode: "brief" as const, status: "sealed" as const, org: "합성 기관" },
+      ],
+    };
+    const material = { ...input().sources[0]!, grade: "나" as const, checkedAt: "2030-01-01T00Z" };
+    const out = await run(
+      input({ base, sources: [material] }),
+      action("조금만 담아 줘요"),
+      review(["tryNow.1"]),
+    );
+    if (out.result !== "revised") throw new Error(out.result);
+    expect(out.answer.sources).toMatchObject([
+      { ref: "E-SYN-1", mode: "brief" },
+      { ref: REF, mode: "excerpt", quote: material.quotes[0], checkedAt: "2030-01-01" },
+    ]);
+  });
+
+  it("단계가 오르면 첫 답의 oneLine 을 빼고, 그대로면 둔다", () => {
+    const base = { ...fixtureAnswer(), oneLine: "합성 안심 문장이에요" };
+    const d = draft({
+      ...action("조금만 담아 줘요"),
+      level: 7,
+      levelReason: { text: "곧 상담하는 것이 좋아요", uses: ["tryNow.1"] },
+    });
+    const passed = new Set(["tryNow.1", "levelReason"]);
+    const up = mergeRevision(base, d, passed, ctx());
+    expect(up).toMatchObject({ level: 7, levelReason: "곧 상담하는 것이 좋아요" });
+    expect(up.oneLine).toBeUndefined();
+    expect(mergeRevision(base, d, passed, ctx({ raise: false })).oneLine).toBe(base.oneLine);
+  });
+});
+
 describe("열린 자리와 합치기(A4·A5)", () => {
   const base = fixtureAnswer();
 
@@ -225,6 +280,22 @@ describe("마지막 검사(A6)", () => {
     const unknown = { ...base, tryNow: [{ action: "줄", basis: "모르는 자료" }, base.tryNow[1]!] };
     expect(checkRevised(unknown, base, refs)).toContain("ref");
     expect(checkRevised({ ...base, summary: "묶음에서 봤어요" }, base, refs)).toContain("leak");
+  });
+
+  it("첫 답에 옮긴 글의 「묶음」은 봐주고 새로 쓴 줄의 「묶음」은 떨어뜨린다", () => {
+    const quoted = {
+      ...base,
+      fromRecords: [
+        {
+          date: "2020-03-02",
+          what: "「색종이 한 묶음을 다 썼어요」라고 적혀 있어요",
+          link: "합성 연결",
+          source: "알림장" as const,
+        },
+      ],
+    };
+    expect(checkRevised(quoted, quoted, refs)).toEqual([]);
+    expect(checkRevised({ ...quoted, summary: "묶음에서 봤어요" }, quoted, refs)).toContain("leak");
   });
 
   it("잇는 문장 때문에 떨어지면 첫 답 글로 되돌려 올린다", async () => {

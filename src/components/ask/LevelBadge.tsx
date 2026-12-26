@@ -14,7 +14,9 @@ export function LevelBadge({ level, compact = false }: { level: number; compact?
   return (
     <span className="ask-level" data-band={info.band} data-compact={compact ? "1" : undefined}>
       <Icon />
-      <span className="ask-level-num">단계 {level}</span>
+      <span className="ask-level-num">
+        {compact ? "할 일 크기" : "지금 할 일의 크기"} {level}
+      </span>
       {!compact && <span className="ask-level-title">{info.title}</span>}
     </span>
   );

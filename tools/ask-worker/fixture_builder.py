@@ -75,7 +75,9 @@ SCHEMA = """
 CREATE TABLE ref_behavior_domains (domain_id TEXT PRIMARY KEY, domain_ko TEXT NOT NULL, description_ko TEXT NOT NULL);
 CREATE TABLE behavior_norms (norm_id TEXT PRIMARY KEY, domain_id TEXT, age_min_months INTEGER, age_max_months INTEGER,
   typical_behavior_ko TEXT, warning_sign_ko TEXT, rationale_ko TEXT, source_id TEXT, evidence_quote_en TEXT, label TEXT);
-CREATE TABLE evidence_sources (source_id TEXT PRIMARY KEY, title TEXT, doi TEXT, url TEXT);
+CREATE TABLE evidence_sources (source_id TEXT PRIMARY KEY, title TEXT, doi TEXT, url TEXT,
+  publisher_or_journal TEXT, origin TEXT);
+INSERT INTO evidence_sources VALUES ('S1', '합성 안내문', NULL, 'https://example.org/demo', '예시 보건 기관', 'behavior_sources');
 CREATE TABLE behavior_interventions (intervention_id TEXT PRIMARY KEY, domain_id TEXT, target_behavior TEXT, source_id TEXT,
   action_type TEXT, protocol_ko TEXT, rationale_ko TEXT, effect_size TEXT, grade TEXT, not_licensed_limits_ko TEXT,
   contraindications_ko TEXT, evidence_quote_en TEXT, label TEXT);
@@ -255,6 +257,12 @@ def add_knowledge(conn: sqlite3.Connection) -> None:
             item = f"CDC-{month:02d}M-{area}-{no}"
             add(item, "CDC", "이정표", topic, month, MILESTONE_SAY.get(item, f"합성 이정표 {item[-5:]}"))
     add("WHO-09M-GM-01", "WHO", "이정표", "gross_motor", 9, "합성 WHO 이정표")
+    # 출처 찾기(T-K6)가 읽는 이정표 표
+    conn.execute("CREATE TABLE milestones (evidence_id TEXT PRIMARY KEY, source_id TEXT, milestone_en TEXT)")
+    conn.execute(
+        "INSERT INTO milestones SELECT item_id, source_id, 'Synthetic milestone line.' FROM v_knowledge "
+        "WHERE kind = '이정표'"
+    )
 
 
 def build(root: Path, run_id: str = RUN_ID, knowledge: bool = False) -> dict[str, str]:

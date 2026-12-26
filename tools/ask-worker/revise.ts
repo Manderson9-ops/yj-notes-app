@@ -10,6 +10,7 @@ import type { KnowledgeRow } from "./find-plan.ts";
 import MED_WORDS from "./med-words.json" with { type: "json" };
 import { numbers, type QuoteContext } from "./research-text.ts";
 import { mergeRevision, openSlots, raisedLevel } from "./revise-merge.ts";
+import { attachSources, foundSource } from "./sources.ts";
 import {
   DRAFT_JSON_SCHEMA,
   draftSchema,
@@ -41,6 +42,9 @@ export function medHit(text: string): boolean {
   return MED.some((w) => packed.includes(w)) || DRUG.test(text) || DRUG_COMPOUND.test(text);
 }
 
+/** 첫 답에서 모델이 쓴 칸만(코드가 채운 출처·주소·날짜는 모델에 보이지 않는다). */
+const written = (a: Answer): Answer => ({ ...a, sources: undefined, homeAsk: undefined });
+
 /** 모델 입력에만 쓴다: 표지와 ref 꼬리표를 흉내 낸 글자를 빈칸으로. */
 export const sanitize = (text: string): string => text.replace(/<{2,}|>{2,}|\[ref:/gi, " ");
 
@@ -59,6 +63,8 @@ export interface ReviseMaterial {
   ageSentence: string;
   quotes: string[];
   context: QuoteContext[];
+  /** 그 글을 읽은 때(화면의 「확인한 날」). */
+  checkedAt?: string | undefined;
 }
 
 export interface ReviseInput {
@@ -135,7 +141,7 @@ export function writePrompt(input: ReviseInput, open: ReadonlySet<number>): stri
     ...(input.turnBody === null ? [] : [`덧붙인 말: ${sanitize(input.turnBody)}`]),
     FAMILY_CLOSE,
     "첫 답(JSON):",
-    JSON.stringify(input.base),
+    JSON.stringify(written(input.base)),
     `바꿀 수 있는 할 일 자리: ${[...open].join(", ") || "없음"}`,
     `묻는 것: ${input.asks.join(", ")}`,
     `아직 확인하지 못한 것: ${input.missing.join(", ")}`,
@@ -178,7 +184,7 @@ export function unitsOf(draft: Draft, baseLevel?: number): Unit[] {
     ...draft.avoid.map((l, i) => unit(`avoid.${n(i)}`, l.text, l.source)),
     ...draft.upIf.map((l, i) => unit(`upIf.${n(i)}`, l.text, l.source)),
     ...draft.evidence.map((e, i) => unit(`evidence.${n(i)}`, e.point, e.source)),
-    ...(["summary", "levelReason", "forAsker", "limits"] as const).flatMap((k) => {
+    ...(["summary", "levelReason", "limits"] as const).flatMap((k) => {
       const v = draft[k];
       return v ? [unit(k, v.text, null, v.uses)] : [];
     }),
@@ -221,8 +227,6 @@ const tooLong = (draft: Draft, id: string): boolean => {
       return over(draft.summary?.text, ASK_LIMITS.summary);
     case "levelReason":
       return over(draft.levelReason?.text, ASK_LIMITS.levelReason);
-    case "forAsker":
-      return over(draft.forAsker?.text, 160);
     case "limits":
       return over(draft.limits?.text, ASK_LIMITS.limits);
     case "observe": {
@@ -240,7 +244,7 @@ const tooLong = (draft: Draft, id: string): boolean => {
 export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<number>): Unit[] {
   const byId = new Map(input.sources.map((s) => [s.id, s]));
   const known = new Set(numbers(collectStrings([input.sources.map((s) => s.quotes)]).join(" ")));
-  const fromBase = new Set(numbers(collectStrings(input.base).join(" ")));
+  const fromBase = new Set(numbers(collectStrings(written(input.base)).join(" ")));
   // 한계 줄은 자료의 대상 나이를 말해도 된다(지시문이 거기에 적게 한다)
   const ages = new Set(numbers(input.sources.map((s) => s.ageText).join(" ")));
   const seen = new Set<string>();
@@ -278,7 +282,7 @@ export function reviewPrompt(
       : u.text;
   const used = new Set(units.map((u) => u.source));
   // 가족 기록 칸은 뺀다(undefined 는 JSON 에 실리지 않는다)
-  const first = { ...input.base, fromRecords: undefined };
+  const first = { ...written(input.base), fromRecords: undefined };
   return [
     "첫 답(JSON):",
     JSON.stringify(first),
@@ -364,7 +368,7 @@ export async function reviseAnswer(
   signal: AbortSignal,
 ): Promise<ReviseOutcome> {
   const open = openSlots(input.base, input.direct, input.notDirect);
-  const written = await deps.runClaude(
+  const draftRun = await deps.runClaude(
     {
       model: deps.model,
       prompt: writePrompt(input, open),
@@ -373,7 +377,8 @@ export async function reviseAnswer(
     },
     signal,
   );
-  const draft = draftSchema.safeParse(written.output);
+  const draft = draftSchema.safeParse(draftRun.output);
+  const draftModel = draftRun.model;
   if (!draft.success) return { result: "failed", code: "shape", holds: [] };
   const units = preDrop(draft.data, input, open);
   if (!units.some((u) => u.source !== null))
@@ -434,5 +439,30 @@ export async function reviseAnswer(
       use: s.use,
       quote: s.grade === "나" ? (s.quotes[0] ?? null) : null,
     }));
-  return { result: "revised", answer, model: written.model, sources, holds };
+  // 옛 sources 배열은 두지 않고 고친 답이 쓰는 ref 로 새로 붙인다: 첫 답의 것에 이번에 쓴 새 자료를 더한다(T-K6)
+  const actions = new Set(answer.tryNow.map((t) => t.basis));
+  const cards: Record<string, unknown> = Object.fromEntries(
+    (input.base.sources ?? []).map((s) => [s.ref, s]),
+  );
+  for (const s of input.sources) {
+    if (!contributed.has(s.id)) continue;
+    cards[s.ref] = foundSource({
+      ref: s.ref,
+      url: s.url,
+      org: s.org,
+      title: s.title,
+      quotes: s.quotes,
+      grade: s.grade,
+      confirmed: input.confirmed.has(s.ref),
+      action: actions.has(s.ref),
+      checkedAt: s.checkedAt,
+    });
+  }
+  return {
+    result: "revised",
+    answer: attachSources(answer, cards),
+    model: draftModel,
+    sources,
+    holds,
+  };
 }

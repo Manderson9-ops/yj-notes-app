@@ -20,5 +20,5 @@
 - 「(근거 줄에만)」 자료는 `evidence` 에만 써요.
 - `level`: 새 자료 때문에 단계를 올려야 할 때만 숫자(9 이하), 아니면 null. 낮추지 않아요. 올릴 때는 `levelReason.uses` 에 기댄 자료 문장 번호를 하나 이상 적어요(없으면 올라가지 않아요). 관찰 기간(`observe.howLong`)은 새 단계에 맞춰 코드가 채워요.
 - 같은 `slot` 은 한 번만 써요(두 번 쓰면 그 자리는 버려요).
-- `summary`·`levelReason`·`observe`·`downIf`·`forAsker`·`limits`: 고칠 것이 없으면 null. 고치면 `uses` 에 기댄 문장 번호(`tryNow.1`, `upIf.1`, `evidence.1` 처럼)를 적어요. `tryNow` 의 번호는 `slot` 과 같아요(`slot` 2 면 `tryNow.2`).
+- `summary`·`levelReason`·`observe`·`downIf`·`limits`: 고칠 것이 없으면 null. 고치면 `uses` 에 기댄 문장 번호(`tryNow.1`, `upIf.1`, `evidence.1` 처럼)를 적어요. `tryNow` 의 번호는 `slot` 과 같아요(`slot` 2 면 `tryNow.2`).
 - 쓸 것이 없으면 빈 배열과 null 로 둬요.

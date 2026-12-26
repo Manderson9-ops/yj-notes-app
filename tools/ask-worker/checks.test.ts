@@ -72,15 +72,15 @@ describe("checkAnswer", () => {
   it("basis 는 묶음 ref 이거나 정확히 「일반 권고」", () => {
     const ok = goodAnswer({
       tryNow: [
-        { action: "가", basis: "note:2020-03-02" },
-        { action: "나", basis: "일반 권고" },
+        { action: "가", why: "합성 까닭", basis: "note:2020-03-02" },
+        { action: "나", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     expect(checkAnswer(ok, PACK, false).ok).toBe(true);
     const near = goodAnswer({
       tryNow: [
-        { action: "가", basis: "일반권고" },
-        { action: "나", basis: "일반 권고" },
+        { action: "가", why: "합성 까닭", basis: "일반권고" },
+        { action: "나", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     expect(checkAnswer(near, PACK, false).ok).toBe(false);
@@ -111,9 +111,9 @@ describe("단계별 틀 검사(코드가 정확한 문장으로 알린다)", () 
     const three = goodAnswer({
       level: 4,
       tryNow: [
-        { action: "가", basis: "일반 권고" },
-        { action: "나", basis: "일반 권고" },
-        { action: "다", basis: "일반 권고" },
+        { action: "가", why: "합성 까닭", basis: "일반 권고" },
+        { action: "나", why: "합성 까닭", basis: "일반 권고" },
+        { action: "다", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     const r = checkAnswer(three, PACK, false);
@@ -347,6 +347,22 @@ describe("checkFollowup (T-Q5 후속 짧은 답)", () => {
       PACK,
     );
     expect(cats(ok, "hard")).not.toContain("leak");
+  });
+
+  it("그날 글에서 「」로 옮긴 「묶음」은 통과하고 직접 쓴 「묶음」은 막는다", () => {
+    const info = { ...PACK, pack: `${PACK.pack}\n색종이 한 묶음을 다 썼어요` };
+    const fromRecords = [
+      { ...goodFollowup().fromRecords[0]!, what: "「색종이 한 묶음을 다 썼어요」라고 적혀 있어요" },
+    ];
+    expect(checkFollowup(goodFollowup({ fromRecords }), info).hard).toEqual([]);
+    const own = goodFollowup({ fromRecords, reply: "묶음에서 봤어요." });
+    expect(cats(checkFollowup(own, info), "hard")).toContain("leak");
+  });
+
+  it("머리말의 「근거 묶음」은 「」로 옮겨도 막는다", () => {
+    const info = { ...PACK, pack: `# 근거 묶음 (내부 자료입니다)\n${PACK.pack}` };
+    const fromRecords = [{ ...goodFollowup().fromRecords[0]!, what: "「근거 묶음」에서 봤어요" }];
+    expect(cats(checkFollowup(goodFollowup({ fromRecords }), info), "hard")).toContain("leak");
   });
 
   it("evidence.ref 가 묶음에 없으면 HARD factual (FAMILY-Q 는 이번 가족 결과에 있어야 한다)", () => {

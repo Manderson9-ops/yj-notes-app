@@ -67,7 +67,7 @@ for (const theme of THEMES) {
       await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible({
         timeout: 30_000,
       });
-      await expect(page.getByText("단계 5", { exact: true })).toBeVisible();
+      await expect(page.getByText("지금 할 일의 크기 5", { exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { level: 2, name: "대화" })).toBeVisible();
       await expect(page.getByTestId("ask-turn-count")).toHaveText("이어서 묻기 0/10");
       await expect(send(page)).toBeDisabled();
@@ -85,7 +85,7 @@ for (const theme of THEMES) {
       await expect(page.getByTestId("ask-turn-count")).toHaveText("이어서 묻기 1/10");
       await expect(page.getByText("엄마 · ").first()).toBeVisible();
 
-      // 3. 단계가 달라질 만한 후속 → 짧은 답 → 「카드를 다시 정리하는 중」 → 「카드가 새로 정리됐어요(단계 5 → 7)」
+      // 3. 단계가 달라질 만한 후속 → 짧은 답 → 「카드를 다시 정리하는 중」 → 「카드가 새로 정리됐어요(할 일의 크기 5 → 7)」
       await field(page).fill("요즘 더 심해져서 걱정돼요");
       await send(page).click();
       await expect(
@@ -98,10 +98,10 @@ for (const theme of THEMES) {
         page.getByText("카드를 다시 정리하는 중이에요", { exact: true }).first(),
       ).toBeVisible();
       await shot("card-redo");
-      await expect(page.getByText("카드가 새로 정리됐어요 (단계 5 → 7)")).toBeVisible({
+      await expect(page.getByText("카드가 새로 정리됐어요 (할 일의 크기 5 → 7)")).toBeVisible({
         timeout: 30_000,
       });
-      await expect(page.getByText("단계 7", { exact: true })).toBeVisible();
+      await expect(page.getByText("지금 할 일의 크기 7", { exact: true })).toBeVisible();
       await expect(page.getByText("1번째 답 · 1월 15일")).toBeVisible();
       await expect(lock(page)).toBeEmpty();
 
@@ -114,10 +114,10 @@ for (const theme of THEMES) {
       await expect(page.getByRole("article", { name: "1번째 답" })).toBeVisible();
       await expect(page.getByRole("list", { name: "진행 단계" })).toHaveCount(0);
       await expect(page.getByText("다시 답변 요청: 우리 상황과 달라요")).toBeVisible();
-      await expect(page.getByText("카드가 새로 정리됐어요 (단계 7 → 6)")).toBeVisible({
+      await expect(page.getByText("카드가 새로 정리됐어요 (할 일의 크기 7 → 6)")).toBeVisible({
         timeout: 30_000,
       });
-      await expect(page.getByText("단계 6", { exact: true })).toBeVisible();
+      await expect(page.getByText("지금 할 일의 크기 6", { exact: true })).toBeVisible();
       await expect(page.getByTestId("ask-turn-count")).toHaveText("이어서 묻기 3/10");
       await expect(lock(page)).toBeEmpty();
 
@@ -153,9 +153,9 @@ for (const theme of THEMES) {
         // 7: 카드 4개(3번 갱신) — 이름·시각·짧은 답·카드 갱신 Notice·한도 안내
         await page.goto("/ask/7");
         await expect(page.getByRole("heading", { level: 2, name: "대화" })).toBeVisible();
-        await expect(page.getByText("카드가 새로 정리됐어요 (단계 5 → 7)")).toBeVisible();
-        await expect(page.getByText("카드가 새로 정리됐어요 (단계 7 → 6)")).toBeVisible();
-        await expect(page.getByText("카드가 새로 정리됐어요 (단계 6 → 5)")).toBeVisible();
+        await expect(page.getByText("카드가 새로 정리됐어요 (할 일의 크기 5 → 7)")).toBeVisible();
+        await expect(page.getByText("카드가 새로 정리됐어요 (할 일의 크기 7 → 6)")).toBeVisible();
+        await expect(page.getByText("카드가 새로 정리됐어요 (할 일의 크기 6 → 5)")).toBeVisible();
         await expect(page.getByText("카드는 세 번까지 다시 만들 수 있어요")).toBeVisible();
         await expect(page.getByText("다시 답변 요청: 너무 일반적이에요")).toBeVisible();
         await axeZero(page);
@@ -240,15 +240,15 @@ test("위급 후속: 진행 중 턴·한도와 상관없이 보내고, 질문은
   await expect(
     page.getByText("카드를 정리하는 중이에요 · 끝나면 이어서 물어볼 수 있어요"),
   ).toBeVisible();
-  await expect(page.getByText("단계 10", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("지금 할 일의 크기 10", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   // 위급 잠금: 다시 답변 버튼은 비활성
   await openSheet(page, "가족 의견·공유");
   await page.getByRole("button", { name: "도움이 안 됐어요", exact: true }).click();
   await page.getByRole("radio", { name: "이미 해 봤어요", exact: true }).click();
   await expect(page.getByRole("button", { name: "다시 답변 받기" })).toBeDisabled();
   await expect(
-    page.getByText(
-      "위급 질문이라 카드는 10단계로 유지해요 · 다른 걱정은 새 질문으로 물어봐 주세요",
-    ),
+    page.getByText("위급 질문이라 카드는 그대로 유지해요 · 다른 걱정은 새 질문으로 물어봐 주세요"),
   ).toBeVisible();
 });

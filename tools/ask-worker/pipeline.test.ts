@@ -4,7 +4,7 @@ import { checkAnswer } from "./checks.ts";
 import type { ExpandResult } from "./expand.ts";
 import { goodAnswer, PACK, review } from "./fixtures.ts";
 import { hist } from "./hist-fixture.ts";
-import { answerQuestion, PipelineError, type PipelineDeps } from "./pipeline.ts";
+import { answerQuestion, PipelineError, reviewRequest, type PipelineDeps } from "./pipeline.ts";
 
 // 권장 단계 4(남을 때림 → 최소 4)가 되도록 한 질문: 합성 답(4단계)과 단계가 같아야 한다
 const q = { body: "테스트아이가 친구를 때려요 밥도 안 먹어요", askedBy: "테스트", redFlag: false };
@@ -349,6 +349,38 @@ describe("교정 라운드: 파이프라인", () => {
   });
 });
 
+describe("답의 출처(T-K6)", () => {
+  const source = (ref: string) => ({
+    ref,
+    mode: "cite",
+    status: "sealed",
+    org: "합성 기관",
+    title: "합성 제목",
+  });
+  const sources = { "SYN-IV-01": source("SYN-IV-01"), "SYN-IV-09": source("SYN-IV-09") };
+
+  it("A7·A14: 쓰인 ref 의 출처만 붙이고, 검토 입력에는 출처가 없다", async () => {
+    const { deps, reqs } = setup([goodAnswer(), review()]);
+    deps.buildPack = () => Promise.resolve({ ...PACK, sources });
+    const r = await answerQuestion(deps, q);
+    expect(r.answer.sources?.map((s) => s.ref)).toEqual(["SYN-IV-01"]);
+    expect(reqs[1]?.prompt).not.toContain("합성 제목");
+  });
+
+  it("A14: 출처를 붙여도 위기 종류는 남는다", async () => {
+    // 위급(경련)과 위기 낱말이 함께면 보통 답을 쓰고 위기 종류를 덧붙인다
+    const { deps } = setup([goodAnswer({ level: 10 }), review()]);
+    deps.buildPack = () => Promise.resolve({ ...PACK, sources });
+    const r = await answerQuestion(deps, {
+      ...q,
+      redFlag: true,
+      body: "아이가 경련을 해요. 저는 죽고 싶어요",
+    });
+    expect(r.answer.crisis?.length).toBeGreaterThan(0);
+    expect(r.answer.sources?.map((s) => s.ref)).toEqual(["SYN-IV-01"]);
+  });
+});
+
 describe("가족 의견·다시 답변 (T-Q3)", () => {
   const famItem = hist({
     id: 12,
@@ -385,8 +417,8 @@ describe("가족 의견·다시 답변 (T-Q3)", () => {
   it("관련 가족 결과가 있으면 묶음에 구역이 붙고, FAMILY-Q basis 를 쓸 수 있다", async () => {
     const answer = goodAnswer({
       tryNow: [
-        { action: "간식 간격을 넉넉히 두어요", basis: "FAMILY-Q12" },
-        { action: "식탁에서 영상은 끄고 함께 앉아요", basis: "일반 권고" },
+        { action: "간식 간격을 넉넉히 두어요", why: "합성 까닭", basis: "FAMILY-Q12" },
+        { action: "식탁에서 영상은 끄고 함께 앉아요", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     const { deps, reqs } = setup([answer, review()]);
@@ -472,5 +504,32 @@ describe("가족 의견·다시 답변 (T-Q3)", () => {
     const stages: string[] = [];
     await answerQuestion(deps, q, { onStage: (s) => stages.push(s) });
     expect(stages).toEqual(["pack", "generate", "review"]);
+  });
+});
+
+describe("검토 입력(T-K6 A7)", () => {
+  it("저장된 최종 답을 다시 채점해도 sources·homeAsk 는 검토자에게 가지 않는다", () => {
+    const answer = goodAnswer({
+      homeAsk: "합성 되묻는 말이에요",
+      sources: [
+        {
+          ref: "SYN-IV-01",
+          mode: "link",
+          status: "sealed",
+          org: "합성 검토 기관",
+          url: "https://example.org/review-only",
+        },
+      ],
+    });
+    const { prompt } = reviewRequest(
+      { reviewPromptFile: "rev.md" },
+      PACK.pack,
+      { body: q.body, askedBy: q.askedBy, redFlag: false },
+      answer,
+      null,
+    );
+    expect(prompt).toContain(answer.summary);
+    for (const hidden of ["합성 검토 기관", "example.org/review-only", "합성 되묻는 말이에요"])
+      expect(prompt).not.toContain(hidden);
   });
 });

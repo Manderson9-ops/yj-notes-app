@@ -98,7 +98,7 @@ describe("DesignPreview 대화 시안", () => {
     expect(
       screen.getByText("카드를 정리하는 중이에요 · 끝나면 이어서 물어볼 수 있어요"),
     ).toBeVisible();
-    expect(screen.getByText("카드가 새로 정리됐어요 (단계 5 → 4)")).toBeInTheDocument();
+    expect(screen.getByText("카드가 새로 정리됐어요 (할 일의 크기 5 → 4)")).toBeInTheDocument();
     expect(screen.getByText("카드를 다시 정리하는 중이에요")).toBeInTheDocument();
     expect(screen.getByText("카드는 세 번까지 다시 만들 수 있어요")).toBeInTheDocument();
   });

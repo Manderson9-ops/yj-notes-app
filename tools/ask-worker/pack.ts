@@ -25,6 +25,8 @@ export interface PackResult {
   timingMs: Record<string, number>;
   topics: string[];
   search: SearchSummary;
+  /** ref 마다의 출처 칸(T-K6). 모양은 attachSources 가 확인한다. */
+  sources?: Record<string, unknown> | undefined;
 }
 
 /** 키워드 전수 검색 요약(결정적 검사용): 걸린 글 총 건수·날짜·낱말별 건수, 근거 DB 의 실천(INT-*) ref. */
@@ -49,6 +51,7 @@ const packSchema = z.object({
   cacheHit: z.boolean(),
   timingMs: z.record(z.string(), z.number()),
   topics: z.array(z.string()),
+  sources: z.record(z.string(), z.unknown()).optional().catch(undefined),
   search: z.object({
     total: z.number(),
     shown: z.number(),

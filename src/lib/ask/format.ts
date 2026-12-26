@@ -113,13 +113,13 @@ export function turnCountLine(used: number, max: number): string {
   return `이어서 묻기 ${String(used)}/${String(max)}`;
 }
 
-/** 「카드가 새로 정리됐어요 (단계 5 → 7)」. 단계가 같으면 「단계 5 그대로」, 단계가 없는 카드면 숫자 없이. */
+/** 「카드가 새로 정리됐어요 (할 일의 크기 5 → 7)」. 같으면 「할 일의 크기 5 그대로」, 단계가 없는 카드면 숫자 없이. */
 export function cardChangeLine(change: { from: number | null; to: number | null }): string {
   const head = "카드가 새로 정리됐어요";
   const { from, to } = change;
   if (from === null || to === null) return head;
-  if (from === to) return `${head} (단계 ${String(to)} 그대로)`;
-  return `${head} (단계 ${String(from)} → ${String(to)})`;
+  if (from === to) return `${head} (할 일의 크기 ${String(to)} 그대로)`;
+  return `${head} (할 일의 크기 ${String(from)} → ${String(to)})`;
 }
 
 /** 「2번째 답」(답 카드 이름). */
@@ -129,14 +129,14 @@ export const answerName = (no: number): string => `${String(no)}번째 답`;
 export const answerHeadLine = (no: number, iso: string): string =>
   Number.isNaN(Date.parse(iso)) ? answerName(no) : `${answerName(no)} · ${whenKo(iso)}`;
 
-/** 새 답 맨 위 한 줄: 「바뀐 점: 단계 5 → 7 · 해 볼 것 새 줄 1개」. 비교할 수 없으면 「바뀐 점: 새로 정리된 답이에요」. */
+/** 새 답 맨 위 한 줄: 「바뀐 점: 할 일의 크기 5 → 7 · 해 볼 것 새 줄 1개」. 비교할 수 없으면 「바뀐 점: 새로 정리된 답이에요」. */
 export function changeLine(prev: ThreadCard | null, cur: ThreadCard): string {
   const cmp = prev ? compareCards(prev, cur) : null;
   if (!cmp) return "바뀐 점: 새로 정리된 답이에요";
   const parts = [
     cmp.from === cmp.to
-      ? `단계 ${String(cmp.to)} 그대로`
-      : `단계 ${String(cmp.from)} → ${String(cmp.to)}`,
+      ? `할 일의 크기 ${String(cmp.to)} 그대로`
+      : `할 일의 크기 ${String(cmp.from)} → ${String(cmp.to)}`,
   ];
   const fresh = cmp.after.filter((a) => a.isNew).length;
   if (fresh > 0) parts.push(`해 볼 것 새 줄 ${String(fresh)}개`);

@@ -106,6 +106,8 @@
 - `POST /ask/:id/reask` 의 `choice` 에 `「양육 질문으로 답 받기」`(자유 글 없음)를 더한다. 지금 답이 `kind="crisis"` 일 때만 받고 아니면 `409 not_crisis`. 위급 잠금이면 `422 redflag_level`.
 - `GET /worker/ask/history` 는 `crisis` 가 있는 답을 넣지 않는다.
 
+답 JSON(`answer`·`history[].answer`)의 선택 칸(T-K6, `11` §3·§3-13): `oneLine`, `tryNow[].why`, `sources`, `homeAsk`. 옛 답에는 없다. `sources` 와 `homeAsk` 는 코드만 채운다. 상세 응답은 `sealed` 가 아닌 `sources` 항목의 `status` 를 지금의 확인 여부로 다시 정하고, 관리자가 버린 주소의 항목은 링크·발췌 없이 돌려준다.
+
 | 메서드 | 경로 | 요청/응답 |
 |---|---|---|
 | POST | `/ask` | `{body(1~1000자), askedBy(1~12자)}` → `201 {id, status:"pending", redFlag, instant:{notes:[{date,snippet,id}], docs:[{slug,title}]}}`. instant = 알림장 본문·자료 제목/요약의 `LIKE` 검색(각 최대 5, AI 없음). `redFlag` 는 결정적 키워드 검사. 같은 질문자가 10분 안 10건(질문과 후속 턴을 합쳐 센다)을 넘기면 `429 too_many` — 위급 글은 이 한도를 건너뛴다(위급 판정이 먼저). 위급이면 `red_lock=1` 로 저장. `422` 검증 오류 |

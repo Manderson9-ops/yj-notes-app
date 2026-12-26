@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import context_search as cs
 
@@ -737,9 +738,11 @@ def build_pack(
         parts.append(render(guide_part))
     pack = "\n".join(parts)
     ints = [r for r, _t in ev if r.startswith("INT-")]
+    refs = list(dict.fromkeys(refs))
     return {
         "pack": pack,
-        "refs": list(dict.fromkeys(refs)),
+        "refs": refs,
+        "sources": source_cards(data_dir, refs),
         "tokens": est_tokens(pack),
         "runId": run.name,
         "cacheHit": hit,
@@ -757,6 +760,177 @@ def build_pack(
             "multi": search["multi"],
         },
     }
+
+
+# ───────────────────────── 근거의 출처(T-K6) ─────────────────────────
+
+# 이정표 두 기관은 evidence_sources 에 줄이 없어 고정 값을 쓴다(근거 DB 와 근거 문서에 적힌 주소).
+CDC_ORG = "미국 질병통제예방센터(CDC)"
+CDC_URL = "https://www.cdc.gov/act-early/milestones/index.html"
+CDC_LICENSE = "자료: 미국 질병통제예방센터(CDC). CDC 가 이 앱을 보증하지 않아요. 원문은 CDC 누리집에서 무료로 볼 수 있어요."
+NHS_LICENSE = "Contains public sector information licensed under the Open Government Licence v3.0."
+# WHO 이정표 6행은 2006년 논문의 도달 구간이라 라이선스를 받은 글이 아니라 논문이다.
+WHO_URL = "https://www.who.int/tools/child-growth-standards/standards/motor-development-milestones"
+WHO_ORG = "WHO Multicentre Growth Reference Study Group (2006) · Acta Paediatrica Supplement"
+WHO_TITLE = "WHO Motor Development Study: Windows of achievement for six gross motor development milestones"
+HOST_ORGS = (
+    ("cdc.gov", CDC_ORG),
+    ("who.int", "세계보건기구(WHO)"),
+    ("nhs.uk", "NHS"),
+    ("healthychildren.org", "미국소아과학회 HealthyChildren.org"),
+    ("aacap.org", "미국소아청소년정신의학회(AACAP)"),
+)
+ORG_MAX = 90
+QUOTE_MAX = 300
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower() if url else ""
+
+
+def _under(host: str, base: str) -> bool:
+    return host == base or host.endswith(f".{base}")
+
+
+def _cut(text: str, n: int) -> str:
+    """n 자를 넘으면 n-1 자까지 자르고 「…」. 낱말 중간이면 앞 빈칸에서 자른다."""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(s) <= n:
+        return s
+    head = s[: n - 1]
+    if s[n - 1] != " " and " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip() + "…"
+
+
+def _table(conn: sqlite3.Connection, table: str, key: str, value: str) -> dict:
+    """한 줄을 칸 이름 → 값으로. 표나 칸이 없으면 빈 dict(시험용 DB 는 칸이 적다)."""
+    cols = [r[1] for r in _rows(conn, f"PRAGMA table_info({table})")]
+    if key not in cols:
+        return {}
+    got = _rows(conn, f"SELECT {', '.join(cols)} FROM {table} WHERE {key} = ?", (value,))
+    return dict(zip(cols, got[0], strict=True)) if got else {}
+
+
+def _source_url(src: dict) -> str:
+    url = str(src.get("url") or "").strip() or (f"https://doi.org/{src['doi']}" if src.get("doi") else "")
+    return url if url.startswith("https://") and len(url) <= 500 else ""
+
+
+def _use_class(src: dict, paper: bool) -> str:
+    """이용 조건 등급. 칸이 없으면 논문·호스트·연도로 보고, 표시가 없으면 「다」다."""
+    got = str(src.get("use_class") or "").strip()
+    if got in ("가", "나", "다", "논문"):
+        return got
+    if paper or src.get("origin") == "papers":
+        return "논문"
+    host = _host(_source_url(src))
+    if _under(host, "cdc.gov") or _under(host, "nhs.uk"):
+        return "가"
+    # WHO 는 2016-11-12 이후 간행물만 「가」인데 이 칸에는 연도만 있어 2017년부터 본다
+    year = str(src.get("year") or "")
+    return "가" if _under(host, "who.int") and year.isdigit() and int(year) >= 2017 else "다"
+
+
+def _org(src: dict, use_class: str) -> str:
+    host = _host(_source_url(src))
+    journal = str(src.get("publisher_or_journal") or "").strip()
+    if use_class == "논문":
+        authors = [a.strip() for a in re.split(r"[;,]", str(src.get("authors") or "")) if a.strip()]
+        first = authors[0] if authors else ""
+        lead = f"{first}{' 외' if len(authors) > 1 else ''} " if first else ""
+        year = f"({src['year']})" if src.get("year") else ""
+        return " · ".join(p for p in (f"{lead}{year}".strip(), journal) if p)
+    return next((name for base, name in HOST_ORGS if _under(host, base)), journal)
+
+
+def _checked_at(src: dict) -> str:
+    for key in ("fetched_at", "license_checked_at"):
+        day = str(src.get(key) or "")[:10]
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            return day
+    return ""
+
+
+def _card(
+    ref: str, src: dict, use_class: str, org: str, url: str, point_quote: str, license_text: str
+) -> dict:
+    host = _host(url)
+    mode = {"가": "full", "나": "excerpt", "논문": "cite"}.get(use_class) or (
+        "brief" if _under(host, "healthychildren.org") else "link"
+    )
+    card: dict = {"ref": ref, "mode": mode, "status": "sealed", "org": _cut(org, ORG_MAX)}
+    if mode in ("cite", "link") and src.get("title"):
+        card["title"] = _cut(src["title"], 200)
+    if mode in ("full", "excerpt"):
+        quote = _cut(point_quote, QUOTE_MAX)
+        if quote:
+            card["quote"] = quote
+            card["quoteLang"] = "ko" if re.search("[가-힣]", quote) else "en"
+        note = license_text.strip()
+        if not note and mode == "full":
+            note = CDC_LICENSE if _under(host, "cdc.gov") else NHS_LICENSE if _under(host, "nhs.uk") else ""
+        if note:
+            card["license"] = _cut(note, 300)
+    if url:
+        card["url"] = url
+    day = _checked_at(src)
+    if day:
+        card["checkedAt"] = day
+    return card
+
+
+def _source_card(conn: sqlite3.Connection, ref: str) -> dict | None:
+    for table, key in (("behavior_interventions", "intervention_id"), ("behavior_norms", "norm_id")):
+        row = _table(conn, table, key, ref)
+        if row:
+            src = _table(conn, "evidence_sources", "source_id", row.get("source_id"))
+            quote = str(row.get("evidence_quote_en") or "").split(" ‖ ")[0]
+            return _from_source(ref, src, quote, paper=False)
+    claim = _table(conn, "claims", "claim_id", ref)
+    if claim:
+        src = _table(conn, "evidence_sources", "source_id", claim.get("paper_id"))
+        return _from_source(ref, src, "", paper=True)
+    milestone = _table(conn, "milestones", "evidence_id", ref)
+    if not milestone:
+        return None
+    source_id = str(milestone.get("source_id") or "")
+    terms = _table(conn, "source_terms", "source_id", source_id)
+    quote = str(milestone.get("milestone_en") or "")
+    if source_id == "CDC":
+        use_class = _use_class({"use_class": terms.get("use_class") or "가"}, paper=False)
+        return _card(ref, terms, use_class, CDC_ORG, CDC_URL, quote, str(terms.get("license_text") or ""))
+    if source_id == "WHO":
+        use_class = _use_class({"use_class": terms.get("use_class") or "논문"}, paper=False)
+        src = {**terms, "title": WHO_TITLE}
+        return _card(ref, src, use_class, WHO_ORG, WHO_URL, quote, str(terms.get("license_text") or ""))
+    return None
+
+
+def _from_source(ref: str, src: dict, quote: str, paper: bool) -> dict | None:
+    if not src:
+        return None
+    use_class = _use_class(src, paper)
+    org = _org(src, use_class)
+    if not org:
+        return None
+    return _card(ref, src, use_class, org, _source_url(src), quote, str(src.get("license_text") or ""))
+
+
+def source_cards(data_dir: Path, refs: list[str]) -> dict[str, dict]:
+    """ref 마다의 출처 칸. 못 읽으면 빈 dict(답 재료는 그대로 낸다)."""
+    db = data_dir / "evidence" / "ops_master_evidence.db"
+    if not db.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            cards = ((ref, _source_card(conn, ref)) for ref in refs)
+            return {ref: card for ref, card in cards if card}
+        finally:
+            conn.close()
+    except Exception:
+        return {}
 
 
 KNOWLEDGE_COLUMNS = (

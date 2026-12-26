@@ -14,6 +14,7 @@ import {
 import { CRISIS_MODEL, CRISIS_SCORE, crisisReply, modelKinds, wordKinds } from "./crisis.ts";
 import { REASK_AS_PARENTING, type CrisisKind } from "../../shared/crisis.ts";
 import { evidenceRows } from "./research-text.ts";
+import { hideReplyPoints } from "./sources.ts";
 import { checkFollowup, softToReviewIssues, type CheckIssue, type PackInfo } from "./checks.ts";
 import type { ClaimedTurn } from "./client.ts";
 import type { ClaudeRequest } from "./claude.ts";
@@ -332,7 +333,7 @@ export async function answerFollowup(
     if (cand.score < deps.minPublishScore) throw new PipelineError("low_score");
     timings.total = Math.round(now() - t0);
     return {
-      reply: cand.reply,
+      reply: hideReplyPoints(cand.reply, info.sources),
       reviewScore: Math.round(cand.score * 10) / 10,
       deductions: deductionsByCategory(cand.issues),
       issues: cand.issues,

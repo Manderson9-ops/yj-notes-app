@@ -273,8 +273,10 @@ describe("cardChange — 「카드가 새로 정리됐어요(단계 N → M)」"
 
 describe("문구 만들기", () => {
   it("카드 변경 줄: 바뀜·그대로", () => {
-    expect(cardChangeLine({ from: 5, to: 7 })).toBe("카드가 새로 정리됐어요 (단계 5 → 7)");
-    expect(cardChangeLine({ from: 5, to: 5 })).toBe("카드가 새로 정리됐어요 (단계 5 그대로)");
+    expect(cardChangeLine({ from: 5, to: 7 })).toBe("카드가 새로 정리됐어요 (할 일의 크기 5 → 7)");
+    expect(cardChangeLine({ from: 5, to: 5 })).toBe(
+      "카드가 새로 정리됐어요 (할 일의 크기 5 그대로)",
+    );
   });
   it("이어서 묻기 N/10", () => {
     expect(turnCountLine(3, 10)).toBe("이어서 묻기 3/10");

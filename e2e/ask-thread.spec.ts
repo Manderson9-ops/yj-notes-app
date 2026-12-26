@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { settle, tallViewport } from "./helpers";
 
 // 질문 상세 대화 화면(T-CX1, docs/design/ask-thread.md §10): CX-1·2·4·5·6 을 360x740(큰 글씨 포함)에서 실제 좌표로 잰다.
-// 목업 API(vite-plugins/mock/ask.ts): 1 완료(단계 5) · 2 완료(단계 1) · 3 위급(단계 10) · 7 대화 예시(카드 4장) · 8 후속 10번 · 11 카드 정리 중(잠금). 합성 자료만.
+// 목업 API(vite-plugins/mock/ask.ts): 1 완료(할 일의 크기 5) · 2 완료(할 일의 크기 1) · 3 위급(할 일의 크기 10) · 7 대화 예시(카드 4장) · 8 후속 10번 · 11 카드 정리 중(잠금). 합성 자료만.
 
 const THEMES = ["basic", "crayon", "forest"] as const;
 const VIEW = { width: 360, height: 740 };
@@ -57,7 +57,7 @@ async function setup(
 
 for (const large of [false, true]) {
   for (const theme of THEMES) {
-    test(`CX-1: 첫 화면에 배지·이유·세 구획 제목 (${theme}${large ? ", 큰 글씨" : ""})`, async ({
+    test(`CX-1: 첫 화면에 한 문장 답·첫 할 일 (${theme}${large ? ", 큰 글씨" : ""})`, async ({
       page,
     }) => {
       await setup(page, theme, large);
@@ -68,14 +68,19 @@ for (const large of [false, true]) {
       const dock = await boxOf(page, "[data-testid='ask-dock']");
       const floor = dock.y;
       const parts: [string, string][] = [
-        ["단계 배지", ".ask-ans .ask-level"],
-        ["이유", ".ask-ans .ask-reason"],
+        ["한 문장 답", ".ask-ans .ask-one"],
         ["지금 해 볼 것", ".ask-ans h3 >> text=지금 해 볼 것"],
-        ["피할 것", ".ask-ans h3 >> text=피할 것"],
-        ["단계가 올라가는 신호", ".ask-ans h3 >> text=단계가 올라가는 신호"],
       ];
-      for (const [name, sel] of parts) {
-        const b = await boxOf(page, sel);
+      const boxes: [string, { y: number; height: number }][] = [];
+      for (const [name, sel] of parts) boxes.push([name, await boxOf(page, sel)]);
+      // 첫 할 일은 글자만 잰다(아래의 할 말·까닭은 빼고)
+      boxes.push([
+        "첫 할 일 글",
+        await page.evaluate<{ y: number; height: number }>(
+          "(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector(\".ask-ans [data-sec='now'] li\").firstChild); const b = r.getBoundingClientRect(); return { y: b.y, height: b.height }; })()",
+        ),
+      ]);
+      for (const [name, b] of boxes) {
         expect(b.y, `${name} 위쪽`).toBeGreaterThanOrEqual(0);
         expect(b.y + b.height, `${name} 아래쪽(입력 줄 ${String(floor)} 위)`).toBeLessThanOrEqual(
           floor + 0.5,
@@ -145,10 +150,10 @@ test("CX-4: 위급은 붉은 줄이 스크롤해도 남고, 답 전체가 펼쳐
   await page.goto("/ask/3");
   const bar = page.getByTestId("ask-red-top");
   await expect(bar).toBeVisible();
-  await expect(page.getByText("단계 10", { exact: true })).toBeVisible();
+  await expect(page.getByText("지금 할 일의 크기 10", { exact: true })).toBeVisible();
   // 첫 화면용 짧은 카드가 아니라 전체 구획이 펼쳐진다
-  await expect(page.locator("article h3 >> text=상황 요약")).toBeVisible();
-  await expect(page.locator("article h3 >> text=관찰 방법")).toBeVisible();
+  await expect(page.locator("article h3 >> text=자세한 상황")).toBeVisible();
+  await expect(page.locator("article h3 >> text=지켜볼 것")).toBeVisible();
   await expect(page.getByTestId("ask-research")).toHaveCount(0);
   await page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)");
   await settle(page);
@@ -264,16 +269,37 @@ for (const large of [false, true]) {
   }) => {
     await setup(page, "basic", large);
     await page.goto("/ask/3");
-    await expect(page.getByText("단계 10", { exact: true })).toBeVisible();
+    await expect(page.getByText("지금 할 일의 크기 10", { exact: true })).toBeVisible();
     await settle(page);
     const bar = await boxOf(page, "[data-testid='ask-red-top']");
     const badge = await boxOf(page, "article .ask-level");
     expect(badge.y, "배지는 붉은 줄 아래").toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
     const heads = await page.locator("article h3").allTextContents();
-    expect(heads.slice(0, 3)).toEqual(["지금 해 볼 것", "피할 것", "단계가 올라가는 신호"]);
+    expect(heads.slice(0, 3)).toEqual(["지금 해 볼 것", "피할 것", "상의할 때"]);
     await expect(page.getByText("아래 답변은 연락한 뒤에 읽어 주세요.")).toBeVisible();
   });
 }
+
+test("근거와 한계: 접혀 있다가 펼치면 「열기」가 48x48 이상이고, 큰 글씨에서 가로로 넘치지 않는다", async ({
+  page,
+}) => {
+  await setup(page, "basic", true);
+  await page.goto("/ask/1");
+  const basis = page.locator(".ask-ans details.ask-basis");
+  await expect(basis).toBeVisible();
+  const open = basis.locator("a.ask-open").first();
+  await expect(open).toBeHidden();
+  await basis.locator("summary").click();
+  await expect(open).toBeVisible();
+  await expect(open).toHaveAttribute("rel", "noopener noreferrer");
+  const b = await boxOf(page, ".ask-ans details.ask-basis a.ask-open");
+  expect(b.width).toBeGreaterThanOrEqual(47.5);
+  expect(b.height).toBeGreaterThanOrEqual(47.5);
+  const wide = await page.evaluate(
+    "document.documentElement.scrollWidth > document.documentElement.clientWidth + 1",
+  );
+  expect(wide, "가로 넘침").toBe(false);
+});
 
 test("자료 캡슐: 「열기」는 48x48 이상, 확보할 자료에는 펼침 쐐기가 있다", async ({ page }) => {
   await setup(page, "basic", false);

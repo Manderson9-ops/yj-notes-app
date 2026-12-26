@@ -376,8 +376,8 @@ describe("카드 파이프라인(대화 맥락 포함)", () => {
   it("reask 턴: 다시 답변 구역과 이전 대화가 함께 간다", async () => {
     const changed = goodAnswer({
       tryNow: [
-        { action: "아이와 함께 반찬을 골라요", basis: "일반 권고" },
-        { action: "작은 그릇에 조금씩 담아요", basis: "일반 권고" },
+        { action: "아이와 함께 반찬을 골라요", why: "합성 까닭", basis: "일반 권고" },
+        { action: "작은 그릇에 조금씩 담아요", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     const { deps, reqs } = setup([changed, review()]);
@@ -432,5 +432,43 @@ describe("카드 파이프라인(대화 맥락 포함)", () => {
     });
     await answerQuestion(deps, cardQuestion(c));
     expect(reqs[0]?.prompt).toContain("경련 (ref EMERG-SEIZURE)");
+  });
+});
+
+describe("후속 짧은 답의 출처(T-K6 A4)", () => {
+  it("링크·발췌 자료는 끝까지 돌려도 모델의 point 가 나가지 않는다", async () => {
+    const found = "합성 찾은 자료";
+    const reply = goodFollowup({
+      evidence: [
+        { ref: "SYN-IV-01 ", point: "모델이 옮긴 말 하나" },
+        { ref: found, point: "모델이 옮긴 말 둘" },
+      ],
+    });
+    const { deps } = setup([reply, review()], {
+      buildPack: () =>
+        Promise.resolve({
+          ...PACK,
+          sources: { "SYN-IV-01": { mode: "link", org: "합성 기관" } },
+        }),
+      expand: () =>
+        Promise.resolve({
+          expansion: { domains: ["sleep"], topic: "잠", isBehaviorQuestion: true } as Expansion,
+          model: "synthetic",
+          ok: true,
+        }),
+      researchSection: () => ({
+        text: `## 새로 찾은 자료(사람 확인 전)\n[ref: ${found}]`,
+        refs: [found],
+        confirmedRefs: [],
+        sources: {
+          [found]: { ref: found, mode: "link", status: "unconfirmed", org: "합성 바깥 기관" },
+        },
+      }),
+    });
+    const r = await answerFollowup(deps, claimTurn());
+    expect(r.reply.evidence.map((e) => e.point)).toEqual([
+      "합성 기관 자료예요",
+      "확인 전 자료: 합성 바깥 기관 자료예요",
+    ]);
   });
 });

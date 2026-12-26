@@ -3,20 +3,12 @@ import type { ReactNode } from "react";
 import { COPY } from "../../lib/ask/copy";
 import { answerHeadLine, answerName, changeLine } from "../../lib/ask/format";
 import type { ThreadCard } from "../../lib/ask/thread";
-import {
-  AnswerCard,
-  AvoidList,
-  LowQualityNote,
-  SECTION_TITLES,
-  TryNowList,
-  UpIfList,
-} from "./AnswerCard";
-import { CallLine } from "./CrisisCard";
-import { LevelBadge } from "./LevelBadge";
+import { AnswerBody } from "./AnswerBody";
+import { AnswerCard } from "./AnswerCard";
 
 /**
- * 대화 속 답 카드의 첫 화면판: 「n번째 답 · 시각」 → (새 답이면) 바뀐 점 → 단계 배지 → 참고용 안내 → 이유 →
- * 지금 해 볼 것 → 피할 것 → 올라가는 신호. 나머지 항목은 「자세히 보기」(전체 카드 시트)에 그대로 있다.
+ * 대화 속 답 카드의 첫 화면판: 「n번째 답 · 시각」 → (새 답이면) 바뀐 점 → 본문(AnswerBody 의 첫 화면 순서) →
+ * 비교·「자세히 보기」. 줄인 항목은 전체 카드 시트에 그대로 있다.
  * 위급(urgent)이면 줄이지 않고 전체를 펼친다. 행동 질문이 아닌 답은 요약과 안내만 보이고 비교·자세히 버튼이 없다.
  */
 export function ThreadAnswer({
@@ -25,6 +17,7 @@ export function ThreadAnswer({
   redo,
   newer,
   urgent,
+  hard = false,
   onDetail,
   onCompare,
   crisisAction,
@@ -34,6 +27,8 @@ export function ThreadAnswer({
   redo: boolean;
   newer: boolean;
   urgent: boolean;
+  /** 질문 글에서 부모가 힘들다고 한 경우: 「질문하신 분께」를 맨 위로. */
+  hard?: boolean;
   onDetail: () => void;
   onCompare: () => void;
   /** 위기 안내 답의 「양육 질문으로 답 받기」(받을 수 있을 때만). */
@@ -101,7 +96,8 @@ export function ThreadAnswer({
         sources={card.revision?.sources}
         reviewScore={card.reviewScore}
         label={name}
-        actionFirst={urgent}
+        urgent={urgent}
+        hard={hard}
         lead={
           <>
             {head}
@@ -114,22 +110,13 @@ export function ThreadAnswer({
   return (
     <article className="ask-ans" aria-label={name} data-fb="common.answer">
       {head}
-      <LevelBadge level={card.level} />
-      <LowQualityNote reviewScore={card.reviewScore} />
-      <p className="ask-reason">{answer.levelReason}</p>
-      <section className="ask-act" data-sec="now">
-        <h3>{SECTION_TITLES.tryNow}</h3>
-        <TryNowList answer={answer} sources={card.revision?.sources} />
-      </section>
-      <section className="ask-act" data-sec="avoid">
-        <h3>{SECTION_TITLES.avoid}</h3>
-        <AvoidList answer={answer} />
-      </section>
-      <section className="ask-act" data-sec="up">
-        <h3>{SECTION_TITLES.upIf}</h3>
-        <UpIfList answer={answer} />
-      </section>
-      <CallLine />
+      <AnswerBody
+        answer={answer}
+        level={card.level}
+        reviewScore={card.reviewScore}
+        hard={hard}
+        sources={card.revision?.sources}
+      />
       <div className="ask-ans-actions">
         {compare}
         <button
