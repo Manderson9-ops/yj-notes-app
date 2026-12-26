@@ -11,7 +11,7 @@ describe("LevelBadge", () => {
     "단계 $level 은 숫자와 제목이 글자로 보인다(색만으로 구분하지 않는다)",
     (l) => {
       const { container } = render(<LevelBadge level={l.level} />);
-      expect(container).toHaveTextContent(`단계 ${String(l.level)}`);
+      expect(container).toHaveTextContent(`지금 할 일의 크기 ${String(l.level)}`);
       expect(container).toHaveTextContent(l.title);
       expect(container.querySelector("svg")).not.toBeNull();
       expect(container.querySelector(".ask-level")?.getAttribute("data-band")).toBe(l.band);
@@ -20,7 +20,7 @@ describe("LevelBadge", () => {
 
   it("compact 는 숫자만 보인다", () => {
     const { container } = render(<LevelBadge level={7} compact />);
-    expect(container).toHaveTextContent("단계 7");
+    expect(container).toHaveTextContent("할 일 크기 7");
     expect(container).not.toHaveTextContent("어린이집");
   });
 });

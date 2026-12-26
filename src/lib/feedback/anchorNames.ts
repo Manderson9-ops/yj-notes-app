@@ -38,6 +38,8 @@ const NAMES: Readonly<Record<string, string>> = {
   "ask-detail.research.reask": "새 자료 다시 답 버튼",
   "ask-detail.research.review": "바로 검토하기 버튼",
   "ask-detail.revise.open": "고친 답의 자료 열기 링크",
+  "ask-detail.source.open": "답의 자료 열기 링크",
+  "ask-detail.sources": "근거와 한계 펼치기",
   "ask-detail.reask.go": "다시 답변 버튼",
   "ask-detail.reason.change": "이유 바꾸기 버튼",
   "ask-detail.reason.pick": "이유 고르기",

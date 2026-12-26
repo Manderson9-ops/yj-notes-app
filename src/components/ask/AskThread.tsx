@@ -1,5 +1,6 @@
 // font-subset: skip (본문 글만: 장식 글꼴 대상이 아니다 — tools/fonts/collect.ts). 제목·버튼 글자는 lib/ask/labels.ts 에 있다.
 import { type Ref } from "react";
+import { parentHard } from "../../../shared/parent-hard";
 import { Link } from "react-router-dom";
 import { ASK_TURN_MAX } from "../../../shared/ask-schema";
 import { ResearchSection } from "../../features/research/ResearchSection";
@@ -129,6 +130,7 @@ export function AskThread({
               redo={item.redo}
               newer={item.newer}
               urgent={urgent}
+              hard={parentHard(question.body)}
               onDetail={() => {
                 onSheet("detail", item.card.no);
               }}

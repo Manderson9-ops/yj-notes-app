@@ -23,7 +23,7 @@ import { TextSettings } from "../components/TextSettings";
 import { ThemePicker } from "../components/ThemePicker";
 import "../styles/ask.css";
 import type { CSSProperties } from "react";
-import { previewAnswer } from "./previewAnswer";
+import { previewAnswer, previewHard, previewSourced } from "./previewAnswer";
 import { PreviewFind } from "./PreviewFind";
 import { PREVIEW_NOW, PREVIEW_WORKER } from "./previewWorker";
 import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
@@ -192,6 +192,8 @@ export function DesignPreview() {
             answer={previewAnswer(5, "방법을 바꿔 보며 1주 적어 봐요 (예시)")}
           />
           <AnswerCard level={10} answer={previewAnswer(10, "지금 바로 연락이 필요해요 (예시)")} />
+          <AnswerCard level={5} answer={previewSourced()} />
+          <AnswerCard level={5} answer={previewHard()} hard />
           <PreviewFind />
         </div>
       </section>

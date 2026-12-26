@@ -442,9 +442,37 @@ const sourceOf = (ref: string, quote: string | null) => ({
   quote,
 });
 
+/** 새 칸(한 문장·까닭·출처)을 채워 보이는 시연 질문. 2번은 옛 모양으로 둔다. */
+const SOURCED_DEMO = new Set([1, 3, 7]);
+
+function sourced(answer: ReturnType<typeof answerFor>) {
+  return {
+    ...answer,
+    oneLine: "던지는 건 이 또래에 흔해서, 앉아 있는 시간을 칭찬해 주면 돼요 (합성)",
+    tryNow: answer.tryNow.map((t, i) => ({
+      ...t,
+      why: i === 0 ? "칭찬받은 행동은 다시 해요" : "반응이 작으면 덜 해요",
+    })),
+    sources: [
+      {
+        ref: "SYN-001",
+        mode: "full",
+        status: "sealed",
+        org: "합성 기관",
+        url: "https://www.cdc.gov/synthetic-example-source",
+        quote: "Children may throw spoons at this age (synthetic).",
+        quoteLang: "en",
+        checkedAt: "2020-01-10",
+        license: "합성 이용 조건 글이에요.",
+      },
+    ],
+  };
+}
+
 /** 판 번호의 답: 고친 판(2·3)은 할 일 하나가 찾은 자료에 기댄다. */
 function demoAnswer(q: Q, version: number, level: number) {
-  const answer = answerFor(level, q.askedBy);
+  const base = answerFor(level, q.askedBy);
+  const answer = SOURCED_DEMO.has(q.id) ? sourced(base) : base;
   if (q.id !== REVISED_DEMO || version < 2) return answer;
   return {
     ...answer,

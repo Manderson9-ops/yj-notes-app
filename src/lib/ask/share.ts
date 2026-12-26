@@ -88,18 +88,27 @@ const DROP_ORDER = [
   "contact",
 ] as const;
 
+/** 근거 줄. 발췌·링크만 보일 수 있는 자료는 모델의 글 대신 기관 이름과 주소를 싣는다. */
+function evidenceLines(a: Answer): string[] {
+  return a.evidence.map((e) => {
+    const s = a.sources?.find((x) => x.ref === e.ref);
+    if (s?.mode === "link" || s?.mode === "excerpt") return `- ${s.org}${s.url ? ` ${s.url}` : ""}`;
+    return `- ${e.point}${s?.url ? ` ${s.url}` : ""}`;
+  });
+}
+
 /** 구역(표시 순서). */
 function behaviorSections(a: Answer, level: number | null, mode: ShareMode): Section[] {
   const out: Section[] = [];
   // level 이 null 이면 단계 줄 자체를 만들지 않는다.
+  const sentence = a.oneLine ?? a.levelReason;
   out.push({
     id: "level",
     lines:
       level === null
-        ? [a.levelReason]
-        : [`📊 단계 ${String(level)}/10 · ${levelInfo(level).title}`, a.levelReason],
+        ? [sentence]
+        : [`📊 지금 할 일의 크기 ${String(level)}/10 · ${levelInfo(level).title}`, sentence],
   });
-  if (mode === "full") out.push({ id: "summary", lines: ["📌 상황 요약", a.summary] });
   out.push({
     id: "try",
     lines: [
@@ -107,10 +116,20 @@ function behaviorSections(a: Answer, level: number | null, mode: ShareMode): Sec
       ...a.tryNow.flatMap((t, i) => [
         `${String(i + 1)}. ${t.action}`,
         ...(t.say ? [`   👉 「${t.say}」`] : []),
+        ...(t.why ? [`   까닭: ${t.why}`] : []),
       ]),
     ],
   });
   out.push({ id: "avoid", lines: ["❌ 피할 것", ...a.avoid.map((x) => `- ${x}`)] });
+  if (mode === "full" && a.fromRecords.length > 0) {
+    out.push({
+      id: "records",
+      lines: [
+        "📖 기록에서 본 것",
+        ...a.fromRecords.map((r) => `- ${monthDay(r.date)} ${r.what} (${r.link})`),
+      ],
+    });
+  }
   if (a.observe)
     out.push({
       id: "observe",
@@ -120,17 +139,9 @@ function behaviorSections(a: Answer, level: number | null, mode: ShareMode): Sec
   if (contacts.length > 0)
     out.push({ id: "contact", lines: ["⬆️ 이럴 땐 상담", ...contacts.map((c) => `- ${c}`)] });
   if (mode === "full") {
-    if (a.fromRecords.length > 0) {
-      out.push({
-        id: "records",
-        lines: [
-          "📖 기록에서 본 것",
-          ...a.fromRecords.map((r) => `- ${monthDay(r.date)} ${r.what} (${r.link})`),
-        ],
-      });
-    }
-    out.push({ id: "evidence", lines: ["🔎 근거", ...a.evidence.map((e) => `- ${e.point}`)] });
     out.push({ id: "forAsker", lines: ["🙋 질문하신 분께", a.forAsker] });
+    out.push({ id: "summary", lines: ["📌 상황 요약", a.summary] });
+    out.push({ id: "evidence", lines: ["🔎 근거", ...evidenceLines(a)] });
     if (a.limits) out.push({ id: "limits", lines: ["ℹ️ 한계", a.limits] });
   }
   return out;

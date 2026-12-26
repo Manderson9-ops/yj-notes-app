@@ -8,6 +8,7 @@ import { answerName, oldAnswerLine } from "../../lib/ask/format";
 import { LABELS } from "../../lib/ask/labels";
 import type { ShareMode } from "../../lib/ask/share";
 import { cardsOf, compareCards, isCrisisAnswer } from "../../lib/ask/thread";
+import { parentHard } from "../../../shared/parent-hard";
 import { AnswerCard } from "./AnswerCard";
 import { AskMemo } from "./AskMemo";
 import { AskMenu } from "./AskMenu";
@@ -37,6 +38,7 @@ function OldAnswers({ detail }: { detail: AskDetail }) {
             level={h.level ?? h.answer.level}
             answer={h.answer}
             sources={detail.revisions?.find((r) => r.version === h.version)?.sources}
+            hard={parentHard(detail.question.body)}
           />
         </details>
       ))}
@@ -160,6 +162,7 @@ export default function AskSheets({
           answer={card.answer}
           sources={card.revision?.sources}
           reviewScore={card.reviewScore}
+          hard={parentHard(detail.question.body)}
           label={`${answerName(card.no)} 전체`}
         />
       )}

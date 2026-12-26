@@ -228,7 +228,7 @@ describe("말풍선", () => {
     expect(screen.getByTestId("ask-card-redo-top")).toBeInTheDocument();
   });
 
-  it("카드가 갱신되면 「카드가 새로 정리됐어요 (단계 5 → 7)」 — 이력 마지막 단계와 지금 단계를 비교한다", async () => {
+  it("카드가 갱신되면 「카드가 새로 정리됐어요 (할 일의 크기 5 → 7)」 — 이력 마지막 단계와 지금 단계를 비교한다", async () => {
     routes["GET /ask/7"] = () =>
       json(
         200,
@@ -249,7 +249,7 @@ describe("말풍선", () => {
       );
     renderAt();
     const live = await screen.findByTestId("ask-turn-live");
-    expect(live).toHaveTextContent("카드가 새로 정리됐어요 (단계 5 → 7)");
+    expect(live).toHaveTextContent("카드가 새로 정리됐어요 (할 일의 크기 5 → 7)");
     expect(live.querySelector(".notice")).not.toBeNull();
   });
 
@@ -266,7 +266,7 @@ describe("말풍선", () => {
     expect(await screen.findByText("카드는 세 번까지 다시 만들 수 있어요")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "위급 질문이라 카드는 10단계로 유지해요 · 다른 걱정은 새 질문으로 물어봐 주세요",
+        "위급 질문이라 카드는 그대로 유지해요 · 다른 걱정은 새 질문으로 물어봐 주세요",
         {
           selector: "p",
         },
@@ -650,7 +650,7 @@ describe("다시 답변(새 뜻): 질문은 done 으로 남고 카드만 다시 
     expect(screen.getByRole("button", { name: "다시 답변 받기" })).toBeDisabled();
     expect(
       screen.getByText(
-        "위급 질문이라 카드는 10단계로 유지해요 · 다른 걱정은 새 질문으로 물어봐 주세요",
+        "위급 질문이라 카드는 그대로 유지해요 · 다른 걱정은 새 질문으로 물어봐 주세요",
       ),
     ).toBeInTheDocument();
   });

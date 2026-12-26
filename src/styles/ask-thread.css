@@ -146,6 +146,19 @@
   margin-top: var(--space-1);
 }
 
+/* 색 면이 없는 구획(기록·지켜볼 것·질문하신 분께) */
+.ask-ans section > h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-base);
+  line-height: 1.35;
+}
+
+.ask-ans h4,
+.ask-answer h4 {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--fs-sm);
+}
+
 .ask-ans-actions {
   display: flex;
   flex-wrap: wrap;
@@ -517,7 +530,9 @@
 }
 
 .ask-sheet-body blockquote,
-.settings-section blockquote {
+.settings-section blockquote,
+.ask-ans blockquote,
+.ask-answer blockquote {
   margin: var(--space-2) 0;
   padding: var(--space-2) var(--space-3);
   border-left: 4px solid var(--c-accent);
