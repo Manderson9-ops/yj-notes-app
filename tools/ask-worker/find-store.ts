@@ -90,6 +90,33 @@ export function listFinds(dir: string): FindJob[] {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.questionId - b.questionId);
 }
 
+/** 내용이 깨진 진행 파일. 번호는 파일 이름에서 읽고, 이름이 다른 꼴이면 null. 읽기 자체가 안 되는 파일은 다음에 본다. */
+export function brokenFinds(
+  dir: string,
+): { name: string; ids: { questionId: number; turnId: number } | null }[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".json") && n !== JUDGE_FILE);
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    let text: string;
+    try {
+      text = readFileSync(join(dir, name), "utf8");
+    } catch {
+      return [];
+    }
+    try {
+      if (findSchema.safeParse(JSON.parse(text)).success) return [];
+    } catch {
+      // JSON 이 아니다
+    }
+    const m = NAME_RE.test(name) ? name.slice(0, -".json".length).split("-") : null;
+    return [{ name, ids: m ? { questionId: Number(m[0]), turnId: Number(m[1]) } : null }];
+  });
+}
+
 /** 끝난 파일(done·covered·closed)은 30일 뒤 지운다. */
 export function pruneFinds(dir: string, now: Date): void {
   const before = now.getTime() - FIND_KEEP_DAYS * 86_400_000;
