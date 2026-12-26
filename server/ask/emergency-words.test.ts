@@ -28,7 +28,9 @@ describe("흔한 말의 위급", () => {
     ["물에 빠졌어요", 33],
     ["두드러기가 나고 숨을 쌕쌕거려요", 34],
   ] as const)("%s → %i", (text, rule) => {
-    expect(detectRedFlag(text).rules).toContain(rule);
+    // 27·30·31·35 는 위급을 확정하지 않는 hints 다
+    const r = detectRedFlag(text);
+    expect([27, 30, 31, 35].includes(rule) ? r.hints : r.rules).toContain(rule);
   });
 
   it.each([

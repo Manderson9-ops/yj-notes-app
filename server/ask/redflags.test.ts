@@ -57,7 +57,8 @@ describe("detectRedFlag", () => {
   it("걸린 규칙 번호만 돌려주고 원문은 담지 않는다", () => {
     const r = detectRedFlag("입술이 파랗게 변했고 경련도 했어요");
     expect(r.rules.length).toBeGreaterThanOrEqual(2);
-    expect(r.rules.every((n) => n >= 0 && n < RED_FLAG_RULE_COUNT)).toBe(true);
+    // 낱말 규칙 번호이거나 응급 절 표시(38·39)
+    expect(r.rules.every((n) => n >= 0 && n <= RED_FLAG_RULE_COUNT + 1)).toBe(true);
     expect(JSON.stringify(r)).not.toContain("입술");
   });
   it("전각 공백·영폭 공백이 섞여도 같다", () => {

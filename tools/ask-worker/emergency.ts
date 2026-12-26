@@ -55,7 +55,7 @@ const RULE_SECTIONS: Record<number, readonly string[]> = {
   35: ["H"],
   36: ["G"],
   37: [],
-  // 숨 신호를 가르는 표시(redflags.ts 38·39)
+  // 숨 신호에 붙는 표시(redflags.ts 38 목 걸림, 39 가슴압박)
   38: ["A"],
   39: ["B"],
 };

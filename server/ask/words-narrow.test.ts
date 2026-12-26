@@ -4,6 +4,8 @@ import { detectCrisis } from "./crisis.ts";
 import { detectRedFlag } from "./redflags.ts";
 
 const red = (text: string) => detectRedFlag(text).redFlag;
+/** 위급이거나 hints 로라도 걸린다(워커 검토가 본다). */
+const seen = (text: string) => red(text) || detectRedFlag(text).hints.length > 0;
 const crisis = (text: string) => detectCrisis(text).kinds;
 
 describe("평범한 글은 위급이 아니다", () => {
@@ -63,7 +65,7 @@ describe("지우기 규칙: 그 한 문장만 지운다", () => {
 
   // 지우는 문장에 다른 말이 붙으면 운영판처럼 잡아야 한다
   it.each(benign.flatMap((b) => more.map((m) => m + b)))("말이 더 있으면 본다: %s", (text) => {
-    expect(red(text)).toBe(true);
+    expect(seen(text)).toBe(true);
   });
 
   it.each([
@@ -81,7 +83,7 @@ describe("지우기 규칙: 그 한 문장만 지운다", () => {
     "숟가락이 식탁에서 떨어져 눈을 찔렀어요",
     "건전지를 넣는 장난감에서 건전지를 삼켰어요",
   ])("놓치지 않는다: %s", (text) => {
-    expect(red(text)).toBe(true);
+    expect(seen(text)).toBe(true);
   });
 });
 

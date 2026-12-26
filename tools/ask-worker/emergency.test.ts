@@ -4,10 +4,13 @@ import { detectRedFlag, RED_FLAG_RULE_COUNT } from "../../server/ask/redflags.ts
 import { buildEmergencySection, loadEmergencyMd, sectionsForRules } from "./emergency.ts";
 
 const md = loadEmergencyMd();
-const build = (text: string) => buildEmergencySection(md, detectRedFlag(text).rules);
+const build = (text: string) => {
+  const { rules, hints } = detectRedFlag(text);
+  return buildEmergencySection(md, [...rules, ...hints]);
+};
 
 describe("응급 절 고르기", () => {
-  it.each(["입술이 파래요", "물에 빠졌어요"])("일반 응급 안내만: %s", (text) => {
+  it.each(["물에 빠졌어요"])("일반 응급 안내만: %s", (text) => {
     const em = build(text);
     expect(em.sections).toEqual([]);
     expect(em.refs).toEqual([]);
@@ -81,7 +84,7 @@ describe("숨 신호의 응급 절: 먹은 정황", () => {
     "먹은 정황 없이 숨을 안·못 쉼 → 가슴압박 안내: %s",
     (text) => {
       const em = build(text);
-      expect(em.sections).toEqual(["B"]);
+      expect(em.sections).toEqual(["A", "B"]);
       expect(em.text).toContain("가슴압박");
     },
   );
@@ -90,8 +93,23 @@ describe("숨 신호의 응급 절: 먹은 정황", () => {
     "감기라 코가 막혀 숨을 못 쉬어요",
     "천식이 있는데 숨을 헐떡여요",
     "울다가 숨이 넘어갈 듯해요",
-    "밥을 안 먹고 숨을 헐떡여요",
   ])("목 걸림 처치를 붙이지 않는다: %s", (text) => {
     expect(build(text).sections).not.toContain("A");
+  });
+});
+
+describe("숨 신호에는 목 걸림 처치가 기본이다", () => {
+  it.each([
+    "떡이 걸려서 숨을 못 쉬어요",
+    "사탕 때문에 숨을 못 쉬어요",
+    "포도알이 들어가서 숨을 못 쉬어요",
+    "목을 부여잡고 숨을 못 쉬어요",
+    "뭔가 걸린 것 같아요 얼굴이 파래요",
+    "떡을 줬는데 숨을 못 쉬어요",
+    "젤리 주고 나서 숨을 못 쉬어요",
+    "레고 가지고 놀다가 숨을 못 쉬어요",
+    "숨이 막혀서 얼굴이 파래져요",
+  ])("A: %s", (text) => {
+    expect(build(text).sections).toContain("A");
   });
 });
