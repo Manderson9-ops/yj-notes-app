@@ -7,8 +7,9 @@ import { formatYmdKo, seoulDateOf } from "../../lib/dateFormat";
 import { ANSWERS } from "../../lib/milestoneSchemas";
 import { LoadError } from "../library/LoadError";
 import { selectedAge } from "./age";
-import { useMilestones } from "./api";
+import { useMilestones, useSaveState } from "./api";
 import { ANSWER_LABEL, COPY, PLAIN } from "./copy";
+import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
 
 export default function SummaryPage() {
@@ -16,15 +17,21 @@ export default function SummaryPage() {
   const [params] = useSearchParams();
   const [memo, setMemo] = useState("");
   const [today] = useState(() => seoulDateOf(Date.now()));
+  const state = useSaveState();
   const data = q.data;
   const age = data ? selectedAge(data, params.get("age")) : null;
-  const items = data?.items.filter((i) => i.ageMonth === age) ?? [];
+  // 저장 중인 답은 고른 묶음에 먼저 넣는다.
+  const items = (data?.items.filter((i) => i.ageMonth === age) ?? []).map((i) => {
+    const draft = state[i.id]?.draft;
+    return { ...i, answer: draft ? draft.answer : (i.check?.answer ?? null) };
+  });
+  const saving = items.some((i) => state[i.id]?.draft);
   const groups = [
     ...ANSWERS.map((a) => ({
       title: ANSWER_LABEL[a],
-      items: items.filter((i) => i.check?.answer === a),
+      items: items.filter((i) => i.answer === a),
     })),
-    { title: COPY.unanswered, items: items.filter((i) => i.check === null) },
+    { title: COPY.unanswered, items: items.filter((i) => i.answer === null) },
   ];
   const sources = [...new Set(items.map((i) => i.source.url ?? i.source.name))];
   const names = [...new Set(items.map((i) => i.source.name))];
@@ -40,6 +47,12 @@ export default function SummaryPage() {
           {COPY.backList}
         </Link>
         <h1 className="ms-bodyfont">{PLAIN.summaryTitle}</h1>
+        <UnsavedNotice />
+        {saving && (
+          <p className="meta no-print" role="status">
+            {COPY.saving}
+          </p>
+        )}
         {q.isPending ? (
           <Skeleton card />
         ) : !data ? (
@@ -57,7 +70,7 @@ export default function SummaryPage() {
             <div data-fb="milestones-summary.list">
               {groups.map((g) => (
                 <section key={g.title}>
-                  <h2>{g.title}</h2>
+                  <h2 className="ms-bodyfont">{g.title}</h2>
                   {g.items.length === 0 ? (
                     <p className="meta">{COPY.none}</p>
                   ) : (
@@ -71,7 +84,7 @@ export default function SummaryPage() {
               ))}
             </div>
             <section>
-              <h2>{COPY.askDoctor}</h2>
+              <h2 className="ms-bodyfont">{COPY.askDoctor}</h2>
               <textarea
                 className="field ms-memo no-print"
                 aria-label={COPY.askDoctor}

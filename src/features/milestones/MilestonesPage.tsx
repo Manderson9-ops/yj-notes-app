@@ -14,14 +14,27 @@ import { COPY, PLAIN } from "./copy";
 import { LABELS } from "./labels";
 import { MilestoneCard } from "./MilestoneCard";
 import { RecorderChips, useRecorder } from "./RecorderPick";
+import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
+
+/** 깨진 `#` 조각(`#%` 등)은 없는 것으로 다룬다(library/anchor.ts 와 같은 처리). */
+function decodeHash(hash: string): string {
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return "";
+  }
+}
 
 export default function MilestonesPage() {
   const q = useMilestones();
   const [params, setParams] = useSearchParams();
-  const hashId = decodeURIComponent(useLocation().hash.slice(1));
+  const location = useLocation();
+  const hashId = decodeHash(location.hash);
+  // 같은 항목 링크를 다시 눌러도 가도록 이동마다 구분한다.
+  const jump = hashId === "" ? "" : `${location.key} ${hashId}`;
   const { recorder, choose, wasUnset } = useRecorder();
-  const { drafts, errors, save } = useCheckSaver();
+  const { state, save } = useCheckSaver();
   const pickRef = useRef<HTMLDivElement>(null);
   const jumped = useRef("");
   const data = q.data;
@@ -29,13 +42,13 @@ export default function MilestonesPage() {
 
   // `#번호` 로 들어오면 그 항목으로 간다(자료가 온 뒤 한 번).
   useEffect(() => {
-    if (!data || hashId === "" || jumped.current === hashId) return;
+    if (!data || jump === "" || jumped.current === jump) return;
     const el = document.getElementById(hashId);
     if (!el) return;
-    jumped.current = hashId;
+    jumped.current = jump;
     el.scrollIntoView({ block: "start" });
     el.focus({ preventScroll: true });
-  }, [data, hashId, age]);
+  }, [data, hashId, jump, age]);
 
   const answer = (id: string, value: Answer | null) => {
     if (recorder === null) {
@@ -54,6 +67,7 @@ export default function MilestonesPage() {
         {COPY.back}
       </Link>
       <h1>{LABELS.title}</h1>
+      <UnsavedNotice />
       <p className="ms-intro">
         {COPY.intro1}
         <br />
@@ -95,7 +109,8 @@ export default function MilestonesPage() {
           />
           {domains.map((domain) => (
             <section key={domain} aria-label={domain}>
-              <h2>{domain}</h2>
+              {/* 영역 이름은 자료에서 와 장식 글꼴에 없는 글자가 섞일 수 있다 */}
+              <h2 className="ms-bodyfont">{domain}</h2>
               <div className="card-stack">
                 {items
                   .filter((i) => i.domain === domain)
@@ -103,8 +118,8 @@ export default function MilestonesPage() {
                     <MilestoneCard
                       key={item.id}
                       item={item}
-                      draft={drafts[item.id]}
-                      error={errors[item.id]}
+                      draft={state[item.id]?.draft}
+                      error={state[item.id]?.error}
                       onAnswer={(v) => {
                         answer(item.id, v);
                       }}

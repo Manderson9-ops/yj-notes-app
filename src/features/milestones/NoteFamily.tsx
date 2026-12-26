@@ -84,7 +84,8 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           disabled={recorder === null}
           data-fb="note.react.heart"
           onClick={() => {
-            change(!mine, text.trim() || null);
+            // 취소할 때는 저장돼 있던 메모를 넘긴다: 그와 다른(쓰던) 글은 칸에 남는다.
+            change(!mine, mine ? mine.note : text.trim() || null);
           }}
         >
           <HeartIcon />

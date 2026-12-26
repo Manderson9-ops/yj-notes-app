@@ -9,8 +9,15 @@ const THEMES = ["basic", "crayon", "forest"] as const;
 const VERDICT = /정상|지연|늦|빠르|통과|미달|%|점수\s*\d/;
 
 async function login(page: Page) {
-  // 검진용 한 장의 「만든 날」이 그림에 들어가므로 시각을 고정한다.
-  await page.clock.setFixedTime(new Date("2020-05-03T03:00:00.000Z"));
+  // 「만든 날」·「1년 전 오늘」이 그림에 들어가므로 시각을 고정한다(목업의 오늘과 같은 날).
+  await page.clock.setFixedTime(new Date("2021-03-06T03:00:00.000Z"));
+  // 홈 「마지막 동기화」는 목업 서버의 실제 시각에서 와 고정 시각과 어긋난다: 같은 날 기준으로 맞춘다.
+  await page.route("**/api/overview", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { lastIngest: { at: string } | null };
+    if (body.lastIngest) body.lastIngest.at = "2021-03-03T03:00:00.000Z";
+    await route.fulfill({ response: res, json: body });
+  });
   await page.goto("/");
   for (const d of "0000") await page.getByRole("button", { name: d, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "홈" })).toBeVisible();
@@ -53,7 +60,7 @@ test("홈: 채운 주 버튼은 하나, 오늘 하나에 답하면 한 줄로 �
   await expect(card).toBeVisible();
   await expect(page.locator("main .btn-primary")).toHaveCount(1);
   await expect(page.locator("main .btn-primary")).toHaveText("오늘 기록하기");
-  await expect(page.getByRole("link", { name: /1년 전 오늘/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /1년 전 오늘/ })).toContainText("3월 6일");
   await expect(card.getByRole("link", { name: /CDC/ })).toHaveCount(0);
   await card.getByRole("button", { name: "아직 못 봤어요" }).click();
   await expect(card.getByText("오늘은 답했어요")).toBeVisible();
@@ -86,9 +93,18 @@ test("이정표 답은 다른 브라우저 문맥에서도 보인다", async ({ 
   await same.getByRole("button", { name: "답 지우기" }).click();
   await cleared;
   await expect(same.getByRole("radio", { name: "집에서 봤어요" })).not.toBeChecked();
-  await other.close();
   await page.reload();
   await expect(first.getByRole("radio", { name: "집에서 봤어요" })).not.toBeChecked();
+
+  // 화면을 다시 보면(포커스) 새로 고침 없이 다른 가족의 답을 읽는다.
+  const answered = second.waitForResponse((r) => r.request().method() === "PUT");
+  await same.getByRole("radio", { name: "아직 못 봤어요" }).click();
+  await answered;
+  await expect(first.getByRole("radio", { name: "아직 못 봤어요" })).not.toBeChecked();
+  await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))");
+  await expect(first.getByRole("radio", { name: "아직 못 봤어요" })).toBeChecked();
+  await expect(first.getByTestId("ms-who")).toContainText("아빠");
+  await other.close();
 });
 
 test("나이 칩은 주소에 남고 상담 안내는 늘 보인다", async ({ page }) => {
@@ -121,9 +137,40 @@ test("검진용 한 장: 판정 낱말·퍼센트 0, 인쇄하면 A4 한 장", a
     await expect(page.locator(".tabbar")).toBeHidden();
     await expect(page.getByRole("button", { name: "인쇄하기" })).toBeHidden();
     await expect(page.locator(".ms-print-memo")).toHaveText("합성 질문: 잠드는 시간");
-    const pdf = (await page.pdf({ format: "A4" })).toString("latin1");
-    expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
   }
+});
+
+/** 실제 목록 크기(한 월령 17개, 30자 안팎)의 합성 자료. */
+const REAL_SIZE = {
+  ageMonths: 31,
+  noteDate: "2020-05-02",
+  items: Array.from({ length: 17 }, (_, i) => ({
+    id: `SYN-${String(i + 1)}`,
+    domain: "언어",
+    ageMonth: 30,
+    text: `합성 이정표 ${String(i + 1)}: 그림책을 보며 아는 물건 이름을 말해요`,
+    source: {
+      name: "미국 질병통제예방센터(CDC)",
+      url: "https://www.cdc.gov/act-early/milestones/30-months.html",
+    },
+    check: null,
+    candidates: [],
+  })),
+};
+
+test("검진용 한 장은 실제 크기의 목록도 A4 한 장이다", async ({ page }, info) => {
+  test.skip(info.project.name !== "mobile-chromium", "page.pdf 는 Chromium 만");
+  await page.route("**/api/milestones", (r) => r.fulfill({ json: REAL_SIZE }));
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones/summary");
+  await expect(page.getByRole("listitem")).toHaveCount(17);
+  const memo = [1, 2, 3, 4, 5].map((n) => `합성 질문 ${String(n)}: 잠드는 시간이 궁금해요`);
+  await page.getByRole("textbox", { name: "물어볼 것" }).fill(memo.join("\n"));
+  await page.emulateMedia({ media: "print" });
+  const margin = { top: "10mm", bottom: "10mm", left: "10mm", right: "10mm" };
+  const pdf = (await page.pdf({ format: "A4", margin })).toString("latin1");
+  expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
 });
 
 test("알림장 후보 칩은 그 이정표로 가고, 반응은 남기고 취소한다", async ({ page }) => {
@@ -150,6 +197,71 @@ test("알림장 후보 칩은 그 이정표로 가고, 반응은 남기고 취�
   await expect(page).toHaveURL(/\/milestones\?age=30#MS-30-4$/);
   await expect(page.locator("#MS-30-4")).toBeFocused();
   await expect(page.locator("#MS-30-4")).toBeInViewport();
+});
+
+const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("홈에서 답하고 저장 전에 옮겨 가도 목록이 나온다", async ({ page }) => {
+  await page.route("**/api/milestones**", async (route) => {
+    await later(600);
+    await route.continue();
+  });
+  await prefs(page);
+  await login(page);
+  const card = page.getByRole("region", { name: "오늘 하나만" });
+  await card.getByRole("button", { name: "집에서 봤어요" }).click();
+  await page.waitForTimeout(200);
+  await card.getByRole("link", { name: "이정표 모두 보기" }).click();
+  await expect(page.getByRole("article")).not.toHaveCount(0);
+  await expect(item(page, /그림책의 물건 이름/).getByTestId("ms-who")).toContainText("엄마");
+});
+
+test("깨진 # 주소도 화면이 나온다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones#%");
+  await expect(page.getByRole("heading", { level: 1, name: "발달 이정표" })).toBeVisible();
+  await expect(page.getByRole("article")).not.toHaveCount(0);
+});
+
+test("저장 실패는 화면을 옮겨도 보이고 그 항목으로 간다", async ({ page }) => {
+  let fail = true;
+  await page.route("**/api/milestones/*", async (route) => {
+    if (!fail) return route.continue();
+    await later(600);
+    await route.fulfill({ status: 500, json: { error: "x", message: "합성 오류" } });
+  });
+  await prefs(page);
+  await login(page);
+  const card = page.getByRole("region", { name: "오늘 하나만" });
+  await card.getByRole("button", { name: "집에서 봤어요" }).click();
+  await card.getByRole("link", { name: "이정표 모두 보기" }).click();
+  const unsaved = page.getByText("저장하지 못한 답이 있어요");
+  await expect(unsaved).toBeVisible();
+  await page.getByRole("link", { name: "검진 때 가져갈 한 장" }).click();
+  await expect(unsaved).toBeVisible();
+  await page.getByRole("link", { name: "그 항목 보기" }).click();
+  const target = item(page, /그림책의 물건 이름/);
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+  fail = false;
+  await target.getByRole("radio", { name: "집에서 봤어요" }).click();
+  await expect(unsaved).toHaveCount(0);
+  await expect(target.getByTestId("ms-who")).toContainText("엄마");
+});
+
+test("마음을 취소해도 쓰던 메모는 남는다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/notes/2020-03-05");
+  const heart = page.getByRole("button", { name: "마음 남기기" });
+  await heart.click();
+  await expect(page.getByRole("listitem").filter({ hasText: "엄마" })).toBeVisible();
+  const memo = page.getByRole("textbox", { name: "짧은 메모" });
+  await memo.fill("합성 메모");
+  await heart.click();
+  await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
+  await expect(memo).toHaveValue("합성 메모");
 });
 
 for (const large of [false, true]) {

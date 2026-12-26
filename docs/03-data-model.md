@@ -431,7 +431,7 @@ CREATE INDEX idx_research_audit_at ON research_audit(at, id);
 
 | 표 | 열 | 뜻 |
 |---|---|---|
-| `milestone_check` | `milestone_id`(PK), `answer`(`seen`·`not_yet`·`unsure`), `recorder`, `updated_at` | 이정표 하나에 가족의 답 하나(마지막 값). 지우면 행이 없어진다 |
+| `milestone_check` | `evidence_id`(PK, 이정표 번호), `answer`(`seen`·`not_yet`·`unsure`), `recorder`, `updated_at` | 이정표 하나에 가족의 답 하나(마지막 값). 지우면 행이 없어진다 |
 | `note_reaction` | `date`·`recorder`(PK), `note`(200자 이하, NULL 가능), `updated_at` | 알림장 날짜에 가족 한 사람의 반응 하나 |
 
 - 외래 키를 두지 않는다. 적재(`tools/ingest`)가 근거 표(`milestone`·`note_day`)를 다시 채워도 두 표는 건드리지 않아 답과 반응이 남는다.

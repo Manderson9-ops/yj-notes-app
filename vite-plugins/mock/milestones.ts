@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { onThisDayCandidates, pickToday, seoulDayStart } from "../../server/lib/today.ts";
 import { milestoneSource } from "../../shared/milestone-source.ts";
 import { RECORDERS } from "../../shared/recorders.ts";
 import type { Answer, Check, MilestoneItem } from "../../src/lib/milestoneSchemas.ts";
@@ -13,8 +14,6 @@ import { MOCK_DAYS, firstLineOf } from "./notesData.ts";
  */
 interface Store {
   checks: Map<string, Check>;
-  /** 이 세션에서 답했는가(목업의 「오늘 답함」) */
-  answeredToday: boolean;
   reactions: Map<string, NoteReaction[]>;
 }
 
@@ -37,6 +36,9 @@ const BASE: [string, number, string, string, string[]][] = [
 ];
 /** 목업의 「마지막 알림장」 월령(지금 목록 = 30개월). */
 const AGE_MONTHS = 31;
+/** 목업의 한국 날짜. 서버 시계와 상관없이 「1년 전 오늘」에 알림장이 있고, e2e 는 브라우저 시각도 이 날로 고정한다. */
+const TODAY = "2021-03-06";
+const NOW = `${TODAY}T03:00:00.000Z`;
 
 function seed(): Store {
   const mk = (answer: Answer, recorder: string): Check => ({
@@ -49,7 +51,6 @@ function seed(): Store {
       ["MS-30-2", mk("seen", "할머니")],
       ["MS-30-3", mk("not_yet", "아빠")],
     ]),
-    answeredToday: false,
     reactions: new Map(),
   };
 }
@@ -136,29 +137,30 @@ export const milestonesMock: MockModule = {
     let check: Check | null = null;
     if (b.answer === null) store.checks.delete(id);
     else {
-      check = { answer: b.answer, recorder: b.recorder, updatedAt: new Date().toISOString() };
+      check = { answer: b.answer, recorder: b.recorder, updatedAt: NOW };
       store.checks.set(id, check);
-      store.answeredToday = true;
     }
     ctx.send(200, { check }, headers);
   },
 };
 
-/** GET /api/home/today. 날짜에 따라 화면이 달라지지 않게 지금 목록의 첫 빈 항목을 준다. */
+/** GET /api/home/today. 고르는 규칙은 서버의 순수 함수를 그대로 쓴다(server/lib/family.ts). */
 export const homeTodayMock: MockModule = {
   prefix: "/api/home/today",
   handle(req, _res, { send }) {
     const { store, setCookie } = msStoreOf(req);
-    const first = MOCK_DAYS[0];
+    const dayStart = seoulDayStart(TODAY);
+    const answeredToday = [...store.checks.values()].some((c) => c.updatedAt >= dayStart);
+    const hit = onThisDayCandidates(TODAY)
+      .map((c) => ({ ...c, day: MOCK_DAYS.find((d) => d.date === c.date) }))
+      .find((c) => c.day);
     send(
       200,
       {
-        milestone: store.answeredToday
-          ? null
-          : (items(store).find((i) => i.ageMonth === 30 && i.check === null) ?? null),
-        answeredToday: store.answeredToday,
-        onThisDay: first
-          ? { date: first.date, label: "1년 전 오늘", firstLine: firstLineOf(first) }
+        milestone: answeredToday ? null : pickToday(items(store), AGE_MONTHS, TODAY),
+        answeredToday,
+        onThisDay: hit?.day
+          ? { date: hit.date, label: hit.label, firstLine: firstLineOf(hit.day) }
           : null,
       },
       setCookie ? { "Set-Cookie": setCookie } : undefined,

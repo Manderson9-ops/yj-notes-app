@@ -6,19 +6,23 @@ import { useCheckSaver, useHomeToday } from "./api";
 import { ANSWER_LABEL, COPY } from "./copy";
 import { LABELS } from "./labels";
 import { RecorderChips, useRecorder } from "./RecorderPick";
+import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
 
 export default function TodayCards() {
   const q = useHomeToday();
   const { recorder, choose, wasUnset } = useRecorder();
-  const { drafts, errors, save } = useCheckSaver();
+  const { state, save } = useCheckSaver();
   const data = q.data;
-  if (!data) return null;
+  if (!data) return <UnsavedNotice />;
   const item = data.milestone;
-  const answered = data.answeredToday || (item !== null && drafts[item.id] !== undefined);
+  // 지우는 중(answer: null)은 답한 것이 아니다.
+  const answered = data.answeredToday || (item !== null && state[item.id]?.draft?.answer != null);
+  const error = item && !answered ? state[item.id]?.error : undefined;
   const day = data.onThisDay;
   return (
     <div className="card-stack ms-today">
+      <UnsavedNotice except={error === undefined ? undefined : item?.id} />
       {(answered || item) && (
         <section className="card" aria-labelledby="home-today" data-fb="home.today">
           <h2 id="home-today">{LABELS.today}</h2>
@@ -51,9 +55,9 @@ export default function TodayCards() {
                   </button>
                 ))}
               </div>
-              {errors[item.id] && (
+              {error && (
                 <p className="ms-error" role="alert">
-                  {errors[item.id]}
+                  {error}
                 </p>
               )}
             </>

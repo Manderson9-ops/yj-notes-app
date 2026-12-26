@@ -66,22 +66,30 @@ export function MilestoneCard({
         labelledBy={textId}
         fb="milestones.answer"
       />
-      {answer !== null && (
+      {(draft !== undefined || answer !== null) && (
         <div className="row-center">
-          <button
-            type="button"
-            className="btn"
-            data-fb="milestones.clear"
-            onClick={() => {
-              onAnswer(null);
-            }}
-          >
-            {LABELS.clear}
-          </button>
-          {!draft && item.check && (
-            <span className="meta" data-testid="ms-who">
-              {item.check.recorder} · {formatShortKo(seoulDateOf(item.check.updatedAt))}
+          {answer !== null && (
+            <button
+              type="button"
+              className="btn"
+              data-fb="milestones.clear"
+              onClick={() => {
+                onAnswer(null);
+              }}
+            >
+              {LABELS.clear}
+            </button>
+          )}
+          {draft ? (
+            <span className="meta" role="status">
+              {COPY.saving}
             </span>
+          ) : (
+            item.check && (
+              <span className="meta" data-testid="ms-who">
+                {item.check.recorder} · {formatShortKo(seoulDateOf(item.check.updatedAt))}
+              </span>
+            )
           )}
         </div>
       )}

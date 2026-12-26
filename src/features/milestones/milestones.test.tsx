@@ -1,13 +1,17 @@
+/// <reference types="node" />
 // T-U1 화면: 저장 실패 되돌리기, 연타 순서, 기록자 없음, 후보 없음, 옛 서버 응답. 합성 자료만.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteDaySchema } from "../../lib/notesSchemas";
 import { createQueryClient } from "../../lib/queryClient";
 import MilestonesPage from "./MilestonesPage";
 import NoteFamily from "./NoteFamily";
+import SummaryPage from "./SummaryPage";
 import TodayCards from "./TodayCards";
 
 const item = (id: string, over: object = {}) => ({
@@ -63,6 +67,8 @@ const card = (id: string) => screen.getByRole("article", { name: `합성 이정�
 const radio = (id: string, name: string) => within(card(id)).getByRole("radio", { name });
 
 beforeEach(() => {
+  // jsdom 에는 없다.
+  Element.prototype.scrollIntoView = vi.fn();
   writes = [];
   localStorage.clear();
   localStorage.setItem("yj.recorder", "엄마");
@@ -99,6 +105,18 @@ describe("이정표 답 저장", () => {
       expect(writes).toHaveLength(2);
     });
     expect(writes.map((w) => w.body.answer)).toEqual(["seen", "unsure"]);
+    // 저장 뒤에는 목록을 다시 읽는다: 서버가 마지막 값을 준다.
+    const kept = (answer: string) => ({
+      answer,
+      recorder: "엄마",
+      updatedAt: "2020-03-02T00:00:00.000Z",
+    });
+    stubFetch(() =>
+      json({
+        ...data,
+        items: [item("A", { check: kept("not_yet") }), item("B", { check: kept("unsure") })],
+      }),
+    );
     writes[0]?.respond(saved("seen"));
     await waitFor(() => {
       expect(writes).toHaveLength(3);
@@ -195,5 +213,119 @@ describe("알림장 상세 아래", () => {
     );
     await waitFor(() => expect(screen.getByRole("button", { name: "메모 남기기" })).toBeEnabled());
     expect(memo).toHaveValue("합성 메모");
+  });
+});
+
+const app = (entry: string) =>
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/" element={<TodayCards />} />
+          <Route path="/milestones" element={<MilestonesPage />} />
+          <Route path="/milestones/summary" element={<SummaryPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+const todayOrList = (url: string) =>
+  url.includes("/home/today")
+    ? json({ milestone: item("A"), answeredToday: false, onThisDay: null })
+    : json(data);
+const group = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section");
+const UNSAVED = "저장하지 못한 답이 있어요";
+
+describe("화면을 옮겨도 남는 저장 상태", () => {
+  it("홈에서 실패한 답은 이정표·검진용 한 장에서도 보이고, 다시 답하면 사라진다", async () => {
+    stubFetch(todayOrList);
+    app("/");
+    await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
+    await userEvent.click(screen.getByRole("link", { name: "이정표 모두 보기" }));
+    await screen.findByText("합성 이정표 A");
+    await waitFor(() => {
+      expect(writes).toHaveLength(1);
+    });
+    writes[0]?.respond(json({}, 500));
+    expect(await screen.findByText(UNSAVED, { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "그 항목 보기" })).toHaveAttribute(
+      "href",
+      "/milestones#A",
+    );
+    await userEvent.click(screen.getByRole("link", { name: "검진 때 가져갈 한 장" }));
+    expect(screen.getByText(UNSAVED, { exact: false })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "그 항목 보기" }));
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    expect(screen.queryByText(UNSAVED, { exact: false })).toBeNull();
+  });
+
+  it("저장 중이면 그렇게 알리고, 검진용 한 장은 그 답의 묶음에 넣는다", async () => {
+    app("/milestones");
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    expect(within(card("A")).getByText("저장하고 있어요")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "검진 때 가져갈 한 장" }));
+    expect(group("집에서 봤어요")).toHaveTextContent("합성 이정표 A");
+    expect(group("아직 답하지 않았어요")).not.toHaveTextContent("합성 이정표 A");
+    expect(screen.getByText("저장하고 있어요")).toBeInTheDocument();
+    expect(group("잘 모르겠어요")).toHaveTextContent("이렇게 답한 것이 없어요");
+  });
+
+  it("해석할 수 없는 # 조각은 없는 것으로 다룬다", async () => {
+    app("/milestones#%");
+    expect(await screen.findByText("합성 이정표 A")).toBeInTheDocument();
+  });
+
+  it("장식 글꼴에 없는 글자가 든 제목은 본문 글꼴로 쓴다", async () => {
+    const subset = readFileSync(join(process.cwd(), "tools/fonts/display-chars.txt"), "utf8");
+    const covered = (s: string) => (s.match(/[가-힣]/g) ?? []).every((c) => subset.includes(c));
+    stubFetch(() => json({ ...data, items: [item("A", { domain: "갈쇄" })] }));
+    for (const path of ["/milestones", "/milestones/summary"]) {
+      const view = app(path);
+      await screen.findByText("합성 이정표 A");
+      const plain = screen
+        .getAllByRole("heading")
+        .filter((h) => !h.classList.contains("ms-bodyfont") && !covered(h.textContent));
+      expect(plain.map((h) => h.textContent)).toEqual([]);
+      view.unmount();
+    }
+  });
+
+  it("마음을 취소해도 저장하지 않은 메모 글은 남는다", async () => {
+    const day = noteDaySchema.parse({
+      date: "2020-03-02",
+      class: "합성반",
+      ageMonths: 1,
+      items: [],
+      prev: null,
+      next: null,
+      reactions: [{ recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" }],
+    });
+    mount(<NoteFamily day={day} />);
+    const memo = screen.getByRole("textbox", { name: "짧은 메모" });
+    await userEvent.type(memo, "합성 메모");
+    await userEvent.click(screen.getByRole("button", { name: "마음 남기기" }));
+    await waitFor(() => {
+      expect(writes).toHaveLength(1);
+    });
+    writes[0]?.respond(new Response(null, { status: 204 }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "메모 남기기" })).toBeEnabled();
+    });
+    expect(memo).toHaveValue("합성 메모");
+  });
+});
+
+describe("다른 가족의 답", () => {
+  it("화면을 다시 보면(포커스) 새로 읽는다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    const check = { answer: "seen", recorder: "아빠", updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...data, items: [item("A", { check }), item("B")] }));
+    expect(radio("A", "집에서 봤어요")).not.toBeChecked();
+    window.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => {
+      expect(radio("A", "집에서 봤어요")).toBeChecked();
+    });
+    expect(within(card("A")).getByTestId("ms-who")).toHaveTextContent("아빠");
   });
 });
