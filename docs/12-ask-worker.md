@@ -9,6 +9,7 @@
 |---|---|
 | `tools/ask-worker/worker.ts` | 루프(10초마다 claim). `--once`, `--dry-run` |
 | `tools/ask-worker/context.py` | 근거 묶음 생성(읽기 전용, ≤16k 토큰) |
+| `tools/ask-worker/child_state.py` | 상태 정리 표·가족 기록 → 근거 묶음의 `A-4. 상태 정리` 구역, `homeAsk`·상담 안내(T-K8, §2) |
 | `tools/ask-worker/prompts/system.md` | 작성 규칙(10단계·금지어·인용 규칙) |
 | `tools/ask-worker/prompts/review.md` | 검토 채점표(10점) |
 | `tools/ask-worker/answer.schema.json` | 답변 JSON 스키마(draft 2020-12). 앱의 `shared/ask-schema.ts` 와 같은 내용 |
@@ -93,7 +94,16 @@ DATA_DIR=<DATA_DIR 경로>
 ```
 
 `DATA_DIR` 는 읽기 전용으로만 쓴다(알림장·guide·근거 DB). 최신 ingest export 는
-`%LOCALAPPDATA%\yj-notes\ingest\<최신 run>` 에서 읽는다(`YJ_INGEST_ROOT` 로 바꿀 수 있음).
+`%LOCALAPPDATA%\yj-notes\ingest\<최신 run>` 에서 읽는다(`YJ_INGEST_ROOT` 로 바꿀 수 있음). ingest 폴더를 옮기면 `YJ_STATE_FILE` 도 함께 적는다.
+
+**상태 정리 표(T-K8)**: 밤 수집이 만드는 `state/child-state.json` 을 읽기만 한다. 경로는 `context.py --state-file`, 없으면 환경변수 `YJ_STATE_FILE`, 그것도 없으면 ingest 폴더의 형제 `state/child-state.json` 이다(`YJ_INGEST_ROOT` 처럼 `worker.env` 가 아니라 워커를 띄우는 환경변수다). 이 파일에는 알림장 문장이 있으므로 로그·커밋에 옮기지 않는다. 가족 기록은 워커가 `GET /api/worker/family-logs` 로 받아(제한 2초, 60초 캐시) `context.py` 에 stdin 으로 넘긴다. `--dry-run` 과 평가는 가족 기록을 받지 않고, `--dry-run` 은 `YJ_STATE_FILE` 도 지운다.
+
+| 일 | 워커가 하는 것 |
+|---|---|
+| 표 없음 · 깨짐(JSON·형식·앞선 날짜) · 7일 넘게 지남 | 표 없이 답하고 로그에 `state_unavailable` 한 줄(`code` = `missing`·`broken`·`stale`, 경로·글 없음). `homeAsk` 는 만들지 않는다 |
+| 가족 기록을 받지 못함(옛 서버 404 포함) | 앞에 받은 값, 없으면 가족 기록 없이 답한다 |
+
+**배포 순서: 서버 먼저, 그다음 워커.**
 파일 권한은 본인 계정만 읽도록 두는 것을 권한다: `icacls "%USERPROFILE%\.yj-ask\worker.env" /inheritance:r /grant:r "%USERNAME%:F"`.
 
 claude 호출은 구독 로그인만 쓰며 `ANTHROPIC_API_KEY` 류 환경변수는 자식 프로세스에서 제거한다(API 과금 방지).
