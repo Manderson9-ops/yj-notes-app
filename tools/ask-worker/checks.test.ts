@@ -472,7 +472,7 @@ describe("상담 안내(T-K8 A14)", () => {
 describe("A-4 의 내부 건수 표기(T-K8)", () => {
   const leaked = [
     "(내부: 최근 30일 가운데 2일, 그 앞 90일 가운데 1일)",
-    "내부 : 두 번 보였어요",
+    "내부 : 최근 두 번 보였어요",
     "최근 30일 가운데 2일 보였어요",
     "그 앞 90일 가운데 1일이에요",
   ];
@@ -482,6 +482,15 @@ describe("A-4 의 내부 건수 표기(T-K8)", () => {
     expect(first.hard.map((i) => i.category)).toContain("leak");
     const reply = checkFollowup(goodFollowup({ reply: text }), PACK, {});
     expect(reply.hard.map((i) => i.category)).toContain("leak");
+  });
+
+  it.each([
+    "최근 7일 가운데 사흘 넘게 이어지면 소아과에 상의해요",
+    "집 내부: 모서리를 막아요",
+    "최근 30일 가운데 며칠이나 그랬는지 적어 봐요",
+  ])("평범한 말은 막지 않는다: %s", (text) => {
+    const first = checkAnswer(goodAnswer({ limits: text }), PACK, false);
+    expect(first.hard.map((i) => i.category)).not.toContain("leak");
   });
 });
 
