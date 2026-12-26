@@ -1,7 +1,8 @@
 """물어보기 워커용 근거 묶음(context pack) 생성기 (T-Q §7). 읽기 전용.
 
-입력(stdin JSON): {"question": str, "ageMonths"?: int}
+입력(stdin JSON): {"question": str, "ageMonths"?: int, "expansion"?: {...}, "familyLogs"?: [...]}
 출력(stdout JSON): {"pack": str, "refs": [str], "tokens": int, "runId": str, "cacheHit": bool, "timingMs": {...}}
+  + 있을 때만 "homeAsk": str, "care": [str], "careNow": bool, "stateNote": "missing"|"broken"|"stale"
 오류: stdout {"error": "<code>"} + 종료코드 2 (질문·자료 내용은 오류에 싣지 않는다).
 
 읽는 곳(전부 읽기 전용, 이 저장소로 복사하지 않는다):
@@ -10,6 +11,7 @@
   DATA_DIR/evidence/ops_master_evidence.db    행동 근거 DB (sqlite, mode=ro)
   DATA_DIR/evidence/query_behavior.py         SYNONYM_MAP/tokenize 재사용(없으면 내장 최소 사전)
   <ingest 루트>/<최신 run>/*.sql              최신 ingest export (note_day 등)
+  <ingest 루트>/../state/child-state.json      밤에 만든 상태 정리 표(--state-file·YJ_STATE_FILE 로 바꿈)
 캐시: <cache-dir>/child-<runId>.json (export run id 가 바뀔 때만 다시 만든다).
 """
 
@@ -29,6 +31,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import child_state
 import context_search as cs
 
 sys.dont_write_bytecode = True  # DATA_DIR 에 __pycache__ 를 만들지 않는다
@@ -560,6 +563,25 @@ def milestone_lines(data_dir: Path, age: int | None, topics: list[str]) -> tuple
     return month, out
 
 
+def milestone_texts(data_dir: Path, refs: list[str]) -> dict[str, str]:
+    """이정표 ref → 이정표 글. 근거 DB 이정표 표의 `milestone_ko`, 그 칸이 없으면 지식 보기의 글."""
+    db = data_dir / "evidence" / "ops_master_evidence.db"
+    if not refs or not db.exists():
+        return {}
+    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        marks = ",".join("?" for _ in refs)
+        sql = f"SELECT item_id, say FROM v_knowledge WHERE item_id IN ({marks})"
+        out = {str(i): str(s or "") for i, s in _rows(conn, sql, tuple(refs))}
+        for ref in refs:
+            ko = _table(conn, "milestones", "evidence_id", ref).get("milestone_ko")
+            if ko:
+                out[ref] = str(ko)
+    finally:
+        conn.close()
+    return {ref: clip(text, 120) for ref, text in out.items() if text.strip()}
+
+
 def search_guide(data_dir: Path, kws: list[str], limit: int = GUIDE_SECTIONS) -> list[tuple[str, str]]:
     root = data_dir / "guide"
     if not root.is_dir() or not kws:
@@ -591,6 +613,8 @@ def build_pack(
     birth: date | None = None,
     expansion: dict | None = None,
     gestation_weeks: int | None = None,
+    state_file: Path | None = None,
+    family_logs: list | None = None,
 ) -> dict:
     t0 = time.perf_counter()
     timing: dict[str, int] = {}
@@ -640,6 +664,25 @@ def build_pack(
         have = {r for r, _ in guide}
         guide.extend(x for x in search_guide(data_dir, all_kws) if x[0] not in have)
     timing["searchMs"] = round((time.perf_counter() - t2) * 1000)
+
+    day = today or date.today()
+    ms_refs = [r for r, _t in ms_items if r]
+    state, state_note = child_state.load_state(
+        state_file or ingest_root.parent / "state" / "child-state.json", day
+    )
+    care, care_now = child_state.care_for(topics, question, bool(ms_refs), age)
+    state_text, state_refs, state_items = child_state.render(
+        state or [],
+        child_state.family_rows(family_logs, day),
+        ms_refs if state else [],
+        milestone_texts(data_dir, ms_refs),
+        topics,
+        question,
+        care,
+        est_tokens,
+    )
+    # 상담 안내가 나가는 답에는 집에 되묻지 않는다
+    ask = None if care else child_state.home_ask(state_items, topics, question, exp.get("asks"))
     dinner = cs.dinner_log_fact(guide)
 
     refs: list[str] = list(summary.get("refs", []))
@@ -704,6 +747,7 @@ def build_pack(
                 a_text,
                 sev_text,
                 fact_text,
+                state_text,
                 render(search_part),
                 render(ev_part),
                 render(ms_part),
@@ -723,11 +767,13 @@ def build_pack(
         refs.extend(r for r, _t in sec if r)
     if dinner:
         refs.append(dinner[0])
+    refs.extend(state_refs)  # A-4 에 남은 이정표 ref 는 근거 줄이 빠져도 인용할 수 있어야 한다
     parts = [
         head,
         a_text,
         *([sev_text] if sev_text else []),
         *([fact_text] if fact_text else []),
+        *([state_text] if state_text else []),
         render(search_part),
     ]
     if any(r for r, _t in ev_part):
@@ -748,6 +794,9 @@ def build_pack(
         "cacheHit": hit,
         "timingMs": timing,
         "topics": topics,
+        **({"homeAsk": ask} if ask else {}),
+        **({"care": care, "careNow": care_now} if care else {}),
+        **({"stateNote": state_note} if state_note else {}),
         "search": {
             "total": search["total"],
             "shown": len(search_part) - 2,
@@ -971,6 +1020,9 @@ def main(argv: list[str] | None = None) -> int:
         "--ingest-root", default=os.environ.get("YJ_INGEST_ROOT") or str(Path(local) / "yj-notes" / "ingest")
     )
     ap.add_argument("--cache-dir", default=str(Path.home() / ".yj-ask" / "cache"))
+    # 상태 정리 표(선택). 없으면 --ingest-root 의 형제 폴더 state/child-state.json.
+    # ingest 폴더를 옮기면 밤 수집이 쓰는 자리와 어긋나므로 함께 적는다.
+    ap.add_argument("--state-file", default=os.environ.get("YJ_STATE_FILE", ""))
     ap.add_argument("--max-tokens", type=int, default=MAX_TOKENS)
     # 생년월일(YYYY-MM-DD, 선택): 있으면 월령을 이것으로 계산한다. 없으면 가장 최근 알림장 월령에서 계산한다.
     ap.add_argument("--birth-date", default=os.environ.get("YJ_CHILD_BIRTH_DATE", ""))
@@ -1015,6 +1067,8 @@ def main(argv: list[str] | None = None) -> int:
             parse_date(args.birth_date),
             req.get("expansion") if isinstance(req.get("expansion"), dict) else None,
             parse_weeks(args.gestation_weeks),
+            Path(args.state_file) if args.state_file else None,
+            req.get("familyLogs") if isinstance(req.get("familyLogs"), list) else None,
         )
     except LookupError:
         print(json.dumps({"error": "no_export"}))
