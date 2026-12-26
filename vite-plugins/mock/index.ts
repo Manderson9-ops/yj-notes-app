@@ -7,6 +7,7 @@ import { logsModule, logTypesModule } from "./logs.ts";
 import { askModule } from "./ask.ts";
 import { feedbackMock } from "./feedback.ts";
 import { evidenceFoundMock, researchMock } from "./research.ts";
+import { homeTodayMock, milestonesMock } from "./milestones.ts";
 
 /**
  * FAKE API modules for `npm run dev:mock` (local UI work and e2e only, never in a build).
@@ -40,4 +41,6 @@ export const MOCK_MODULES: MockModule[] = [
   feedbackMock,
   researchMock,
   evidenceFoundMock,
+  milestonesMock,
+  homeTodayMock,
 ];

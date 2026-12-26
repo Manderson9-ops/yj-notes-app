@@ -11,6 +11,7 @@ import { fileRoutes } from "./routes/files";
 import { growthRoutes } from "./routes/growth";
 import { reportRoutes } from "./routes/reports";
 import { logRoutes } from "./routes/logs";
+import { milestoneRoutes } from "./routes/milestones";
 import { sessionRoutes } from "./routes/session";
 import { askRoutes } from "./routes/ask";
 import { askTurnRoutes } from "./routes/ask-turn";
@@ -45,6 +46,7 @@ export function createApp(deps: Deps = defaultDeps): Hono<AppEnv> {
   app.route("/", growthRoutes);
   app.route("/", fileRoutes);
   app.route("/", logRoutes);
+  app.route("/", milestoneRoutes);
   app.route("/", askRoutes);
   app.route("/", askTurnRoutes);
   app.route("/", feedbackRoutes);

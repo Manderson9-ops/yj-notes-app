@@ -1,7 +1,8 @@
 import type { MockModule } from "./index.ts";
 import { buildHit } from "../../src/lib/noteHit.ts";
-import type { NoteDay, NoteListItem } from "../../src/lib/notesSchemas.ts";
-import { MOCK_CLASS, MOCK_DAYS, commentCount, firstLineOf } from "./notesData.ts";
+import type { NoteListItem } from "../../src/lib/notesSchemas.ts";
+import { candidatesOfDay, handleReaction, msStoreOf, reactionsOfDay } from "./milestones.ts";
+import { MOCK_CLASS, MOCK_DAYS, commentCount, firstLineOf, type MockDay } from "./notesData.ts";
 
 /**
  * FAKE /api/notes (합성 자료). 서버 라우트와 같은 응답 형태·같은 발췌 함수를 쓴다.
@@ -10,7 +11,7 @@ import { MOCK_CLASS, MOCK_DAYS, commentCount, firstLineOf } from "./notesData.ts
 const DESC = [...MOCK_DAYS].reverse();
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function search(day: NoteDay, q: string): NoteListItem["hit"] | null {
+function search(day: MockDay, q: string): NoteListItem["hit"] | null {
   for (const r of day.items) {
     const h = buildHit(r.body, q, "body");
     if (h) return h;
@@ -26,9 +27,11 @@ function search(day: NoteDay, q: string): NoteListItem["hit"] | null {
 
 export const notesMock: MockModule = {
   prefix: "/api/notes",
-  handle(_req, _res, { subPath, query, send }) {
+  async handle(req, _res, ctx) {
+    const { subPath, query, send } = ctx;
     if (subPath !== "") {
-      const date = subPath.slice(1);
+      const reaction = subPath.endsWith("/reaction");
+      const date = subPath.slice(1).replace(/\/reaction$/, "");
       if (!DATE_RE.test(date)) {
         send(400, { error: "bad_request", message: "날짜 형식이 올바르지 않아요." });
         return;
@@ -39,11 +42,22 @@ export const notesMock: MockModule = {
         send(404, { error: "not_found", message: "그날 알림장이 없어요." });
         return;
       }
-      send(200, {
-        ...day,
-        prev: MOCK_DAYS[i - 1]?.date ?? null,
-        next: MOCK_DAYS[i + 1]?.date ?? null,
-      });
+      if (reaction) {
+        await handleReaction(req, date, ctx);
+        return;
+      }
+      const { store, setCookie } = msStoreOf(req);
+      send(
+        200,
+        {
+          ...day,
+          prev: MOCK_DAYS[i - 1]?.date ?? null,
+          next: MOCK_DAYS[i + 1]?.date ?? null,
+          milestones: candidatesOfDay(date),
+          reactions: reactionsOfDay(store, date),
+        },
+        setCookie ? { "Set-Cookie": setCookie } : undefined,
+      );
       return;
     }
 

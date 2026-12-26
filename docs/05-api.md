@@ -52,6 +52,23 @@
 - 상세 `prev`(더 오래된 날)·`next`(더 최근 날)는 `note_day` 기준, 없으면 `null`. `ageMonths` 는 `note_day.age_months`(생일 설정 불필요, 마이그레이션 없음).
 - 초안과 다른 점: `sourceUrls` 는 저장된 값이 없어 뺐다. `direction`·`weather`·댓글 `who`(parent/teacher)를 응답에 포함. 잘못된 쿼리·날짜는 `400 bad_request`, 없는 날은 `404 not_found`.
 
+## 발달 이정표·가족 반응 (T-U1, `06` §2-6, 표 `03` §2-fam)
+
+모두 세션이 필요하다. 정본: `server/routes/milestones.ts`·`server/routes/notes.ts`·`server/lib/family.ts`, 화면 스키마 `src/lib/milestoneSchemas.ts`·`src/lib/notesSchemas.ts`.
+
+| 메서드 | 경로 | 내용 |
+|---|---|---|
+| GET | `/milestones` | `{ageMonths\|null, noteDate\|null, items:[{id, domain, ageMonth, text, source:{name,url\|null}, check:{answer,recorder,updatedAt}\|null, candidates:[날짜]}]}`. `ageMonths` 는 가장 최근 `note_day.age_months`, `noteDate` 는 그 날짜. `candidates` 는 알림장 관찰 날짜(최근 3개, `confidence='HIGH'`·`subject_near=1`, `note_day` 에 있는 날짜만) |
+| PUT | `/milestones/:id` | `{answer:"seen"\|"not_yet"\|"unsure"\|null, recorder}` → `{check}`. `null` 은 지움. 없는 번호 `404`, 잘못된 값 `422` |
+| GET | `/home/today` | `{milestone, answeredToday, onThisDay:{date,label,firstLine}\|null}` |
+| PUT | `/notes/:date/reaction` | `{recorder, note\|null}` → 저장한 반응. 앞뒤 공백을 자르고 빈 글은 `null`, 200자 넘으면 `422`, 없는 날 `404` |
+| DELETE | `/notes/:date/reaction?recorder=` | `204` |
+
+- `GET /notes/:date` 에 `milestones:[{id,text,ageMonth}]`(그 날 후보, 최대 5)와 `reactions:[{recorder,note,updatedAt}]` 가 더해진다. 화면 스키마는 없으면 빈 배열로 읽는다.
+- **오늘 하나**: 한국 날짜 기준. ① 지금 목록(월령 이하에서 가장 큰 목록 월령)의 답 없는 항목 ② 다음 목록의 답 없는 항목 ③ 두 목록의 「잘 모르겠어요」 가운데 비어 있지 않은 첫 묶음에서 날짜로 정한 번호 하나(같은 날 고정). 항목이 하나뿐인 월령은 목록으로 세지 않는다. 오늘 답한 것이 있으면 `answeredToday=true`, `milestone=null`. 월령을 모르면 `null`.
+- **작년 오늘**: 1·2·3년 전 같은 날, 없으면 6개월 전 가운데 알림장이 있는 첫 날짜. 그 달에 없는 날(2월 29일·31일)은 건너뛴다.
+- 출처 주소는 `shared/milestone-source.ts` 가 목록 월령으로 정한다.
+
 ## 보고서·문서 (F1)
 
 | GET | `/reports` | `{items:[{slug, title, kind, group, generatedAt, sourceCommit, verifyOk}]}` 최신순. `group` = `report`/`guide`/`wiki`(slug 첫 마디 규칙, docs/03). 본문 없음 |

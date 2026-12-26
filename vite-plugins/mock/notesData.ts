@@ -36,7 +36,10 @@ function ageMonths(date: string): number {
   return (y - 2020) * 12 + (m - 1) - (d < 15 ? 1 : 0);
 }
 
-function build(i: number): NoteDay {
+/** 이정표 후보·가족 반응은 mock 모듈(milestones.ts)이 붙인다. */
+export type MockDay = Omit<NoteDay, "milestones" | "reactions">;
+
+function build(i: number): MockDay {
   const date = dateOf(i);
   const pick = (k: number): string => PIECES[(i * 5 + k) % PIECES.length] ?? "";
   let body = `${pick(0)} ${pick(1)}\n${pick(2)} ${pick(3)}`;
@@ -113,8 +116,8 @@ function build(i: number): NoteDay {
 }
 
 /** 날짜 오름차순 전체 자료 */
-export const MOCK_DAYS: NoteDay[] = Array.from({ length: DAYS }, (_, i) => build(i));
+export const MOCK_DAYS: MockDay[] = Array.from({ length: DAYS }, (_, i) => build(i));
 
-export const firstLineOf = (d: NoteDay): string => previewOfDay(d.items);
-export const commentCount = (d: NoteDay): number =>
+export const firstLineOf = (d: MockDay): string => previewOfDay(d.items);
+export const commentCount = (d: MockDay): number =>
   d.items.reduce((n, r) => n + r.comments.length, 0);

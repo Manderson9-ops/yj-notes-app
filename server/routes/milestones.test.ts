@@ -1,0 +1,291 @@
+// T-U1: 이정표 답, 「오늘 하나」, 「작년 오늘」, 알림장 반응. 합성 자료만.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { milestoneSource } from "../../shared/milestone-source";
+import type { HomeToday, Milestones } from "../../src/lib/milestoneSchemas";
+import type { NoteDay } from "../../src/lib/notesSchemas";
+import { onThisDayCandidates } from "../lib/family";
+import { ORIGIN, TEST_PIN, cookieFrom, createHarness, type Harness } from "../test-utils/harness";
+
+let h: Harness;
+let cookie: string;
+
+function call(method: string, path: string, json?: unknown): Promise<Response> {
+  const headers: Record<string, string> = { Cookie: cookie };
+  const init: RequestInit = { method, headers };
+  if (method !== "GET") {
+    headers.Origin = ORIGIN;
+    headers["Content-Type"] = "application/json";
+  }
+  if (json !== undefined) init.body = JSON.stringify(json);
+  return h.handle(new Request(ORIGIN + path, init));
+}
+
+const run = (sql: string, ...args: (string | number | null)[]) =>
+  h.fake.sqlite.prepare(sql).run(...args);
+const rows = (sql: string) => h.fake.sqlite.prepare(sql).all() as Record<string, unknown>[];
+
+function milestone(id: string, age: number, source = "SYN", domain = "언어") {
+  run(
+    "INSERT INTO milestone (evidence_id, domain_ko, age_month, milestone_ko, source_id) VALUES (?, ?, ?, ?, ?)",
+    id,
+    domain,
+    age,
+    `합성 이정표 ${id}`,
+    source,
+  );
+}
+function note(date: string, age: number, body = "블록을 쌓았어요.") {
+  run(
+    "INSERT INTO note_day (date, class_name, age_months, n_reports, n_images, n_comments, first_line) VALUES (?, '합성반', ?, 1, 0, 0, ?)",
+    date,
+    age,
+    body,
+  );
+  run(
+    "INSERT INTO note_item (report_id, date, author_role, direction, posted_at, body) VALUES (?, ?, '교사', 'to_home', ?, ?)",
+    Number(date.replaceAll("-", "")),
+    date,
+    `${date} 16:00`,
+    body,
+  );
+}
+let obsId = 0;
+function observe(evidenceId: string, date: string, confidence = "HIGH", near = 1) {
+  run(
+    "INSERT INTO observation (id, evidence_id, date, age_months, section, confidence, subject_near, snippet) VALUES (?, ?, ?, 20, 's', ?, ?, 'x')",
+    ++obsId,
+    evidenceId,
+    date,
+    confidence,
+    near,
+  );
+}
+
+const list = async () => (await call("GET", "/api/milestones")).json<Milestones>();
+const today = async () => (await call("GET", "/api/home/today")).json<HomeToday>();
+const put = (id: string, answer: unknown, recorder: unknown = "엄마") =>
+  call("PUT", `/api/milestones/${id}`, { answer, recorder });
+
+/** 한국 시각으로 시계를 옮기고 다시 로그인한다(세션 만료를 피한다). */
+async function at(kst: string) {
+  h.clock.t = Date.parse(`${kst}+09:00`);
+  cookie = cookieFrom(await h.login(TEST_PIN));
+}
+
+beforeEach(async () => {
+  h = await createHarness();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await at("2030-03-10T12:00:00");
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("GET /api/milestones", () => {
+  it("월령·날짜는 가장 최근 알림장, 후보는 HIGH·가까운 주어·알림장이 있는 날짜만 최근 3개", async () => {
+    note("2030-03-01", 30);
+    note("2030-03-09", 31);
+    for (const d of ["2030-03-02", "2030-03-03", "2030-03-04", "2030-03-05"]) note(d, 30);
+    milestone("A", 30, "CDC");
+    for (const d of ["2030-03-02", "2030-03-03", "2030-03-04", "2030-03-05"]) observe("A", d);
+    observe("A", "2030-03-05"); // 같은 날 두 번
+    observe("A", "2030-03-01", "MED");
+    observe("A", "2030-03-09", "HIGH", 0);
+    observe("A", "2030-02-01"); // 알림장이 없는 날
+    const body = await list();
+    expect(body.ageMonths).toBe(31);
+    expect(body.noteDate).toBe("2030-03-09");
+    expect(body.items[0]).toMatchObject({
+      id: "A",
+      ageMonth: 30,
+      check: null,
+      candidates: ["2030-03-05", "2030-03-04", "2030-03-03"],
+      source: {
+        name: "미국 질병통제예방센터(CDC)",
+        url: "https://www.cdc.gov/act-early/milestones/30-months.html",
+      },
+    });
+  });
+
+  it("자료가 없으면 빈 목록과 null", async () => {
+    expect(await list()).toEqual({ ageMonths: null, noteDate: null, items: [] });
+  });
+
+  it("출처: WHO·모르는 번호", () => {
+    expect(milestoneSource("WHO", 9).name).toBe("세계보건기구(WHO)");
+    expect(milestoneSource("SYN", 9)).toEqual({ name: "SYN", url: null });
+    expect(milestoneSource("CDC", 7).url).toBeNull();
+    expect(milestoneSource("CDC", 12).url).toContain("/1-year.html");
+  });
+});
+
+describe("PUT /api/milestones/:id", () => {
+  beforeEach(() => {
+    milestone("A", 24);
+  });
+
+  it("저장·바꾸기·지우기, 두 기기가 같은 값을 보내도 한 행", async () => {
+    let res = await put("A", "seen");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ check: { answer: "seen", recorder: "엄마" } });
+    await put("A", "seen", "아빠");
+    await put("A", "seen", "아빠");
+    expect(rows("SELECT answer, recorder FROM milestone_check")).toEqual([
+      { answer: "seen", recorder: "아빠" },
+    ]);
+    await put("A", "not_yet", "할머니");
+    expect((await list()).items[0]?.check).toMatchObject({
+      answer: "not_yet",
+      recorder: "할머니",
+    });
+    res = await put("A", null);
+    expect(await res.json()).toEqual({ check: null });
+    expect(rows("SELECT * FROM milestone_check")).toEqual([]);
+  });
+
+  it("없는 번호는 404, 잘못된 값은 422", async () => {
+    expect((await put("NOPE", "seen")).status).toBe(404);
+    expect((await put("A", "yes")).status).toBe(422);
+    expect((await put("A", "seen", "이웃")).status).toBe(422);
+    expect((await call("PUT", "/api/milestones/A", { recorder: "엄마" })).status).toBe(422);
+    expect(rows("SELECT * FROM milestone_check")).toEqual([]);
+  });
+
+  it("적재를 다시 돌려도(milestone·note_day 를 지웠다 넣어도) 답과 반응이 남는다", async () => {
+    note("2030-03-01", 24);
+    await put("A", "seen");
+    await call("PUT", "/api/notes/2030-03-01/reaction", { recorder: "엄마", note: null });
+    for (const t of ["observation", "milestone", "note_item", "note_day"]) run(`DELETE FROM ${t}`);
+    expect((await list()).items).toEqual([]);
+    milestone("A", 24);
+    note("2030-03-01", 24);
+    expect((await list()).items[0]?.check?.answer).toBe("seen");
+    expect(rows("SELECT recorder FROM note_reaction")).toEqual([{ recorder: "엄마" }]);
+    const sqlgen = readFileSync(
+      resolve(import.meta.dirname, "../../tools/ingest/sqlgen.py"),
+      "utf8",
+    );
+    expect(sqlgen).not.toMatch(/milestone_check|note_reaction/);
+  });
+});
+
+describe("GET /api/home/today", () => {
+  beforeEach(() => {
+    note("2030-03-01", 25);
+    milestone("C1", 24);
+    milestone("C2", 24);
+    milestone("N1", 30);
+    milestone("N2", 30);
+    milestone("W1", 25, "WHO"); // 1개뿐인 월령은 목록이 아니다
+  });
+
+  it("지금 목록 → 다음 목록 → 「잘 모르겠어요」 순서, 같은 날은 같은 것", async () => {
+    const first = (await today()).milestone?.id;
+    expect(["C1", "C2"]).toContain(first);
+    await at("2030-03-10T23:59:00");
+    expect((await today()).milestone?.id).toBe(first);
+
+    await put("C1", "unsure");
+    await put("C2", "seen");
+    await at("2030-03-11T08:00:00");
+    expect(["N1", "N2"]).toContain((await today()).milestone?.id);
+
+    await put("N1", "seen");
+    await put("N2", "not_yet");
+    await at("2030-03-12T08:00:00");
+    expect((await today()).milestone?.id).toBe("C1");
+
+    await put("C1", "seen");
+    await at("2030-03-13T08:00:00");
+    expect(await today()).toMatchObject({ milestone: null, answeredToday: false });
+  });
+
+  it("오늘 답한 것이 있으면 answeredToday — 경계는 한국 날짜(UTC 15시)", async () => {
+    await at("2030-03-10T23:59:00"); // UTC 14:59
+    await put("C1", "seen");
+    expect(await today()).toMatchObject({ milestone: null, answeredToday: true });
+    await at("2030-03-11T00:00:00"); // UTC 15:00
+    const next = await today();
+    expect(next.answeredToday).toBe(false);
+    expect(next.milestone?.id).toBe("C2");
+  });
+
+  it("월령을 모르면 null", async () => {
+    run("DELETE FROM note_item");
+    run("DELETE FROM note_day");
+    expect(await today()).toEqual({ milestone: null, answeredToday: false, onThisDay: null });
+  });
+
+  it("작년 오늘: 1·2·3년 전, 없으면 6개월 전, 알림장이 있는 첫 날짜 하나", async () => {
+    note("2029-09-10", 19, "반년 전 글이에요.");
+    expect((await today()).onThisDay).toEqual({
+      date: "2029-09-10",
+      label: "6개월 전 오늘",
+      firstLine: "반년 전 글이에요.",
+    });
+    note("2028-03-10", 1, "두 해 전 글이에요.");
+    expect((await today()).onThisDay).toMatchObject({ date: "2028-03-10", label: "2년 전 오늘" });
+    note("2029-03-10", 13, "한 해 전 글이에요.");
+    expect((await today()).onThisDay).toMatchObject({ date: "2029-03-10", label: "1년 전 오늘" });
+  });
+
+  it("2월 29일·31일은 없는 날짜를 건너뛴다", () => {
+    expect(onThisDayCandidates("2028-02-29")).toEqual([
+      { date: "2027-08-29", label: "6개월 전 오늘" },
+    ]);
+    expect(onThisDayCandidates("2030-03-31").map((c) => c.date)).toEqual([
+      "2029-03-31",
+      "2028-03-31",
+      "2027-03-31",
+    ]);
+  });
+});
+
+describe("알림장 후보와 가족 반응", () => {
+  const day = async () => (await call("GET", "/api/notes/2030-03-01")).json<NoteDay>();
+  const react = (body: unknown, date = "2030-03-01") =>
+    call("PUT", `/api/notes/${date}/reaction`, body);
+
+  beforeEach(() => {
+    note("2030-03-01", 24);
+  });
+
+  it("그날 후보는 최대 5개, 조건에 안 맞는 관측은 뺀다", async () => {
+    for (let i = 1; i <= 7; i++) {
+      milestone(`M${String(i)}`, 24);
+      observe(`M${String(i)}`, "2030-03-01", i === 1 ? "MED" : "HIGH");
+    }
+    const body = await day();
+    expect(body.milestones.map((m) => m.id)).toEqual(["M2", "M3", "M4", "M5", "M6"]);
+    expect(body.milestones[0]).toEqual({ id: "M2", text: "합성 이정표 M2", ageMonth: 24 });
+    expect(body.reactions).toEqual([]);
+  });
+
+  it("저장(앞뒤 공백 자르기, 빈 글은 null)·한 사람당 하나·취소", async () => {
+    expect((await react({ recorder: "엄마", note: "  잘 놀았네  " })).status).toBe(200);
+    await react({ recorder: "할머니", note: "   " });
+    h.clock.t += 1000;
+    await react({ recorder: "엄마", note: "다시 적음" });
+    expect((await day()).reactions.map((r) => [r.recorder, r.note])).toEqual([
+      ["할머니", null],
+      ["엄마", "다시 적음"],
+    ]);
+    const del = await call(
+      "DELETE",
+      `/api/notes/2030-03-01/reaction?recorder=${encodeURIComponent("엄마")}`,
+    );
+    expect(del.status).toBe(204);
+    expect((await day()).reactions.map((r) => r.recorder)).toEqual(["할머니"]);
+  });
+
+  it("없는 날 404, 200자 넘음·모르는 기록자 422", async () => {
+    expect((await react({ recorder: "엄마", note: null }, "2030-04-01")).status).toBe(404);
+    expect((await react({ recorder: "엄마", note: "가".repeat(200) })).status).toBe(200);
+    expect((await react({ recorder: "엄마", note: "😊".repeat(200) })).status).toBe(200);
+    expect((await react({ recorder: "엄마", note: "가".repeat(201) })).status).toBe(422);
+    expect((await react({ recorder: "이웃", note: null })).status).toBe(422);
+    expect((await call("DELETE", "/api/notes/2030-03-01/reaction")).status).toBe(422);
+  });
+});

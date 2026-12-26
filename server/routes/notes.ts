@@ -1,16 +1,22 @@
 // /api/notes (docs/05 알림장). 검색은 D1 LIKE(이스케이프)이고 FTS5 는 D-05 스파이크 뒤로 미룬다.
 // 인증은 functions/_middleware.ts 가 앞단에서 강제한다.
 import { Hono } from "hono";
+import { z } from "zod";
+import { RECORDERS } from "../../shared/recorders";
+import { CANDIDATE_WHERE } from "../lib/family";
 import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { buildHit } from "../../src/lib/noteHit";
 import { previewOfDay } from "../../src/lib/notePreview";
 import {
   DATE_RE,
+  REACTION_NOTE_MAX,
   notesQuerySchema,
   type NoteComment,
   type NoteDay,
   type NoteListItem,
+  type NoteMilestone,
+  type NoteReaction,
   type NoteReport,
 } from "../../src/lib/notesSchemas";
 
@@ -179,6 +185,22 @@ noteRoutes.get("/api/notes/:date", async (c) => {
     .bind(date)
     .first<{ d: string | null }>();
 
+  const milestones = await db
+    .prepare(
+      `SELECT DISTINCT m.evidence_id AS id, m.milestone_ko AS text, m.age_month AS ageMonth
+       FROM observation o JOIN milestone m ON m.evidence_id = o.evidence_id
+       WHERE o.date = ? AND ${CANDIDATE_WHERE} ORDER BY m.age_month, m.evidence_id LIMIT 5`,
+    )
+    .bind(date)
+    .all<NoteMilestone>();
+  const reactions = await db
+    .prepare(
+      `SELECT recorder, note, updated_at AS updatedAt FROM note_reaction
+       WHERE date = ? ORDER BY updated_at, recorder`,
+    )
+    .bind(date)
+    .all<NoteReaction>();
+
   const byReport = new Map<number, NoteComment[]>();
   for (const m of comments.results) {
     const list = byReport.get(m.report_id) ?? [];
@@ -201,6 +223,59 @@ noteRoutes.get("/api/notes/:date", async (c) => {
     items: reports,
     prev: prev?.d ?? null,
     next: next?.d ?? null,
+    milestones: milestones.results,
+    reactions: reactions.results,
   };
   return jsonResponse(200, body);
+});
+
+const recorderSchema = z.enum(RECORDERS);
+const ReactionBody = z.object({
+  recorder: recorderSchema,
+  note: z
+    .string()
+    .trim()
+    // 글자 수는 DB 의 length() 처럼 코드 포인트로 센다(이모지 1자).
+    .refine((s) => Array.from(s).length <= REACTION_NOTE_MAX)
+    .nullable(),
+});
+
+noteRoutes.put("/api/notes/:date/reaction", async (c) => {
+  const date = c.req.param("date");
+  if (!DATE_RE.test(date)) return errorResponse(400, "bad_request", "날짜 형식이 올바르지 않아요.");
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return errorResponse(400, "bad_request", "잘못된 요청이에요.");
+  }
+  const parsed = ReactionBody.safeParse(raw);
+  if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
+  const db = c.env.DB;
+  const day = await db.prepare("SELECT date FROM note_day WHERE date = ?").bind(date).first();
+  if (!day) return errorResponse(404, "not_found", "그날 알림장이 없어요.");
+  const reaction: NoteReaction = {
+    recorder: parsed.data.recorder,
+    note: parsed.data.note === "" ? null : parsed.data.note,
+    updatedAt: new Date(c.get("deps").now()).toISOString(),
+  };
+  await db
+    .prepare(
+      `INSERT INTO note_reaction (date, recorder, note, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (date, recorder) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
+    )
+    .bind(date, reaction.recorder, reaction.note, reaction.updatedAt)
+    .run();
+  return jsonResponse(200, reaction);
+});
+
+noteRoutes.delete("/api/notes/:date/reaction", async (c) => {
+  const date = c.req.param("date");
+  if (!DATE_RE.test(date)) return errorResponse(400, "bad_request", "날짜 형식이 올바르지 않아요.");
+  const recorder = recorderSchema.safeParse(c.req.query("recorder"));
+  if (!recorder.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
+  await c.env.DB.prepare("DELETE FROM note_reaction WHERE date = ? AND recorder = ?")
+    .bind(date, recorder.data)
+    .run();
+  return new Response(null, { status: 204 });
 });
