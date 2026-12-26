@@ -229,6 +229,30 @@ describe("부모 위기 턴이 있으면 첫 답의 찾기·고쳐 쓰기를 닫
     expect((await reviseClaim()).status).toBe(204);
   });
 
+  it("목록 알림은 질문이 늘어도 조회 수가 같다", async () => {
+    const later = async () => {
+      const id = await ask();
+      await answered(id);
+      await report(id, "found", { code: "later" });
+      return id;
+    };
+    const count = async () => {
+      const spy = vi.spyOn(h.env.DB, "prepare");
+      await sessionCall(h, cookie, "GET", "/api/ask");
+      const n = spy.mock.calls.length;
+      spy.mockRestore();
+      return n;
+    };
+    const first = await later();
+    const one = await count();
+    await later();
+    const third = await later();
+    expect(await count()).toBe(one);
+    rawTurn(third, CRISIS_TEXT);
+    expect(await listNote(third)).toBeUndefined();
+    expect(await listNote(first)).toBeDefined();
+  });
+
   it.each(["아이가 밥을 안 먹어요", "아빠한테 장난감으로 맞았어요", "아이가 죽고 싶다고 말해요"])(
     "위기가 아니거나 애매한 턴은 닫지 않는다: %s",
     async (text) => {

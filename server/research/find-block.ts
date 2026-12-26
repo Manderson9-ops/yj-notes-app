@@ -1,5 +1,5 @@
 // GET /api/ask/:id 의 `find` 와 목록의 알림 글(동시에 찾기, T-K4 · docs/05).
-import { crisisClosed } from "../ask/closed";
+import { crisisClosed, crisisClosedAmong } from "../ask/closed";
 import { FIND_COPY, foundTag, REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { researchEnabled, showUnconfirmed } from "./settings";
@@ -49,8 +49,11 @@ export async function laterFound(db: D1Database, now: number): Promise<Map<numbe
     )
     .bind(new Date(now - FIND_NOTE_MS).toISOString())
     .all<{ question_id: number; revise: string | null; revise_code: string | null }>();
-  const shown: typeof results = [];
-  for (const r of results) if (!(await crisisClosed(db, r.question_id))) shown.push(r);
+  const closed = await crisisClosedAmong(
+    db,
+    results.map((r) => r.question_id),
+  );
+  const shown = results.filter((r) => !closed.has(r.question_id));
   return new Map(
     shown
       .filter((r) => r.revise !== "kept" || r.revise_code === "closed")
