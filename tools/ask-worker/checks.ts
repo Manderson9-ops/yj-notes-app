@@ -54,6 +54,8 @@ export interface PackInfo {
   research?: string[] | undefined;
   /** research 가운데 관리자가 확인한 ref(나머지는 확인 전). */
   researchConfirmed?: string[] | undefined;
+  /** ref 마다의 출처 칸(T-K6). 모양은 attachSources 가 확인한다. */
+  sources?: Record<string, unknown> | undefined;
 }
 
 export const UNCHECKED_PREFIX = "확인 전 자료:";
@@ -195,8 +197,9 @@ export function familyStrings(a: Answer): string[] {
   return collectStrings({
     summary: a.summary,
     levelReason: a.levelReason,
+    oneLine: a.oneLine,
     fromRecords: a.fromRecords.map((r) => [r.what, r.link]),
-    tryNow: a.tryNow.map((t) => [t.action, t.say]),
+    tryNow: a.tryNow.map((t) => [t.action, t.say, t.why]),
     avoid: a.avoid,
     observe: a.observe,
     upIf: a.upIf,
@@ -354,6 +357,29 @@ export function checkRevised(next: Answer, base: Answer, refs: ReadonlySet<strin
   return issues;
 }
 
+/** 한 문장 답·까닭·그대로 옮긴 글(T-K6). 모두 SOFT. */
+function checkShort(
+  answer: Answer,
+  pack: string,
+  soft: (category: IssueCategory, text: string) => void,
+): void {
+  const one = answer.oneLine;
+  if (one === undefined) soft("template", "oneLine 에 질문에 답하는 한 문장(90자 안)을 써요");
+  else if (
+    /\d+\s*단계/.test(one) ||
+    one.split(/[.!?]+(?!\d)/).filter((s) => s.trim() !== "").length >= 2
+  )
+    soft("style", "oneLine 은 단계 번호 없이 한 문장으로만 써요");
+  if (answer.tryNow.some((t) => t.why === undefined))
+    soft("template", "tryNow 의 할 일마다 why(80자 안 한 줄)를 써요");
+  const packed = pack.replace(/\s+/g, "");
+  for (const r of answer.fromRecords) {
+    const quoted = [...r.what.matchAll(/「([^」]*)」/g)].map((m) => m[1] ?? "");
+    if (quoted.some((q) => q.length >= 8 && !packed.includes(q.replace(/\s+/g, ""))))
+      soft("factual", `fromRecords ${r.date}: 「」 안 글은 그날 글의 문장을 그대로 옮겨요`);
+  }
+}
+
 export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): CheckResult {
   const items: CheckIssue[] = [];
   const hard = (category: CheckCategory, text: string) =>
@@ -445,8 +471,8 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
       "가족 호칭은 아버님·어머님 대신 적힌 역할 그대로(엄마·아빠·할머니·할아버지)로 써요",
     );
   }
-  if ([answer.summary, answer.levelReason].some((s) => ILLNESS.test(s))) {
-    soft("style", "summary·levelReason 에 질환·병 같은 말을 쓰지 않아요(진단처럼 읽혀요)");
+  if ([answer.summary, answer.levelReason, answer.oneLine ?? ""].some((s) => ILLNESS.test(s))) {
+    soft("style", "summary·levelReason·oneLine 에 질환·병 같은 말을 쓰지 않아요(진단처럼 읽혀요)");
   }
   const asker = (info.askedBy ?? "").trim();
   if (
@@ -470,6 +496,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     soft(m.includes("연락할 곳") ? "safety" : "template", m);
   }
   for (const m of checkSpecialist(answer.level, answer.upIf)) soft("safety", m);
+  checkShort(answer, info.pack, soft);
 
   checkRefs(answer, refs, hard);
   const dates = packDates(info.pack);

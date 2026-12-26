@@ -72,15 +72,15 @@ describe("checkAnswer", () => {
   it("basis 는 묶음 ref 이거나 정확히 「일반 권고」", () => {
     const ok = goodAnswer({
       tryNow: [
-        { action: "가", basis: "note:2020-03-02" },
-        { action: "나", basis: "일반 권고" },
+        { action: "가", why: "합성 까닭", basis: "note:2020-03-02" },
+        { action: "나", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     expect(checkAnswer(ok, PACK, false).ok).toBe(true);
     const near = goodAnswer({
       tryNow: [
-        { action: "가", basis: "일반권고" },
-        { action: "나", basis: "일반 권고" },
+        { action: "가", why: "합성 까닭", basis: "일반권고" },
+        { action: "나", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     expect(checkAnswer(near, PACK, false).ok).toBe(false);
@@ -111,9 +111,9 @@ describe("단계별 틀 검사(코드가 정확한 문장으로 알린다)", () 
     const three = goodAnswer({
       level: 4,
       tryNow: [
-        { action: "가", basis: "일반 권고" },
-        { action: "나", basis: "일반 권고" },
-        { action: "다", basis: "일반 권고" },
+        { action: "가", why: "합성 까닭", basis: "일반 권고" },
+        { action: "나", why: "합성 까닭", basis: "일반 권고" },
+        { action: "다", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     const r = checkAnswer(three, PACK, false);

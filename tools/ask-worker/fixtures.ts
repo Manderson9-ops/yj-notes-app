@@ -25,6 +25,7 @@ export function goodAnswer(over: Partial<Answer> = {}): Answer {
     levelTitle: levelTitle(level),
     levelReason: "30개월이고 알림장 기록에서 며칠째 반복되지만 다른 활동에는 지장이 없어요.",
     summary: "테스트아이가 점심을 반만 먹는 일이 며칠째 이어져요.",
+    oneLine: "점심을 덜 먹는 날이 이어져서, 이번 주는 식사 시간을 정해 보면 돼요.",
     fromRecords: [
       {
         date: "2020-03-02",
@@ -37,9 +38,18 @@ export function goodAnswer(over: Partial<Answer> = {}): Answer {
       { ref: "SYN-IV-01", point: "식사 시간을 일정하게 하면 도움이 돼요", grade: "MODERATE" },
     ],
     tryNow: [
-      { action: "식사 시간을 정해 두어요", say: "밥 먹고 놀자", basis: "SYN-IV-01" },
-      { action: "간식 간격을 넉넉히 두어요", basis: "일반 권고" },
-      { action: "식탁에서 영상은 끄고 함께 앉아요", basis: "일반 권고" },
+      {
+        action: "식사 시간을 정해 두어요",
+        say: "밥 먹고 놀자",
+        why: "때를 알면 덜 버텨요",
+        basis: "SYN-IV-01",
+      },
+      { action: "간식 간격을 넉넉히 두어요", why: "배가 고파야 잘 먹어요", basis: "일반 권고" },
+      {
+        action: "식탁에서 영상은 끄고 함께 앉아요",
+        why: "먹는 데 마음이 가요",
+        basis: "일반 권고",
+      },
     ].slice(0, Math.min(2, t?.tryNow[1] ?? 2)),
     avoid: ["억지로 먹이지 않아요"],
     observe: {

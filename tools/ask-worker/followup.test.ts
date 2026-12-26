@@ -376,8 +376,8 @@ describe("카드 파이프라인(대화 맥락 포함)", () => {
   it("reask 턴: 다시 답변 구역과 이전 대화가 함께 간다", async () => {
     const changed = goodAnswer({
       tryNow: [
-        { action: "아이와 함께 반찬을 골라요", basis: "일반 권고" },
-        { action: "작은 그릇에 조금씩 담아요", basis: "일반 권고" },
+        { action: "아이와 함께 반찬을 골라요", why: "합성 까닭", basis: "일반 권고" },
+        { action: "작은 그릇에 조금씩 담아요", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     const { deps, reqs } = setup([changed, review()]);

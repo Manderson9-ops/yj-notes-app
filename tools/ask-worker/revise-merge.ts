@@ -153,7 +153,6 @@ export function mergeRevision(
   const label = next.level > base.level ? LEVEL_TEMPLATES[next.level]?.howLongLabel : undefined;
   if (label && next.observe) next.observe = { ...next.observe, howLong: label };
   if (draft.downIf && ok("downIf", draft.downIf.uses)) next.downIf = draft.downIf.items.slice(0, 3);
-  if (draft.forAsker && ok("forAsker", draft.forAsker.uses)) next.forAsker = draft.forAsker.text;
   if (draft.limits && ok("limits", draft.limits.uses)) next.limits = draft.limits.text;
   return next;
 }

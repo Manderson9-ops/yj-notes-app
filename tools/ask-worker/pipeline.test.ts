@@ -349,6 +349,25 @@ describe("교정 라운드: 파이프라인", () => {
   });
 });
 
+describe("답의 출처(T-K6)", () => {
+  const source = (ref: string) => ({
+    ref,
+    mode: "cite",
+    status: "sealed",
+    org: "합성 기관",
+    title: "합성 제목",
+  });
+  const sources = { "SYN-IV-01": source("SYN-IV-01"), "SYN-IV-09": source("SYN-IV-09") };
+
+  it("A7·A14: 쓰인 ref 의 출처만 붙이고, 검토 입력에는 출처가 없다", async () => {
+    const { deps, reqs } = setup([goodAnswer(), review()]);
+    deps.buildPack = () => Promise.resolve({ ...PACK, sources });
+    const r = await answerQuestion(deps, q);
+    expect(r.answer.sources?.map((s) => s.ref)).toEqual(["SYN-IV-01"]);
+    expect(reqs[1]?.prompt).not.toContain("합성 제목");
+  });
+});
+
 describe("가족 의견·다시 답변 (T-Q3)", () => {
   const famItem = hist({
     id: 12,
@@ -385,8 +404,8 @@ describe("가족 의견·다시 답변 (T-Q3)", () => {
   it("관련 가족 결과가 있으면 묶음에 구역이 붙고, FAMILY-Q basis 를 쓸 수 있다", async () => {
     const answer = goodAnswer({
       tryNow: [
-        { action: "간식 간격을 넉넉히 두어요", basis: "FAMILY-Q12" },
-        { action: "식탁에서 영상은 끄고 함께 앉아요", basis: "일반 권고" },
+        { action: "간식 간격을 넉넉히 두어요", why: "합성 까닭", basis: "FAMILY-Q12" },
+        { action: "식탁에서 영상은 끄고 함께 앉아요", why: "합성 까닭", basis: "일반 권고" },
       ],
     });
     const { deps, reqs } = setup([answer, review()]);

@@ -32,7 +32,6 @@ const draftShape = z.object({
     .object({ items: z.array(z.string().min(1)).min(1), uses })
     .nullable()
     .default(null),
-  forAsker: linked,
   limits: linked,
 });
 
@@ -83,7 +82,6 @@ export const DRAFT_JSON_SCHEMA = JSON.stringify(
     levelReason: link,
     observe: orNull(obj({ what: str, howLong: str, how: str, uses: strings })),
     downIf: orNull(obj({ items: strings, uses: strings })),
-    forAsker: link,
     limits: link,
   }),
 );

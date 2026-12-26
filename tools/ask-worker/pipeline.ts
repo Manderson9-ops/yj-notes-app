@@ -28,6 +28,7 @@ import {
 import type { HistoryItem } from "../../shared/ask-schema.ts";
 import type { Expansion, ExpandResult } from "./expand.ts";
 import type { ResearchSection } from "./research-store.ts";
+import { attachSources } from "./sources.ts";
 import { evidenceRows } from "./research-text.ts";
 import {
   CRISIS_MODEL,
@@ -70,6 +71,7 @@ export function addResearch(
       refs: [...info.refs, ...found.refs],
       research: found.refs,
       researchConfirmed: found.confirmedRefs,
+      sources: { ...info.sources, ...found.sources },
     },
   };
 }
@@ -173,9 +175,11 @@ export function reviewRequest(
   answer: Answer,
   previous: ReviewIssue[] | null,
 ): ClaudeRequest {
+  // 코드가 채운 칸은 검토하지 않는다(저장한 최종 답을 다시 채점할 때도 같은 입력)
+  const written = { ...answer, sources: undefined, homeAsk: undefined };
   return {
     ...(o.reviewModel ? { model: o.reviewModel } : {}),
-    prompt: reviewPrompt(pack, pq, JSON.stringify(answer), previous),
+    prompt: reviewPrompt(pack, pq, JSON.stringify(written), previous),
     systemPromptFile: o.reviewPromptFile,
     schemaJson: REVIEW_SCHEMA_JSON,
   };
@@ -441,7 +445,10 @@ export async function answerQuestion(
     timings.total = Math.round(now() - t0);
     return {
       level: c.answer.level,
-      answer: plan.attach.length > 0 ? { ...c.answer, crisis: plan.attach } : c.answer,
+      answer: attachSources(
+        plan.attach.length > 0 ? { ...c.answer, crisis: plan.attach } : c.answer,
+        info.sources,
+      ),
       reviewScore: Math.round(c.score * 10) / 10,
       deductions: deductionsByCategory(c.issues),
       issues: c.issues,

@@ -1008,3 +1008,152 @@ def test_knowledge_read_failure_is_not_zero_rows(tmp_path: Path):
     db.parent.mkdir()
     db.write_bytes(b"synthetic not a database " * 40)
     assert _knowledge_out(tmp_path)["error"] == "read_failed"
+
+
+# ───────────────────────── 근거의 출처(T-K6 A5) ─────────────────────────
+
+GRADE_COLUMNS = ("use_class", "license_text", "license_checked_at", "fetched_at", "authors", "year")
+
+
+def source_db(env: dict[str, Path], graded: bool) -> None:
+    """합성 근거 DB 에 실천·규준·주장·이정표의 출처를 만든다. graded 면 이용 조건 칸까지."""
+    conn = sqlite3.connect(env["data"] / "evidence" / "ops_master_evidence.db")
+    cols = [*(GRADE_COLUMNS if graded else ("authors", "year"))]
+    for col in cols:
+        conn.execute(f"ALTER TABLE evidence_sources ADD COLUMN {col} TEXT")
+
+    def source(sid: str, **values: str | None) -> None:
+        row = {
+            "source_id": sid,
+            "title": "합성 제목",
+            **{k: v for k, v in values.items() if k in (*cols, *BASE)},
+        }
+        marks = ", ".join("?" for _ in row)
+        conn.execute(f"INSERT INTO evidence_sources ({', '.join(row)}) VALUES ({marks})", tuple(row.values()))
+
+    BASE = ("url", "doi", "publisher_or_journal", "origin", "title")
+    source(
+        "CDCPAGE",
+        url="https://www.cdc.gov/x",
+        use_class="가",
+        fetched_at="2020-01-10T01:02:03",
+        origin="behavior_sources",
+    )
+    source(
+        "PAPER",
+        doi="10.0000/demo",
+        publisher_or_journal="합성 학술지",
+        origin="papers",
+        authors="Kim A, Lee B, et al.",
+        year="2019",
+        use_class="논문",
+        license_checked_at="2020-01-11",
+    )
+    source("INSECURE", url="http://example.org/demo", publisher_or_journal="예시 기관")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS milestones (evidence_id TEXT, source_id TEXT, milestone_en TEXT)"
+    )
+    conn.execute("INSERT INTO milestones VALUES ('CDC-30M-SL-01', 'CDC', 'Says two words.')")
+    conn.execute("INSERT INTO milestones VALUES ('WHO-09M-GM-09', 'WHO', 'Stands with assistance.')")
+    quote = "Offer a small portion first ‖ Second piece"
+    conn.execute(
+        "UPDATE behavior_interventions SET source_id = 'CDCPAGE', evidence_quote_en = ? WHERE intervention_id = 'SYN-IV-01'",
+        (quote,),
+    )
+    conn.execute(
+        "UPDATE behavior_interventions SET source_id = 'INSECURE' WHERE intervention_id = 'SYN-IV-02'"
+    )
+    conn.execute("UPDATE behavior_norms SET source_id = 'CDCPAGE' WHERE norm_id = 'SYN-NM-01'")
+    conn.execute("UPDATE claims SET paper_id = 'PAPER' WHERE claim_id = 'SYN-CL-01'")
+    conn.commit()
+    conn.close()
+
+
+REFS = [
+    "SYN-IV-01",
+    "SYN-NM-01",
+    "SYN-CL-01",
+    "CDC-30M-SL-01",
+    "WHO-09M-GM-09",
+    "SYN-IV-02",
+    "checkup:1",
+    "guide:x#1",
+]
+
+
+@pytest.mark.parametrize("graded", [True, False])
+def test_source_cards_for_every_kind_of_ref(env, graded):
+    source_db(env, graded)
+    cards = context.source_cards(env["data"], REFS)
+    iv = cards["SYN-IV-01"]
+    assert (iv["mode"], iv["status"], iv["org"]) == ("full", "sealed", context.CDC_ORG)
+    assert iv["quote"] == "Offer a small portion first" and iv["quoteLang"] == "en"
+    assert iv["license"] == context.CDC_LICENSE
+    assert iv["url"] == "https://www.cdc.gov/x"
+    assert cards["SYN-NM-01"]["mode"] == "full" and cards["SYN-NM-01"]["license"] == context.CDC_LICENSE
+    paper = cards["SYN-CL-01"]
+    assert paper["mode"] == "cite" and "quote" not in paper
+    assert paper["org"] == "Kim A 외 (2019) · 합성 학술지"
+    assert paper["url"] == "https://doi.org/10.0000/demo"
+    cdc = cards["CDC-30M-SL-01"]
+    assert (cdc["mode"], cdc["license"], cdc["quote"]) == ("full", context.CDC_LICENSE, "Says two words.")
+    who = cards["WHO-09M-GM-09"]
+    assert who["mode"] == "cite" and "quote" not in who and "license" not in who
+    assert who["org"] == context.WHO_ORG and who["title"] == context.WHO_TITLE
+    assert "url" not in cards["SYN-IV-02"]  # http 주소는 싣지 않는다
+    assert "checkup:1" not in cards and "guide:x#1" not in cards
+    if graded:
+        assert iv["checkedAt"] == "2020-01-10" and paper["checkedAt"] == "2020-01-11"
+    else:
+        assert "checkedAt" not in iv
+
+
+def test_source_terms_give_milestone_text_and_date(env):
+    source_db(env, True)
+    conn = sqlite3.connect(env["data"] / "evidence" / "ops_master_evidence.db")
+    conn.execute(
+        "CREATE TABLE source_terms (source_id TEXT, use_class TEXT, license_text TEXT, fetched_at TEXT)"
+    )
+    conn.execute("INSERT INTO source_terms VALUES ('CDC', '가', '합성 이용 문구', '2020-02-02')")
+    conn.execute("INSERT INTO source_terms VALUES ('WHO', '논문', NULL, NULL)")
+    conn.commit()
+    conn.close()
+    cards = context.source_cards(env["data"], REFS)
+    assert cards["CDC-30M-SL-01"]["license"] == "합성 이용 문구"
+    assert cards["CDC-30M-SL-01"]["checkedAt"] == "2020-02-02"
+    assert cards["WHO-09M-GM-09"]["mode"] == "cite"
+
+
+@pytest.mark.parametrize(("year", "mode"), [("2016", "link"), ("2017", "full")])
+def test_who_without_grade_column_depends_on_year(env, year, mode):
+    source_db(env, False)
+    conn = sqlite3.connect(env["data"] / "evidence" / "ops_master_evidence.db")
+    conn.execute(
+        "UPDATE evidence_sources SET url = 'https://www.who.int/x', year = ? WHERE source_id = 'CDCPAGE'",
+        (year,),
+    )
+    conn.commit()
+    conn.close()
+    assert context.source_cards(env["data"], ["SYN-IV-01"])["SYN-IV-01"]["mode"] == mode
+
+
+def test_long_quote_is_cut_at_a_space(env):
+    source_db(env, True)
+    conn = sqlite3.connect(env["data"] / "evidence" / "ops_master_evidence.db")
+    conn.execute(
+        "UPDATE behavior_interventions SET evidence_quote_en = ? WHERE intervention_id = 'SYN-IV-01'",
+        ("word " * 100,),
+    )
+    conn.commit()
+    conn.close()
+    quote = context.source_cards(env["data"], ["SYN-IV-01"])["SYN-IV-01"]["quote"]
+    assert len(quote) <= 300 and quote.endswith("word…")
+
+
+def test_pack_carries_sources_and_survives_a_missing_db(env):
+    source_db(env, True)
+    out = pack(env)
+    assert out["sources"]["SYN-IV-01"]["org"] == context.CDC_ORG
+    (env["data"] / "evidence" / "ops_master_evidence.db").unlink()
+    again = pack(env)
+    assert again["sources"] == {} and "## A." in again["pack"]
