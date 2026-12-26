@@ -670,7 +670,9 @@ def build_pack(
     state, state_note = child_state.load_state(
         state_file or ingest_root.parent / "state" / "child-state.json", day
     )
-    care, care_now = child_state.care_for(topics, question, bool(ms_refs), age, exp.get("asks"))
+    concern = child_state.read_concern(exp.get("concern"))
+    care, care_now = child_state.care_for(concern, age)
+    maybe = child_state.care_maybe(concern, topics, question, bool(ms_refs))
     state_text, state_refs, state_items = child_state.render(
         state or [],
         child_state.family_rows(family_logs, day),
@@ -679,10 +681,10 @@ def build_pack(
         topics,
         question,
         care,
+        child_state.care_words(age) if maybe else [],
         est_tokens,
     )
-    # 상담 안내가 나가는 답에는 집에 되묻지 않는다
-    ask = None if care else child_state.home_ask(state_items, topics, question, exp.get("asks"))
+    ask = child_state.home_ask(state_items, question, exp.get("asks"), concern)
     dinner = cs.dinner_log_fact(guide)
 
     refs: list[str] = list(summary.get("refs", []))

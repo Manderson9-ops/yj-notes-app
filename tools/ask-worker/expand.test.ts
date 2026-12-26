@@ -85,6 +85,25 @@ describe("질문 확장", () => {
   });
 });
 
+describe("concern 칸(T-K8)", () => {
+  const parsed = (concern: unknown) => expansionSchema.parse({ ...GOOD, concern });
+
+  it("있으면 그대로 읽고, 없거나 틀리면 그 칸만 버린다", () => {
+    expect(parsed({ kind: "lost", now: true }).concern).toEqual({ kind: "lost", now: true });
+    expect(expansionSchema.parse(GOOD).concern).toBeUndefined();
+    for (const bad of [null, "lost", { kind: "x", now: true }, { kind: "lost" }]) {
+      const out = parsed(bad);
+      expect(out.concern).toBeUndefined();
+      expect(out.topic).toBe(GOOD.topic);
+    }
+    expect(EXPANSION_JSON_SCHEMA.properties.concern.properties.kind.enum).toEqual([
+      "none",
+      "not_yet",
+      "lost",
+    ]);
+  });
+});
+
 describe("응급 처치 틀", () => {
   const md = readFileSync(EMERGENCY_FILE, "utf8");
   it("위급 규칙 → 절 지도(호흡·막힘 A, 의식·고열 B, 경련 C, 약 D, 외상 E, 자해·학대 F, 갑자기 못 함 G)", () => {

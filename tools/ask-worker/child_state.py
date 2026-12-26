@@ -25,40 +25,9 @@ BANNED = re.compile(
     r"못\s*함|정상|지연|장애|자폐|adhd|문제\s*아|진단|이상(?:하|해|한|함|이\s*있|\s*행동|\s*증상|\s*소견|\s*징후|\s*반응)",
     re.I,
 )
-# 아직 못 한다는 말. 「아직」만으로는 켜지 않고(「아직 친구를 때려요」), 「못하게 하면」은 금지하는 말이라 뺀다
-CONCERN = re.compile(
-    r"아직(?=.{0,20}(?:(?<!불)안|못|없|몰|않|늦|단어만))"
-    r"|못\s*(?:해|하(?!게\s*(?:하|해|했))|했)|할\s*줄\s*몰|안\s*(?:해요|하려)"
-)
-# 하던 것을 못 하게 됐다는 말. skill_loss 낱말(참고 자료 고르기용)은 넓어서(「잃」「하던」「못하게」) 상담 안내는 이 꼴만 본다
-LOST_SKILL = re.compile(
-    r"퇴행"
-    r"|하던(?!\s*(?:중|도중|때)).{0,12}(?:안(?:\s+|\s*(?=해|하|보))|못(?!\s*하게\s*(?:하|해|했))|잃(?!어\s*버))"
-    r"|할\s*줄\s*(?:알던|알았).{0,14}(?:안\s|못|잃|잊|까먹)"
-    r"|(?:말|단어|눈\s*맞춤|기술)(?:을|를|이|은|도)?\s*(?:자꾸\s*|다\s*|점점\s*)?(?:잃|없어졌)"
-    r"|(?:못|안)\s*하게\s*(?:됐|되었|돼\s*버)"
-    r"|예전(?:엔|에는|에).{0,20}했는데.{0,20}(?:안\s|못)"
-)
-# 발달 질문일 때만 더 넓게 본다(「못 알아들어요」「말 안 해」「말이 늦어요」)
-DEV_CONCERN = re.compile(
-    r"(?<![연잘])못(?!지\s*않|\s*하게\s*(?:하|해|했))\s*[가-힣]|안\s*해"
-    r"|(?:말|발달|걸음|또래보다).{0,12}(?:늦|느려|느린)"
-)
-# 집에 되물은 것에 아니라고 답한 말. 「문제없이」「걱정 없이」「안정적으로」는 잘한다는 답이다
-HOME_TOO = re.compile(
-    r"집에서(?:도|는)?.{0,12}?(?:안\s*(?:보(?!관)|해|하)|못\s*(?:해|하(?!게\s*(?:하|해|했))|봤)"
-    r"|(?:본|한)\s*적(?:이|은|도)?\s*(?:전혀\s*|거의\s*)?없)"
-    r"|^\s*(?:아니(?:요|오)?[,.\s]*)?(?:전혀\s*|아직\s*)?안\s*(?:보여|보이)"
-)
-# 후속 글에서 부모가 방법을 아직 안 써 봤다고 하는 말(아이가 못 한다는 말이 아니다)
-PARENT_TRY = re.compile(r"(?:안|못)\s*해\s*(?:봤|보았)|해\s*볼\s*게|알려\s*(?:준|주신|주셨)")
-CLAUSE_END = re.compile(r"[.!?,\n]|는데|지만")
-# 질문 풀기가 실패했을 때, 주제 사전만으로는 발달 질문처럼 보이는 행동 질문을 거른다
-NOT_DEVELOPMENT = re.compile(
-    r"때(?:리|려|렸|림)|깨[물무]|던[지져졌]|밀[치쳐쳤]|꼬집|떼\s*[를쓰써썼]|뱉|안\s*먹|뺏|빼앗|할퀴|괴롭"
-    # 「친구를 물어요」. 「선생님께 물어봐요」는 아니다
-    r"|(?:친구|동생|아이|사람)(?:를|을)\s*(?:자꾸\s*|또\s*)?(?:물어(?!\s*(?:보|봐|봤|본|볼))|물었|물려|물고)"
-)
+# 질문 풀기가 아이의 발달 걱정(concern)을 주지 못했을 때만 보는 낱말. 뜻을 가르지 않으므로 조건부 안내 한 줄만 켠다
+CARE_HINT = re.compile(r"아직|못\s*(?:해|하|했)|할\s*줄\s*몰|안\s*(?:해요|하려)|하던.{0,12}(?:안|못)|잃")
+CONCERN_KINDS = ("none", "not_yet", "lost")
 DEVELOPMENT = frozenset({"language", "gross_motor", "fine_motor", "cognition", "letters_numbers", "peer"})
 NOT_WITH_DEVELOPMENT = frozenset({"tantrum", "feeding", "sleep", "aggression", "toileting", "separation"})
 ASK_DEVELOPMENT = "또래 발달은 어떤가"
@@ -84,6 +53,11 @@ HOME_ASK = {
 }
 HOME_ASK_MORE = " 이렇게 확인하지 못한 모습이 더 있어요."
 CARE_LINE = "- 상담 안내(꼭 반영): 판정하지 않고 소아과에 상의하도록 말해요"
+CARE_MAYBE_LINE = (
+    "- 상담 안내(조건부): 아이가 또래가 하는 모습을 아직 못 하거나 하던 말·행동을 못 하게 됐다는 이야기이면 "
+    "판정하지 않고 소아과에 상의하도록 말해요. 물건을 잃어버린 이야기나 놀이를 못 멈추는 이야기처럼 "
+    "그런 뜻이 아니면 쓰지 않아요"
+)
 # 나이(월, 끝 포함)에 맞는 도구. 출처:
 # K-DST https://i-nuri.go.kr/parents/board/view.do?board_idx=5326&manage_idx=52&menu_idx=11
 # K-SIED https://www.xn--vb0b95ij3kspcfxd.org/
@@ -334,60 +308,55 @@ def family_rows(logs: object, today: date) -> list[dict]:
 # ───────────────────────── 고르기와 글 ─────────────────────────
 
 
-def this_turn(question: str) -> tuple[str, bool]:
-    """(이번 글, 후속 글인가)."""
-    head, mark, _origin = question.partition(FOLLOWUP_MARK)
-    return head, bool(mark)
-
-
 def is_development(topics: list[str]) -> bool:
     got = set(topics)
     return bool(got & DEVELOPMENT) and not got & NOT_WITH_DEVELOPMENT
 
 
-def _concern(text: str, development: bool) -> bool:
-    return bool(CONCERN.search(text) or LOST_SKILL.search(text) or (development and DEV_CONCERN.search(text)))
-
-
-def care_for(
-    topics: list[str], question: str, has_milestone: bool, age: int | None, asks: object = None
-) -> tuple[list[str], bool]:
-    """(답에 있어야 할 낱말, 이번 답에서 꼭 요구하는가)."""
-    turn, followup = this_turn(question)
-    if followup:  # 부모의 시도를 말하는 마디는 아이 이야기로 세지 않는다
-        kept = "\n".join(c for c in CLAUSE_END.split(turn) if not PARENT_TRY.search(c))
-        question = kept + FOLLOWUP_MARK + question.partition(FOLLOWUP_MARK)[2]
-        turn = kept
-    development = is_development(topics)
-    concern_applies = has_milestone or development
-    skill = "skill_loss" in topics
-    # 집에 되묻는 조건(home_ask)과 맞춘다: asks 에 있으면 식사 같은 주제가 섞여도 발달 질문이다
-    asked = isinstance(asks, list) and ASK_DEVELOPMENT in asks
-    home_too = followup and (development or asked) and bool(HOME_TOO.search(turn))
-    lost = skill and bool(LOST_SKILL.search(question))
-    if not (lost or home_too or (concern_applies and _concern(question, development))):
-        return [], False
-    now = (
-        not followup
-        or home_too
-        or (concern_applies and _concern(turn, development))
-        or (skill and bool(LOST_SKILL.search(turn)))
-    )
-    care = ["소아과"]
-    if age is not None:
-        care += [name for name, low, high, _say in CARE_TOOLS if low <= age <= high]
-    return care, now
-
-
-def home_ask(items: list[dict], topics: list[str], question: str, asks: object) -> str | None:
-    """고른 이정표 가운데 「기록에서 보임」이 아닌 첫 항목 하나를 집에 묻는 글."""
-    turn, followup = this_turn(question)
-    if followup:  # 앞 답에서 이미 물었거나 가족이 답하는 중이다
+def read_concern(raw: object) -> tuple[str, bool] | None:
+    """질문 풀기의 concern 칸 → (kind, now). 없거나 모양이 틀리면 None."""
+    if not isinstance(raw, dict):
         return None
-    if isinstance(asks, list) and asks:
-        if ASK_DEVELOPMENT not in asks:
-            return None
-    elif not is_development(topics) or NOT_DEVELOPMENT.search(turn):
+    kind, now = raw.get("kind"), raw.get("now")
+    if not isinstance(kind, str) or kind not in CONCERN_KINDS or type(now) is not bool:
+        return None
+    return kind, now
+
+
+def care_words(age: int | None) -> list[str]:
+    """상담 안내에 쓰는 낱말: 소아과와 나이에 맞는 도구."""
+    if age is None:
+        return ["소아과"]
+    return ["소아과", *(name for name, low, high, _say in CARE_TOOLS if low <= age <= high)]
+
+
+def care_for(concern: tuple[str, bool] | None, age: int | None) -> tuple[list[str], bool]:
+    """(답에 있어야 할 낱말, 이번 답에서 꼭 요구하는가). 말뜻은 질문 풀기가 정한다."""
+    if concern is None or concern[0] == "none":
+        return [], False
+    return care_words(age), concern[1]
+
+
+def care_maybe(
+    concern: tuple[str, bool] | None, topics: list[str], question: str, has_milestone: bool
+) -> bool:
+    """강제하지 않는 조건부 안내를 싣는가. 풀기가 걱정을 놓쳤거나 실패한 때의 안전망."""
+    if concern is not None and concern[0] != "none":
+        return False
+    if "skill_loss" in topics:
+        return True
+    developmental = has_milestone or is_development(topics)
+    return concern is None and developmental and bool(CARE_HINT.search(question))
+
+
+def home_ask(items: list[dict], question: str, asks: object, concern: tuple[str, bool] | None) -> str | None:
+    """고른 이정표 가운데 「기록에서 보임」이 아닌 첫 항목 하나를 집에 묻는 글."""
+    if FOLLOWUP_MARK in question:  # 앞 답에서 이미 물었거나 가족이 답하는 중이다
+        return None
+    # 이정표를 묻는 질문이고 아이가 못 한다는 말이 아닐 때만. 둘 중 하나라도 모르면 묻지 않는다
+    if not isinstance(asks, list) or ASK_DEVELOPMENT not in asks:
+        return None
+    if concern is None or concern[0] != "none":
         return None
     unseen = [i for i in items if i["state"] != "seen"]
     if not unseen:
@@ -442,6 +411,7 @@ def render(
     topics: list[str],
     question: str,
     care: list[str],
+    maybe: list[str],
     estimate: Callable[[str], int],
 ) -> tuple[str, list[str], list[dict]]:
     """(A-4 구역 글, 구역에 남은 이정표 ref, 고른 이정표 항목).
@@ -487,9 +457,9 @@ def render(
         blocks.append(("", lines))
 
     tail: list[str] = []
-    if care:
-        tail = [CARE_LINE]
-        tail += [f"  - {name}: {say}" for name, _lo, _hi, say in CARE_TOOLS if name in care]
+    if care or maybe:
+        tail = [CARE_LINE if care else CARE_MAYBE_LINE]
+        tail += [f"  - {name}: {say}" for name, _lo, _hi, say in CARE_TOOLS if name in (care or maybe)]
 
     def text() -> str:
         body = [line for _ref, lines in blocks for line in lines]
