@@ -9,7 +9,7 @@
 |---|---|
 | `tools/ask-worker/worker.ts` | 루프(10초마다 claim). `--once`, `--dry-run` |
 | `tools/ask-worker/context.py` | 근거 묶음 생성(읽기 전용, ≤16k 토큰) |
-| `tools/ask-worker/child_state.py` | 상태 정리 표·가족 기록 → 근거 묶음의 `A-4. 상태 정리` 구역, `homeAsk`·상담 안내(T-K8, §2) |
+| `tools/ask-worker/child_state.py` | 상태 정리 표·가족 기록 → 근거 묶음의 `A-4. 상태 정리` 구역, `homeAsk`·상담 안내(T-K8, §2). 아직 못 함·하던 것을 못 함은 질문 풀기의 `concern` 칸이 정한다(`11` §3-14) |
 | `tools/ask-worker/prompts/system.md` | 작성 규칙(10단계·금지어·인용 규칙) |
 | `tools/ask-worker/prompts/review.md` | 검토 채점표(10점) |
 | `tools/ask-worker/answer.schema.json` | 답변 JSON 스키마(draft 2020-12). 앱의 `shared/ask-schema.ts` 와 같은 내용 |
@@ -100,6 +100,7 @@ DATA_DIR=<DATA_DIR 경로>
 
 | 일 | 워커가 하는 것 |
 |---|---|
+| 질문 풀기 실패, 또는 `concern` 칸이 없거나 틀림 | `homeAsk` 를 만들지 않고 상담 안내를 강제하지 않는다. 조건이 맞으면 A-4 에 조건부 안내 한 줄만 싣는다(`11` §3-14) |
 | 표 없음 · 깨짐(JSON·형식·앞선 날짜) · 7일 넘게 지남 | 표 없이 답하고 로그에 `state_unavailable` 한 줄(`code` = `missing`·`broken`·`stale`, 경로·글 없음). `homeAsk` 는 만들지 않는다 |
 | 가족 기록을 받지 못함(옛 서버 404 포함) | 앞에 받은 값, 없으면 가족 기록 없이 답한다. 로그에 `family_logs_unavailable` 한 줄(내용 없음) |
 | 가족 기록 응답에서 모양이 다른 항목 | 그 항목만 버린다 |
@@ -225,6 +226,14 @@ node tools/ask-worker/worker.ts --dry-run --history <history.json> --reask <reas
 - `--history <json>`: 합성 가족 결과 주입. **`HistoryItem[]` 또는 `{"items": HistoryItem[]}`** (= `GET /api/worker/ask/history` 응답과 같다). `HistoryItem` = `{"id": 12, "body": "…", "askedBy": "엄마", "createdAt": "2020-03-01T00:00:00.000Z", "level": 4, "tryNowActions": ["…", "…"], "votes": [{"by": "할머니", "helpful": false, "reason": "…"|null, "updatedAt": "…"}], "notes": [{"by": "엄마", "note": "…", "createdAt": "…"}]}`. 워커의 관련 질문 고르기·묶음 구역·검사가 그대로 돈다(질문 확장이 고른 주제·낱말과 본문 겹침 기준).
 - `--reask <json>`: 다시 답변 상황 주입. **한 덩어리 `{"reason": "이미 해 봤어요 · 자유 글", "by": "엄마", "count": 1, "previousAnswer": <Answer>}`**(모든 문항에 적용; `by`·`count` 는 생략하면 `"가족"`·`1`) 또는 **문항별 `{"g01": {…위 덩어리…}, "g02": {…}}`**(골든 `id` 키, 없는 문항은 처음 질문으로). `reason` 은 「선택지」 또는 「선택지 · 자유 글」: 너무 일반적이에요 / 이미 해 봤어요 / 우리 상황과 달라요 / 더 자세히 알고 싶어요. `previousAnswer` 는 `AnswerSchema`(`shared/ask-schema.ts`)를 만족해야 하고 `null` 도 된다(이전 답을 불러오지 못한 경우).
 - 형식 검증은 `tools/ask-worker/inject.ts`(zod). 이 파일들은 합성·평가용이며 실제 가족 자료는 저장소 밖에 둔다.
+
+### 5-4. `concern` 칸 평가 (T-K8, 관리자)
+
+```powershell
+node tools/ask-worker/concern-eval.ts --repeat 3
+```
+
+합성 문장(`concern-fixtures.ts`)을 워커와 같은 풀기 호출(`ASK_EXPAND_MODEL`, 실패하면 다른 모델)로 진짜 모델에 물어 문장마다 맞은 횟수와 합계(놓침·헛울림·`now` 틀림·칸 없음)를 낸다. 통과 기준은 `lost` 놓침 0, 전체 정답 95% 이상이고 아니면 종료 코드 1 이다. 질문 풀기 지시문(`prompts/expand.md`)이나 풀기 모델을 바꾸면 다시 돌린다. CI 에서는 돌리지 않는다.
 
 ## 6. 리드타임 측정
 
