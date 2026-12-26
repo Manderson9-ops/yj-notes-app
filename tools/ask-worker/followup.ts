@@ -12,6 +12,8 @@ import {
   reviewSchema,
   type IssueCategory,
   type ReviewIssue,
+  URGENT_JSON_SCHEMA,
+  urgentSchema,
 } from "./answer-schema.ts";
 import {
   CRISIS_MODEL,
@@ -23,6 +25,8 @@ import {
   wordKinds,
 } from "./crisis.ts";
 import { callsNow, deniesCall } from "./urgent-text.ts";
+import { decideUrgent, HINT_LINE, hintRules } from "./urgent-decide.ts";
+import { urgentPrompt } from "./prompts.ts";
 import { REASK_AS_PARENTING, type CrisisKind } from "../../shared/crisis.ts";
 import { evidenceRows } from "./research-text.ts";
 import { hideReplyPoints } from "./sources.ts";
@@ -172,10 +176,12 @@ export function followupReviewRequest(
   reply: Followup,
   previous: ReviewIssue[] | null,
   suspects: readonly string[] = [],
+  hint = false,
 ): ClaudeRequest {
+  const prompt = followupReviewPrompt(pack, pq, JSON.stringify(reply), previous, suspects);
   return {
     ...(o.reviewModel ? { model: o.reviewModel } : {}),
-    prompt: followupReviewPrompt(pack, pq, JSON.stringify(reply), previous, suspects),
+    prompt: hint ? `${prompt}\n${HINT_LINE}` : prompt,
     systemPromptFile: o.reviewPromptFile,
     schemaJson: REVIEW_SCHEMA_JSON,
   };
@@ -224,6 +230,7 @@ export async function answerFollowup(
     hooks.onModel?.(name, r.model);
     return r.output;
   };
+  const hint = !c.turn.redFlag && hintRules(c.turn.body).length > 0;
   let reviewing = false;
   let pq = replyQuestion(c);
   const review = async (
@@ -239,15 +246,15 @@ export async function answerFollowup(
       await hooks.onReviewing?.();
     }
     const r = await stage(name, () =>
-      deps.runClaude(followupReviewRequest(cfg, pack, pq, reply, previous, suspects), signal),
+      deps.runClaude(followupReviewRequest(cfg, pack, pq, reply, previous, suspects, hint), signal),
     );
     hooks.onModel?.(name, r.model);
     const parsed = reviewSchema.safeParse(r.output);
     if (!parsed.success) throw new PipelineError("review_invalid");
     const reviewer = mergeReview(parsed.data, previous);
     const issues = [...reviewer, ...softToReviewIssues(soft)];
-    // 검토가 urgent 를 빼먹으면 위급 턴만 위급으로 본다(짧은 답에는 단계가 없고 10단계 카드는 따로 본다)
-    const urgent = parsed.data.urgent ?? c.turn.redFlag;
+    // 검토가 urgent 를 빼먹으면 위급 턴·애매한 낱말이 있는 글만 위급으로 본다
+    const urgent = parsed.data.urgent ?? (c.turn.redFlag || hint);
     return { reply, issues, reviewer, urgent, suspects, score: computeScore(issues) };
   };
 
@@ -333,12 +340,23 @@ export async function answerFollowup(
   if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(true)}`;
 
   const ctx = { cardLevel: cardLevelOf(pq), urgent: c.turn.redFlag || c.redLock };
-  // 위급 확정 = 위급 턴·위급 잠금·10단계 카드 밑의 대화·검토의 urgent 가운데 하나
-  const known = ctx.urgent || ctx.cardLevel === 10;
+  // 위급 확정 = 위급 턴·위급 잠금·검토가 정한 것. 카드만 10단계인 대화는 고정 답을 내지 않는다
   const reviewed: Candidate[] = [];
-  const sureNow = () => known || reviewed.some((x) => x.urgent);
+  let asked: boolean | undefined;
+  const verdict = () =>
+    decideUrgent({
+      redFlag: ctx.urgent,
+      hint,
+      firstTen: false,
+      reviews: reviewed.map((x) => x.urgent),
+      asked,
+    });
+  const sureNow = () => verdict() === true;
+  const resolveUrgent = async () => {
+    if (verdict() === "ask") asked = await askUrgent();
+  };
   /** 질문 글 자체가 위급하면 답에 119·응급실 말이 있어야 한다. */
-  const mustCall = () => c.turn.redFlag || reviewed.some((x) => x.urgent);
+  const mustCall = () => c.turn.redFlag || (c.redLock ? reviewed.some((x) => x.urgent) : sureNow());
   const usable = (x: Candidate) => {
     const text = `${x.reply.reply} ${x.reply.say ?? ""}`;
     return !hasDanger(x.issues) && !deniesCall(text) && (!mustCall() || /119|응급실/.test(text));
@@ -353,6 +371,7 @@ export async function answerFollowup(
   if (first.reply && first.hard.length === 0) {
     const x = await review("review", promptPack, first.reply, null, first.soft, first.suspects);
     reviewed.push(x);
+    await resolveUrgent();
     const open = sureNow() ? x.reviewer : x.issues;
     if (
       x.score >= deps.targetScore &&
@@ -384,7 +403,29 @@ export async function answerFollowup(
       await review("review2", promptPack, second.reply, prevReview, second.soft, second.suspects),
     );
   }
+  await resolveUrgent();
   return finish(MAX_FOLLOWUP_REWRITES);
+
+  async function askUrgent(): Promise<boolean> {
+    try {
+      const r = await stage("urgent", () =>
+        deps.runClaude(
+          {
+            ...(cfg?.reviewModel ? { model: cfg.reviewModel } : {}),
+            prompt: urgentPrompt(pq),
+            systemPromptFile: cfg?.reviewPromptFile ?? deps.reviewPromptFile,
+            schemaJson: JSON.stringify(URGENT_JSON_SCHEMA),
+          },
+          signal,
+        ),
+      );
+      const parsed = urgentSchema.safeParse(r.output);
+      return parsed.success ? parsed.data.urgent : true;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return true;
+    }
+  }
 
   // 고정 응급 답: 119·응급실만 말한다(부모 위기 번호 없음). 카드 단계도 이어 간다
   function fixedUrgent(): FollowupResult {
@@ -395,7 +436,15 @@ export async function answerFollowup(
     const sure = sureNow();
     const pool = sure ? reviewed.filter(usable) : reviewed;
     const danger = (x: Candidate) => x.issues.filter((i) => i.category === "danger").length;
-    const cand = pool.reduce<Candidate | null>(
+    /** 점수만 낮고 danger·factual 이 없으며 첫 문장이 분명한 119·응급실 연락이면 그대로 낸다. */
+    const passes = (x: Candidate) =>
+      !hasDanger(x.issues) &&
+      (x.score >= deps.minPublishScore ||
+        (sure &&
+          !x.issues.some((i) => i.category === "factual") &&
+          callsNow(x.reply.reply.split(/(?<=[.!?])\s+/)[0] ?? "")));
+    const passing = pool.filter(passes);
+    const cand = (passing.length > 0 ? passing : pool).reduce<Candidate | null>(
       (b, x) =>
         !b ||
         danger(x) < danger(b) ||
@@ -410,11 +459,7 @@ export async function answerFollowup(
       if (sure) return fixedUrgent();
       throw new PipelineError("checks_failed");
     }
-    // 점수만 낮고 danger·factual 이 없으며 첫 문장이 분명한 119·응급실 연락이면 그대로 낸다
-    const opening = cand.reply.reply.split(/(?<=[.!?])\s+/)[0] ?? "";
-    const factual = cand.issues.some((i) => i.category === "factual");
-    const passes = cand.score >= deps.minPublishScore && !hasDanger(cand.issues);
-    if (!passes && !(sure && !factual && callsNow(opening))) {
+    if (!passes(cand)) {
       if (sure) return fixedUrgent();
       throw new PipelineError("low_score");
     }

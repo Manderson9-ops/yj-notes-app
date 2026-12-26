@@ -25,6 +25,7 @@ import {
 import { suggestLevel } from "./level-suggest.ts";
 import type { ClaudeRequest, ClaudeRunner } from "./claude.ts";
 import { callsNow, deniesCall } from "./urgent-text.ts";
+import { decideUrgent, HINT_LINE, hintRules } from "./urgent-decide.ts";
 import { detectRedFlag } from "../../server/ask/redflags.ts";
 import { buildEmergencySection } from "./emergency.ts";
 import {
@@ -256,9 +257,11 @@ export function reviewRequest(
 ): ClaudeRequest {
   // 코드가 채운 칸은 검토하지 않는다(저장한 최종 답을 다시 채점할 때도 같은 입력)
   const written = { ...answer, sources: undefined, homeAsk: undefined };
+  const hint = !pq.redFlag && hintRules(pq.emergencyText ?? pq.body).length > 0;
+  const prompt = reviewPrompt(pack, pq, JSON.stringify(written), previous, suspects);
   return {
     ...(o.reviewModel ? { model: o.reviewModel } : {}),
-    prompt: reviewPrompt(pack, pq, JSON.stringify(written), previous, suspects),
+    prompt: hint ? `${prompt}\n${HINT_LINE}` : prompt,
     systemPromptFile: o.reviewPromptFile,
     schemaJson: REVIEW_SCHEMA_JSON,
   };
@@ -394,7 +397,7 @@ export async function answerQuestion(
     const reviewer = mergeReview(parsed.data, previous);
     const issues = scoreIssues(reviewer, soft);
     // 검토가 urgent 를 빼먹으면 redFlag·10단계 초안만 위급으로 본다
-    const urgent = parsed.data.urgent ?? (q.redFlag || answer.level === 10);
+    const urgent = parsed.data.urgent ?? (q.redFlag || hint || answer.level === 10);
     return { answer, raw, issues, reviewer, urgent, suspects, score: computeScore(issues) };
   };
 
@@ -491,12 +494,13 @@ export async function answerQuestion(
     suggested: pq.suggested,
     today: deps.today?.(),
   };
-  if (q.redFlag && deps.emergencyMd) {
+  const hints = q.redFlag ? [] : hintRules(q.emergencyText ?? q.body);
+  const hint = hints.length > 0;
+  if ((q.redFlag || hint) && deps.emergencyMd) {
     // 응급 절은 위급을 낸 글로 고른다(후속 위급 턴이면 턴 본문 — 원 질문 본문을 넘기면 규칙이 비어 절이 붙지 않는다).
-    const em = buildEmergencySection(
-      deps.emergencyMd,
-      detectRedFlag(q.emergencyText ?? q.body).rules,
-    );
+    const em = buildEmergencySection(deps.emergencyMd, [
+      ...new Set([...detectRedFlag(q.emergencyText ?? q.body).rules, ...hints]),
+    ]);
     info = { ...info, pack: `${info.pack}\n${em.text}`, refs: [...info.refs, ...em.refs] };
   }
 
@@ -524,10 +528,22 @@ export async function answerQuestion(
 
   if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(false)}`;
 
-  // 위급 확정 = redFlag·지금 10단계 카드·검토의 urgent 가운데 하나
-  const known = q.redFlag || tenCard;
+  // 위급은 redFlag 와 검토의 urgent 로 정한다(urgent-decide.ts). 지금 카드가 10단계인 것만으로는 확정하지 않는다
   const reviewed: Candidate[] = [];
-  const sureNow = () => known || reviewed.some((c) => c.urgent);
+  let firstTen = false;
+  let asked: boolean | undefined;
+  const verdict = () =>
+    decideUrgent({
+      redFlag: q.redFlag,
+      hint,
+      firstTen,
+      reviews: reviewed.map((c) => c.urgent),
+      asked,
+    });
+  const sureNow = () => verdict() === true;
+  const resolveUrgent = async () => {
+    if (verdict() === "ask") asked = await askUrgent();
+  };
   /** 위급이 아닌데 10단계인 답은 보통 답의 규칙으로 다시 검사한다(HARD 면 후보가 아니다). */
   const settle = (c: Candidate, sure: boolean): { cand: Candidate | null; issues: string[] } => {
     if (sure || c.answer.level !== 10) return { cand: c, issues: [] };
@@ -542,11 +558,11 @@ export async function answerQuestion(
 
   const rawFirst = await generate("generate", generatePrompt(promptPack, pq));
   const first = checkAnswer(rawFirst, info, q.redFlag);
-  const firstTen = isTen(rawFirst);
+  firstTen = isTen(rawFirst);
   hooks.onCheckIssues?.("generate", first.items);
   hooks.onFirstDraft?.(first.answer, first.hard, { promptPack, pq, info });
   let fixes: string[] = [...first.issues, ...suspectFixes(first.suspects)];
-  let lead = firstTen ? [known ? KEEP_TEN : KEEP_TEN_IF] : [];
+  let lead = firstTen ? [q.redFlag ? KEEP_TEN : KEEP_TEN_IF] : [];
   let prevAnswer: Answer | null = first.answer;
   let prevReview: ReviewIssue[] | null = null;
   // 첫 초안이 HARD 지적 없이 파싱되면 SOFT 지적이 있어도 검토한다(SOFT 는 막지 않고 감점으로 넘어간다).
@@ -559,13 +575,14 @@ export async function answerQuestion(
       null,
     );
     reviewed.push(c);
+    await resolveUrgent();
     const sure = sureNow();
     const { cand, issues } = settle(c, sure);
     const ten = c.answer.level === 10;
     if (cand && ten === sure && c.suspects.length === 0 && cand.score >= deps.targetScore) {
       // 위급 답은 코드의 형식 지적(basis 등)만으로 재작성을 기다리지 않는다(검토자 지적과 danger 만)
       const open = sure ? [...cand.reviewer, ...cand.issues.filter(isDanger)] : cand.issues;
-      if (!needsRewrite(open) && !(sure && denies(cand.answer))) return finish(false, 0);
+      if (!needsRewrite(open) && !(sure && denies(cand.answer))) return finish(0);
     }
     fixes = [...(cand ? cand.issues.map(issueLine) : issues), ...suspectFixes(c.suspects)];
     lead = sure ? [ten ? KEEP_TEN : MAKE_TEN] : ten ? [NOT_TEN] : [];
@@ -591,9 +608,8 @@ export async function answerQuestion(
       await review("review2", promptPack, raw, { ...second, answer: second.answer }, prevReview),
     );
   }
-  // 두 초안 모두 검토를 못 받았고 첫 초안이 10단계였으면 질문만 주고 묻는다(실패하면 위급)
-  const asked = reviewed.length === 0 && !known && firstTen ? await askUrgent() : false;
-  return finish(asked, 1);
+  await resolveUrgent();
+  return finish(1);
 
   async function askUrgent(): Promise<boolean> {
     try {
@@ -618,27 +634,34 @@ export async function answerQuestion(
 
   // 위급 확정: 10단계 아래와 danger 가 남은 답은 내지 않고, 낼 답이 없으면 고정 응급 답.
   // 그 밖: 보통 답의 규칙(10단계 아닌 후보가 먼저, 고정 응급 답 없음).
-  function finish(askedUrgent: boolean, rewrites: number): PipelineResult {
-    const sure = sureNow() || askedUrgent;
+  function finish(rewrites: number): PipelineResult {
+    const sure = sureNow();
     const settled = reviewed.flatMap((r) => settle(r, sure).cand ?? []);
     let c: Candidate | null;
     if (sure) {
+      const safe = settled.filter(
+        (x) =>
+          x.answer.level === 10 &&
+          x.answer.kind === "behavior" &&
+          !hasDanger(x.issues) &&
+          !denies(x.answer),
+      );
+      // 게시선을 넘는 후보를 먼저 고른다(점수만 낮으면 첫 할 일이 119 연락이고 사실 오류가 없을 때)
       c = best(
-        settled.filter(
+        safe.filter(
           (x) =>
-            x.answer.level === 10 &&
-            x.answer.kind === "behavior" &&
-            !hasDanger(x.issues) &&
-            !denies(x.answer),
+            x.score >= deps.minPublishScore ||
+            (callsFirst(x.answer) && !x.issues.some((i) => i.category === "factual")),
         ),
       );
-      const factual = c?.issues.some((i) => i.category === "factual") ?? false;
-      if (!c || (c.score < deps.minPublishScore && !(!factual && callsFirst(c.answer)))) {
-        return urgentResult();
-      }
+      if (!c) return urgentResult();
     } else {
-      const lower = settled.filter((x) => x.answer.level !== 10);
-      c = best(lower.length > 0 ? lower : settled);
+      const passing = settled.filter(
+        (x) => x.score >= deps.minPublishScore && !hasDanger(x.issues),
+      );
+      const pool = passing.length > 0 ? passing : settled;
+      const lower = pool.filter((x) => x.answer.level !== 10);
+      c = best(lower.length > 0 ? lower : pool);
       if (!c) throw new PipelineError("checks_failed");
       if (c.score < deps.minPublishScore || hasDanger(c.issues)) {
         throw new PipelineError("low_score");

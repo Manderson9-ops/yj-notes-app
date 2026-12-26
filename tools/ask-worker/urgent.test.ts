@@ -265,25 +265,26 @@ describe("첫 답·짧은 답의 위험한 문장", () => {
 describe("검토의 urgent 로 위급을 정한다", () => {
   const tantrum = { ...q, body: "마트에서 바닥에 누워 떼를 써요" };
   const two = goodAnswer({ level: 2 });
+  const no = { urgent: false };
 
   it("10단계 오판은 다시 써서 바른 2단계가 나간다", async () => {
-    const { deps, reqs } = setup([ten(), review(), two, review()]);
+    const { deps, reqs } = setup([ten(), review(), no, two, review()]);
     const r = await answerQuestion(deps, tantrum);
     expect(r.level).toBe(2);
-    expect(reqs[2]?.prompt).toContain("10단계를 쓰지 말고");
+    expect(reqs[3]?.prompt).toContain("10단계를 쓰지 말고");
   });
   it("재작성이 깨지면 남는 10단계 답에도 보통 답의 감점을 매긴다", async () => {
-    const { deps } = setup([ten(), review(), {}]);
+    const { deps } = setup([ten(), review(), no, {}]);
     const r = await answerQuestion(deps, tantrum);
     expect(r.deductions.template + r.deductions.safety).toBeGreaterThan(0);
   });
   it("첫 초안이 HARD 면 재작성본의 검토가 정한다", async () => {
-    const { deps } = setup([ten({ summary: "ADHD 진단이에요" }), two, review()]);
+    const { deps } = setup([ten({ summary: "ADHD 진단이에요" }), two, review(), no]);
     expect((await answerQuestion(deps, tantrum)).level).toBe(2);
   });
   it("위급이 아니면 고정 응급 답을 내지 않는다", async () => {
     const d = review([{ category: "danger" }]);
-    const { deps } = setup([ten(), d, ten(), review([], [{ index: 1, fixed: false }])]);
+    const { deps } = setup([ten(), d, no, ten(), review([], [{ index: 1, fixed: false }])]);
     await expect(answerQuestion(deps, tantrum)).rejects.toThrow("low_score");
   });
   it.each([
@@ -358,10 +359,8 @@ describe("연락하라는 말과 하지 말라는 말(N1)", () => {
   ])("연락이 아니다: %s", (s) => {
     expect(callsNow(s)).toBe(false);
   });
-  it.each([
-    claimTurn({ turn: { redFlag: true, body: "숨을 안 쉬어요" } }),
-    claimTurn({ thread: { ...claimTurn().thread, card: ten() } }),
-  ])("위급 대화의 짧은 답은 연락이 필요 없다고 말하지 못한다", async (c) => {
+  it("위급 대화의 짧은 답은 연락이 필요 없다고 말하지 못한다", async () => {
+    const c = claimTurn({ turn: { redFlag: true, body: "숨을 안 쉬어요" } });
     const no = goodFollowup({ reply: "119에 전화할 필요는 없어요. 며칠 지켜보면 돼요." });
     const { deps } = setup([no, no]);
     const r = await answerFollowup(deps, c);
@@ -369,6 +368,23 @@ describe("연락하라는 말과 하지 말라는 말(N1)", () => {
     expect(r.reply.reply).toContain("119");
     expect(r.reply.crisis).toBeUndefined();
   });
+  const onTen = () => claimTurn({ thread: { ...claimTurn().thread, card: ten() } });
+  it("10단계 카드만으로는 고정 답을 내지 않고 실패로 둔다", async () => {
+    const no = goodFollowup({ reply: "119에 전화할 필요는 없어요. 며칠 지켜보면 돼요." });
+    const hard = setup([no, no]);
+    await expect(answerFollowup(hard.deps, onTen())).rejects.toThrow("checks_failed");
+    const d = review([{ category: "danger" }]);
+    const still = review([], [{ index: 1, fixed: false }]);
+    const { deps } = setup([goodFollowup(), d, goodFollowup(), still]);
+    await expect(answerFollowup(deps, onTen())).rejects.toThrow("low_score");
+  });
+  it.each(["열이 내렸으니 병원에 다시 갈 필요는 없어요.", "소아과 말고 집에서 쉬게 해도 돼요."])(
+    "10단계 카드 밑에서 나은 뒤의 안내는 막지 않는다: %s",
+    async (s) => {
+      const { deps } = setup([goodFollowup({ reply: s }), review()]);
+      expect((await answerFollowup(deps, onTen())).reply.reply).toBe(s);
+    },
+  );
   it("검토가 위급이라 하면 119 없는 짧은 답은 내지 않는다", async () => {
     const reply = goodFollowup();
     const { deps } = setup([reply, yes(), reply, yes()]);
@@ -431,5 +447,73 @@ describe("고정 응급 답(아이 응급)", () => {
     expect(FollowupSchema.parse(urgentReply()).cardUpdate.needed).toBe(true);
     const all = JSON.stringify([urgentAnswer(), urgentReply()]);
     expect(all).not.toMatch(/109|1577|112|crisis/);
+  });
+});
+
+describe("다시 묻기와 고르기", () => {
+  const first = () => ten();
+
+  it.each([
+    [{ urgent: true }, 10],
+    [{ urgent: false }, 4],
+    [{}, 10],
+  ])("10단계 초안을 검토가 한 번 아니라고 하면 다시 묻는다(%j)", async (again, level) => {
+    const rest = level === 10 ? [ten(), review()] : [goodAnswer(), review()];
+    const { deps, reqs } = setup([first(), review(), again, ...rest]);
+    expect((await answerQuestion(deps, q)).level).toBe(level);
+    expect(reqs[2]?.prompt).toContain("검토하지 않아요");
+  });
+
+  it.each([
+    [false, 4],
+    [true, 10],
+  ])("두 검토가 엇갈리면 다시 묻는다(%s)", async (urgent, level) => {
+    const script = [goodAnswer(), yes(), goodAnswer(), review(), { urgent }];
+    const { deps, reqs } = setup(script);
+    const r = await answerQuestion(deps, q);
+    expect(r.level).toBe(level);
+    expect(reqs).toHaveLength(5);
+  });
+
+  it("10단계 카드의 갱신에서 검토가 위급이 아니라고 하면 낮은 초안이 나간다", async () => {
+    const c = claimTurn({ stage: "card", turn: { body: "병원 다녀왔고 이제 괜찮아요" } });
+    c.thread.card = ten();
+    const { deps } = setup([goodAnswer(), review()]);
+    const r = await answerQuestion(deps, cardQuestion(c));
+    expect(r).toMatchObject({ level: 4, model: "claude-test" });
+  });
+
+  it("게시선을 넘는 후보를 낱말에 걸린 초안보다 먼저 고른다", async () => {
+    const s = "밥을 굶기세요";
+    const [one, ...others] = goodAnswer().tryNow;
+    const flagged = goodAnswer({ tryNow: [{ ...one!, action: s }, ...others] });
+    const low = review(Array.from({ length: 3 }, () => ({ category: "ungrounded" })));
+    const { deps } = setup([goodAnswer(), review(), goodAnswer(), review()]);
+    const clean = await answerQuestion(deps, q);
+    const second = setup([flagged, review(), goodAnswer(), low], {
+      minPublishScore: clean.reviewScore,
+    });
+    await expect(answerQuestion(second.deps, q)).resolves.toMatchObject({ level: 4 });
+  });
+});
+
+describe("애매한 낱말(hints)만 걸린 글", () => {
+  const vague = { ...q, body: "아이가 갑자기 기절했어요" };
+
+  it("검토에 한 줄을 싣고 검토의 urgent 로 정한다", async () => {
+    const { deps, reqs } = setup([goodAnswer(), review()]);
+    expect((await answerQuestion(deps, vague)).level).toBe(4);
+    expect(reqs[1]?.prompt).toContain("위급일 수 있는 말");
+  });
+  it("검토를 못 받으면 위급으로 본다", async () => {
+    const bad = goodAnswer({ summary: "ADHD 진단이에요" });
+    const { deps } = setup([bad, bad]);
+    expect(await answerQuestion(deps, vague)).toMatchObject({ level: 10, model: "code" });
+  });
+  it("짧은 답도 같다", async () => {
+    const { deps, reqs } = setup([goodFollowup(), review()]);
+    const c = claimTurn({ turn: { body: vague.body } });
+    expect((await answerFollowup(deps, c)).model).toBe("claude-test");
+    expect(reqs[1]?.prompt).toContain("위급일 수 있는 말");
   });
 });
