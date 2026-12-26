@@ -46,6 +46,8 @@ export interface PromptQuestion {
   topic?: string | undefined;
   /** 병명 판단·약·결과지 해석을 묻는가(T-K4). 위급이면 쓰지 않는다. */
   scope?: "none" | "part" | "all" | undefined;
+  /** 질문 풀기에만 `body` 대신 넣는 글(글 없이 누른 「다시 답변」). */
+  expandText?: string | undefined;
   /** 짧은 답(후속) 프롬프트. */
   short?: boolean | undefined;
   /** 질문 글에서 결정적으로 계산한 권장 단계(위급이면 없음). */

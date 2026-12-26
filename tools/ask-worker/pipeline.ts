@@ -343,7 +343,8 @@ export async function answerQuestion(
   let exp: ExpandResult | null = null;
   if (deps.expand) {
     const expand = deps.expand;
-    exp = await stage("expand", () => expand(q, signal));
+    const asked = q.expandText === undefined ? q : { ...q, body: q.expandText };
+    exp = await stage("expand", () => expand(asked, signal));
   }
   const unsorted = exp !== null && !exp.ok;
   if (unsorted) hooks.onExpandFailed?.();
