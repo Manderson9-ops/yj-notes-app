@@ -159,3 +159,128 @@ describe("다른 대상·금지 제목의 인용은 새 할 일이 되지 않는
     expect(restrictedHeading(long)).toBe(false);
   });
 });
+
+// 기관 안내에 흔한 꼴의 제목. 「청소년 상담센터 안내」처럼 대상이 정말 다른 제목은 넣지 않았다
+const AGENCY = `Getting ready for kindergarten
+Preschoolers and kindergartners
+Youth sports
+Avoid power struggles
+Positive parenting tips
+Toddlers (2-3 years of age)
+Preschoolers (3-5 years of age)
+Developmental milestones
+Healthy eating habits
+Picky eating
+Mealtime tips
+Offer a variety of foods
+Sleep and your child
+Bedtime routines
+Night terrors and nightmares
+Potty training
+Toilet teaching your child
+Temper tantrums
+Biting and hitting
+Sharing and taking turns
+Sibling rivalry
+Starting preschool
+Preparing your child for kindergarten
+Is your child ready for kindergarten?
+Separation anxiety
+Screen time and young children
+Family media plan
+Active play
+Physical activity for preschool children
+Sports and your young child
+Water safety
+Choking hazards
+Child passenger safety
+Oral health
+Thumb sucking
+Speech and language development
+Reading with your child
+Social and emotional development
+Managing big feelings
+Discipline and guidance
+Setting limits
+Praise and rewards
+Time-outs
+Avoiding dehydration
+Preventing picky eating
+How to avoid choking
+Don't skip breakfast: family meals
+Never too early to read
+유치원 입학 준비
+초등학교 입학 준비
+강요하지 않는 식사 지도
+혼내지 않고 가르치기
+때리지 않는 훈육
+비교하지 말고 칭찬하기
+화내지 않고 말하는 방법
+억지로 먹이지 마세요
+아이를 재촉하지 않기
+스마트폰 과의존 예방
+금지보다 대안을 주세요
+편식 지도 방법
+식사 예절
+수면 위생
+배변 훈련
+기저귀 떼기
+떼쓰기 대처법
+공격적인 행동 다루기
+또래 관계
+형제 갈등
+감정 코칭
+언어 발달을 돕는 놀이
+만 3~5세 발달
+유아기 식생활 지침
+유아와 초등 저학년
+영유아 건강검진
+어린이 안전사고 예방
+가정에서 이렇게 도와주세요
+부모의 역할
+아이와 대화하기
+분리불안
+낯가림
+손가락 빨기
+미디어 사용 지도`.split("\n");
+const OTHERS = `Kindergarten and up
+Preteens
+Teens
+Teenagers and sleep
+School-age children
+Ages 9-12
+Grade 3-5
+Middle school
+Older kids
+Pregnant women
+초등학생
+초등 고학년
+사춘기
+청소년
+학령기 아동
+Do not do this
+Don't
+Avoid
+Avoid these
+Things to avoid
+What not to do
+하지 마세요
+이런 말은 하지 말아요
+피해야 할 행동
+임신부
+Children with diabetes
+Asthma
+천식이 있는 아이
+당뇨 아동`.split("\n");
+
+describe("흔한 제목", () => {
+  const blocked = (h: string): boolean =>
+    restrictedHeading(h) || narrowAge({ min: 0, max: 72 }, [], [h]) === null;
+  it("어린아이에게 하는 안내 제목은 막지 않는다", () => {
+    expect(AGENCY.length).toBeGreaterThanOrEqual(60);
+    expect(AGENCY.filter(blocked)).toEqual([]);
+  });
+  it("다른 연령대·대상·금지 목록 제목은 막는다", () => {
+    expect(OTHERS.filter((h) => !blocked(h))).toEqual([]);
+  });
+});

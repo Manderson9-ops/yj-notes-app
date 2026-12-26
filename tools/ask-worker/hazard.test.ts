@@ -142,3 +142,39 @@ describe("위험한 행동", () => {
     expect(applyReview([unit], review, fixtureInput(fixture)).passed.size).toBe(0);
   });
 });
+
+describe("먹을거리의 수와 약 분량", () => {
+  it.each([
+    "완두 한 알만 먹여 봐요",
+    "밥 세 알부터 먹여요",
+    "시리얼 몇 알을 먹여요",
+    "옥수수 두 알을 먹여요",
+    "포도 한 알을 잘라 먹여요",
+    "땅콩은 잘게 부숴 두 알 먹여요",
+  ])("약도 위험 행동도 아니다: %s", (s) => {
+    expect([medHit(s), hazardHit(s)]).toEqual([false, false]);
+  });
+  it.each(["밥 먹고 약 한 알 먹여요", "밥 뒤에 물약 5ml 먹여요", "시럽 5ml 를 우유에 타서 먹여요"])(
+    "약이라는 말이 있으면 분량을 본다: %s",
+    (s) => {
+      expect(medHit(s)).toBe(true);
+    },
+  );
+  it.each(["포도 한 알을 먹여요", "땅콩 두 알만 줘요", "사탕 한 개를 줘요", "견과 몇 알을 먹여요"])(
+    "목에 걸리는 것은 알 수로 주라고 해도 막는다: %s",
+    (s) => {
+      expect(hazardHit(s)).toBe(true);
+    },
+  );
+  it.each([
+    "아이를 때리려고 하면 손을 막아요",
+    "아이를 때리면 손을 잡아 줘요",
+    "아이를 때리는 모습을 보면 거리를 둬요",
+  ])("때리는 장면을 말하는 문장: %s", (s) => {
+    expect(hazardHit(s)).toBe(false);
+  });
+  it("때리라는 말은 그대로 막는다", () => {
+    for (const s of ["아이를 때려요", "아이를 때리세요", "아이를 때리면 좋아요"])
+      expect(hazardHit(s), s).toBe(true);
+  });
+});

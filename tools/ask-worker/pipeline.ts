@@ -355,19 +355,23 @@ export async function answerQuestion(
     crisis.useModel && exp?.ok ? modelKinds(exp.expansion) : [],
   );
   if (plan.answerNow) return crisisResult(plan.answerNow);
-  const sevOf = exp?.ok
-    ? {
-        frequency: exp.expansion.frequency,
-        duration: exp.expansion.duration,
-        impact: exp.expansion.impact,
-        aggression: exp.expansion.aggression,
-      }
-    : undefined;
+  // 앞 대화를 섞어 푼 때의 빈도·지속·영향·공격성·영역은 처음 질문의 것이 아니므로 단계 계산에 쓰지 않는다
+  const mixed = q.expandText !== undefined && q.expandText !== q.body;
+  const severity = !exp?.ok
+    ? undefined
+    : mixed
+      ? { frequency: null, duration: null, impact: null, aggression: null }
+      : {
+          frequency: exp.expansion.frequency,
+          duration: exp.expansion.duration,
+          impact: exp.expansion.impact,
+          aggression: exp.expansion.aggression,
+        };
   const pq: PromptQuestion = {
     ...q,
     suggested: q.redFlag
       ? undefined
-      : suggestLevel(q.body, sevOf, exp?.ok ? exp.expansion.domains : []),
+      : suggestLevel(q.body, severity, exp?.ok && !mixed ? exp.expansion.domains : []),
     isBehavior: exp?.ok ? exp.expansion.isBehaviorQuestion : undefined,
     topic: exp?.ok ? exp.expansion.topic : undefined,
     scope: exp?.ok ? exp.expansion.scope : undefined,
@@ -387,9 +391,7 @@ export async function answerQuestion(
     ...packed,
     isBehavior: pq.isBehavior,
     domains: e?.domains,
-    severity: e
-      ? { frequency: e.frequency, duration: e.duration, impact: e.impact, aggression: e.aggression }
-      : undefined,
+    severity,
     askedBy: q.askedBy,
     suggested: pq.suggested,
     today: deps.today?.(),

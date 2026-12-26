@@ -1,5 +1,6 @@
 // 글 없이 누른 「다시 답변」의 질문 풀기 글(docs/11 §3-14). 합성 문장만 쓴다.
 import { describe, expect, it } from "vitest";
+import type { ClaudeRequest } from "./claude.ts";
 import type { Expansion } from "./expand.ts";
 import { claimTurn, goodFollowup, PACK } from "./fixtures.ts";
 import { answerFollowup, cardQuestion, unfoldText } from "./followup.ts";
@@ -70,5 +71,45 @@ describe("두 단계의 풀기 입력", () => {
     const want = `집에서도 안 보여요\n(처음 질문) ${ORIGIN}`;
     expect(unfolded).toEqual([want, want]);
     expect(packed).toEqual([ORIGIN, ORIGIN]);
+  });
+});
+
+describe("권장 단계 계산", () => {
+  const severity = {
+    frequency: "자주",
+    duration: "몇 달",
+    impact: "잠을 못 자요",
+    aggression: "친구를 때려요",
+  };
+  const prompt = async (body: string, turns: ReturnType<typeof turn>[]) => {
+    let seen: ClaudeRequest | undefined;
+    const deps = {
+      buildPack: () => Promise.resolve(PACK),
+      expand: () =>
+        Promise.resolve({
+          expansion: { domains: ["language"], topic: "말", ...severity } as unknown as Expansion,
+          model: "none",
+          ok: true,
+        }),
+      runClaude: (req: ClaudeRequest) => {
+        seen = req;
+        return Promise.reject(new Error("여기까지"));
+      },
+      systemPromptFile: "sys.md",
+      reviewPromptFile: "rev.md",
+      answerSchemaJson: "{}",
+    } as unknown as PipelineDeps;
+    await expect(answerQuestion(deps, cardQuestion(claim(body, turns)))).rejects.toThrow(
+      "여기까지",
+    );
+    return seen?.prompt ?? "";
+  };
+  const suggested = (level: number) => `권장 단계(사전 계산): ${String(level)}`;
+
+  it("앞 대화를 섞어 푼 빈도·영향·공격성은 쓰지 않는다", async () => {
+    const mixed = await prompt("", [turn("집에서도 안 보여요")]);
+    const alone = await prompt("", []);
+    expect(alone).toContain(suggested(6));
+    expect(mixed).toContain(suggested(2));
   });
 });
