@@ -545,6 +545,53 @@ describe("화면을 떠난 뒤의 저장", () => {
     expect(screen.queryByRole("link", { name: "그 날 보기" })).toBeNull();
   });
 
+  it("실패 글에 저장하지 못한 답이 무엇인지 나온다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
+      "「아직 못 봤어요」 저장하지 못했어요.",
+    );
+  });
+
+  it("답이 오지 않는 저장은 끊고 실패로 알린다", async () => {
+    const stop = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(stop.signal);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_: string, init: RequestInit = {}) =>
+        init.method === "PUT"
+          ? new Promise((__, reject) => {
+              init.signal?.addEventListener("abort", () => {
+                reject(new Error("끊김"));
+              });
+            })
+          : Promise.resolve(json(data)),
+      ),
+    );
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    expect(await screen.findByText("저장하고 있어요")).toBeInTheDocument();
+    stop.abort();
+    expect(await within(card("A")).findByRole("alert")).toHaveTextContent("연결을 확인해 주세요");
+    timeout.mockRestore();
+  });
+
+  it("없어진 번호에 답하면 홈 카드를 다시 읽는다", async () => {
+    const today = { milestone: item("A"), answeredToday: false, onThisDay: null };
+    let now: object = today;
+    stubFetch((url) => json(url.includes("/home/today") ? now : { ...data, items: [item("B")] }));
+    mount(<TodayCards />);
+    await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
+    await sent(1);
+    now = { ...today, milestone: item("B") };
+    writes[0]?.respond(json({ error: "not_found", message: "x" }, 404));
+    expect(await screen.findByText("합성 이정표 B")).toBeInTheDocument();
+  });
+
   it("적재 중 빈 목록을 읽어도 못 저장한 답 알림은 남는다", async () => {
     const qc = createQueryClient();
     await failA(qc);

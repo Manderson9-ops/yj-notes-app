@@ -20,7 +20,7 @@ import {
 import { handleUnauthorized, saveKey } from "../../lib/queryClient";
 import { cleanNote } from "../../../shared/note-text";
 import { RECORDERS, type Recorder } from "../../../shared/recorders";
-import { COPY } from "./copy";
+import { ANSWER_LABEL, COPY } from "./copy";
 
 export const milestonesKey = ["milestones"] as const;
 export const homeTodayKey = ["home", "today"] as const;
@@ -132,6 +132,9 @@ export function useSettleReactions(date: string, reactions: NoteReaction[]) {
 /** 가족 반응의 저장 키(이정표 답의 키는 번호 그대로다) */
 export const reactionKey = (date: string, recorder: Recorder) => `note:${date}:${recorder}`;
 
+/** 답이 오지 않는 저장을 실패로 알리는 때. 끊지 않으면 뒤에 누른 답도 나가지 못한다. */
+const limit = () => AbortSignal.timeout(20_000);
+
 /** 키별 저장 줄과 마지막 차례. 캐시를 지워도 남아야 해서 캐시 밖에 둔다. */
 const queues = new WeakMap<QueryClient, Map<string, { seq: number; done: Promise<void> }>>();
 let lastSeq = 0;
@@ -159,7 +162,8 @@ function enqueue(
       if (e instanceof ApiError && e.status === 401) handleUnauthorized(qc);
       // 뒤에 누른 값이 있으면 그 결과가 정한다. 항목이 없으면 그사이 로그아웃한 것이다.
       if (latest() && qc.getQueryData<SaveState>(saveKey)?.[key]) {
-        const error = `${COPY.saveFailed} ${errorLine(e) ?? ""}`;
+        const answer = value.draft?.answer;
+        const error = `${answer ? `「${ANSWER_LABEL[answer]}」 ` : ""}${COPY.saveFailed} ${errorLine(e) ?? ""}`;
         put({ seq, reaction: value.reaction, failed: value.draft?.answer, error });
       }
     }
@@ -176,6 +180,7 @@ async function sendCheck(
   try {
     const res = await api("PUT", `/milestones/${encodeURIComponent(id)}`, {
       body: { answer, recorder },
+      signal: limit(),
       schema: checkResultSchema,
     });
     await applyCheck(qc, id, res.check);
@@ -183,10 +188,15 @@ async function sendCheck(
     const status = e instanceof ApiError ? e.status : undefined;
     if (status === 401) throw e;
     // 답만 끊겼을 수 있다: 서버 값이 보낸 값과 같으면 저장된 것이다.
-    const list = await api("GET", "/milestones", { schema: milestonesSchema }).catch(() => null);
+    const list = await api("GET", "/milestones", {
+      schema: milestonesSchema,
+      signal: limit(),
+    }).catch(() => null);
     const item = list?.items.find((i) => i.id === id);
     if (item && (item.check?.answer ?? null) === answer) return applyCheck(qc, id, item.check);
+    // 없어진 번호면 홈 카드도 다른 항목으로 바뀌어야 한다.
     void qc.invalidateQueries({ queryKey: milestonesKey });
+    void qc.invalidateQueries({ queryKey: homeTodayKey });
     throw e;
   }
 }
@@ -215,13 +225,20 @@ export function useReactionSaver(date: string) {
         if (on) {
           reaction = await api("PUT", path, {
             body: { recorder, note },
+            signal: limit(),
             schema: noteReactionSchema,
           });
-        } else await api("DELETE", `${path}?recorder=${encodeURIComponent(recorder)}`);
+        } else
+          await api("DELETE", `${path}?recorder=${encodeURIComponent(recorder)}`, {
+            signal: limit(),
+          });
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) throw e;
         // 답만 끊겼을 수 있다(이정표 답과 같다).
-        const now = await api("GET", `/notes/${date}`, { schema: noteDaySchema }).catch(() => null);
+        const now = await api("GET", `/notes/${date}`, {
+          schema: noteDaySchema,
+          signal: limit(),
+        }).catch(() => null);
         const found = now?.reactions.find((r) => r.recorder === recorder);
         if (!now || !sameReaction(found, on, note)) throw e;
         reaction = found ?? null;

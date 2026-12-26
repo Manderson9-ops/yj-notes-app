@@ -16,7 +16,8 @@ export default function SummaryPage() {
   const q = useMilestones();
   const [params] = useSearchParams();
   const [memo, setMemo] = useState("");
-  const [today] = useState(() => seoulDateOf(Date.now()));
+  // 목록을 읽은 날. 자정을 넘겨 다시 보면 새로 읽어 날짜도 바뀐다.
+  const today = seoulDateOf(q.dataUpdatedAt);
   const state = useSaveState();
   const data = q.data;
   const age = data ? selectedAge(data, params.get("age")) : null;

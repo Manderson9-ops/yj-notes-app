@@ -31,19 +31,20 @@ export class ApiError extends Error {
 export async function api<S extends Parser<unknown>>(
   method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
-  options: { body?: unknown; schema: S },
+  options: { body?: unknown; schema: S; signal?: AbortSignal },
 ): Promise<ReturnType<S["parse"]>>;
 export async function api(
   method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
-  options?: { body?: unknown },
+  options?: { body?: unknown; signal?: AbortSignal },
 ): Promise<undefined>;
 export async function api(
   method: string,
   path: string,
-  options: { body?: unknown; schema?: Parser<unknown> } = {},
+  options: { body?: unknown; schema?: Parser<unknown>; signal?: AbortSignal } = {},
 ): Promise<unknown> {
   const init: RequestInit = { method, credentials: "same-origin", headers: {} };
+  if (options.signal) init.signal = options.signal;
   if (options.body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(options.body);
