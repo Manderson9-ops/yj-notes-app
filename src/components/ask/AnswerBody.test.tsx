@@ -226,3 +226,27 @@ describe("근거 보이기(A4)", () => {
     expect(b).not.toHaveTextContent("checkup:1");
   });
 });
+
+describe("찾은 자료에 기댄 NHS 할 일", () => {
+  it("할 일 옆은 이용 조건 글, 근거 줄의 기관 이름은 NHS 한 번", () => {
+    const ref = "합성 NHS 자료";
+    const license =
+      "Contains public sector information licensed under the Open Government Licence v3.0.";
+    const url = "https://www.nhs.uk/synthetic/food";
+    const answer: Answer = {
+      ...BASE,
+      evidence: [{ ref, point: "합성 근거" }],
+      tryNow: [{ action: "합성 할 일", basis: ref }],
+      sources: [
+        { ref, mode: "full", status: "confirmed", org: "NHS", url, license, quote: "Synthetic." },
+      ],
+    };
+    const c = render(
+      <AnswerBody answer={answer} level={5} sources={[{ ref, tag: "합성", url, quote: null }]} />,
+    ).container;
+    expect(need(c, "[data-testid='ask-source']").textContent).toContain(`관리자 확인 · ${license}`);
+    const line = need(c, ".ask-basis li");
+    expect(line.querySelector(".ask-src-org")?.textContent).toBe("NHS");
+    expect(line.textContent.split(license)).toHaveLength(2);
+  });
+});

@@ -380,6 +380,23 @@ describe("AskDetailPage (진행·답변·의견)", () => {
     expect(full.textContent).toContain("질문과 이어져요");
   });
 
+  it("힘들다고 한 질문이면 첫 화면과 전체 모두 「질문하신 분께」가 맨 위다(T-K6)", async () => {
+    const answer = { ...ANSWER, oneLine: "합성 한 문장 답이에요." };
+    routes["GET /ask/7"] = () =>
+      json(200, {
+        ...detail("done", { answer: { level: 5, answer, createdAt: "x", totalMs: 1 } }),
+        question: { ...detail("done").question, body: "너무 힘들어요" },
+      });
+    renderAt("/ask/7");
+    const card = await screen.findByRole("article", { name: "1번째 답" });
+    const top = (el: HTMLElement) => within(el).getAllByRole("heading", { level: 3 })[0];
+    expect(top(card)).toHaveTextContent("질문하신 분께");
+    await userEvent.click(within(card).getByRole("button", { name: "자세히 보기" }));
+    expect(top(await screen.findByRole("article", { name: "1번째 답 전체" }))).toHaveTextContent(
+      "질문하신 분께",
+    );
+  });
+
   it("행동 질문이 아닌 답(not_behavior)은 단계 배지·기록 없이 요약과 안내 한 줄만 보인다", async () => {
     const NB = {
       kind: "not_behavior",

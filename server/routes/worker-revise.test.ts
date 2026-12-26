@@ -684,11 +684,53 @@ describe("답의 출처(T-K6)", () => {
     }
     const get = async () =>
       (await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`)).json<Body>();
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", URL_A);
     expect((await get()).answer.answer.sources).toEqual([SOURCE]);
     sql("UPDATE evidence_found SET status = 'discarded' WHERE url = ?", URL_A);
     const after = await get();
     const hidden = { ref: "E-SYN-1", mode: "link", status: "confirmed", org: "관리자가 뺀 자료" };
     expect(after.answer.answer.sources).toEqual([hidden]);
     expect(after.history[0]?.answer.sources).toEqual([hidden]);
+  });
+});
+
+describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
+  const source = (status: "sealed" | "unconfirmed") => ({
+    ref: REF,
+    mode: "link" as const,
+    status,
+    org: "합성 보건 기관",
+    url: URL_A,
+  });
+  async function uploaded(status: "sealed" | "unconfirmed"): Promise<number> {
+    const id = await ask();
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const body = workerAnswerBody(5, { sources: [source(status)] });
+    const res = await workerCall(h, "POST", `/api/worker/ask/${String(id)}/answer`, body);
+    expect(res.status).toBe(200);
+    await report(id);
+    return id;
+  }
+  const shown = async (id: number) => {
+    const res = await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`);
+    const d = await res.json<{ answer: { answer: { sources: Record<string, unknown>[] } } }>();
+    return d.answer.answer.sources[0];
+  };
+  const decide = (status: string) =>
+    sql("UPDATE evidence_found SET status = ?1 WHERE url = ?2", status, URL_A);
+
+  it("올린 뒤 관리자가 확인하면 「관리자 확인」, 거두면 「확인 전」", async () => {
+    const id = await uploaded("unconfirmed");
+    expect(await shown(id)).toMatchObject({ status: "unconfirmed" });
+    decide("confirmed");
+    expect(await shown(id)).toMatchObject({ status: "confirmed", url: URL_A });
+    decide("unconfirmed");
+    expect(await shown(id)).toMatchObject({ status: "unconfirmed" });
+  });
+
+  it("같은 주소를 버려도 정식 DB 항목은 그대로다", async () => {
+    const id = await uploaded("sealed");
+    decide("discarded");
+    expect(await shown(id)).toEqual(source("sealed"));
   });
 });

@@ -2,6 +2,7 @@
 // 행동 질문 답의 본문(T-K6). 대화 속 첫 화면(ThreadAnswer)과 전체 카드(AnswerCard)가 같은 순서로 그린다.
 import type { ReactNode } from "react";
 import { GENERAL_BASIS, type Answer, type AnswerSource } from "../../../shared/ask-schema";
+import { NHS_LICENSE } from "../../../shared/research-hosts";
 import type { Revision } from "../../../shared/research-view";
 import { evidenceLabel } from "../../lib/ask/evidence";
 import { CallLine } from "./CrisisCard";
@@ -13,6 +14,7 @@ export const ASK_QUALITY_TARGET = 9.5;
 const FIRST_AVOID = 2;
 const FIRST_UPIF = 2;
 const FIRST_RECORDS = 3;
+const NHS_URL = /^https:\/\/([a-z0-9-]+\.)*nhs\.uk(\/|$)/i;
 
 /** 찾은 자료로 고친 답의 출처(T-K5). */
 export type CardSources = Revision["sources"];
@@ -68,6 +70,8 @@ export function TryNowList({
         const own = answer.sources?.find((s) => s.ref === t.basis);
         const linked = revised && own?.url ? own : undefined;
         const url = linked?.url ?? revised?.url;
+        // NHS 는 옮긴 줄에 기관 이름 대신 이용 조건 글을 보인다
+        const orgSlot = linked && NHS_URL.test(linked.url ?? "") ? NHS_LICENSE : linked?.org;
         const excerpt = own?.mode === "excerpt" ? own : undefined;
         const quote = excerpt?.quote ?? (linked ? undefined : revised?.quote);
         return (
@@ -82,7 +86,7 @@ export function TryNowList({
             {revised ? (
               <span className="meta" data-testid="ask-source">
                 {" "}
-                {linked ? `${STATUS_WORD[linked.status]} · ${linked.org}` : revised.tag}
+                {linked ? `${STATUS_WORD[linked.status]} · ${String(orgSlot)}` : revised.tag}
                 {url ? (
                   <>
                     {" · "}

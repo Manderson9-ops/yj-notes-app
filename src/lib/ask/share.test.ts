@@ -119,6 +119,17 @@ describe("T-K6 공유 글", () => {
     ],
   };
 
+  it("발췌 자료는 기관과 주소만, 이용 조건 글이 있는 자료는 근거 줄 다음에 글을 붙인다", () => {
+    const sources = next.sources.map((s) =>
+      s.ref === "A" ? { ...s, mode: "excerpt" as const } : { ...s, license: "합성 이용 조건 글" },
+    );
+    const t = buildShareText({ ...base, mode: "full", answer: { ...next, sources } });
+    expect(t).toContain(
+      "- 합성 기관 https://example.org/a\n- 옮긴 말 B https://example.org/b\n  합성 이용 조건 글",
+    );
+    expect(t).not.toContain("옮긴 말 A");
+  });
+
   it("크기 줄 다음은 한 문장이고 까닭을 싣는다. 링크 자료는 옮긴 말 대신 기관과 주소", () => {
     const t = buildShareText({ ...base, mode: "full", answer: next });
     expect(t).toContain("· 방법 바꾸며 1주 기록\n합성 한 문장 답이에요.");

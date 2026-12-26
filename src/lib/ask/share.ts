@@ -88,12 +88,17 @@ const DROP_ORDER = [
   "contact",
 ] as const;
 
-/** 근거 줄. 발췌·링크만 보일 수 있는 자료는 모델의 글 대신 기관 이름과 주소를 싣는다. */
+/**
+ * 근거 줄. 발췌·링크만 보일 수 있는 자료는 모델의 글 대신 기관 이름과 주소를 싣는다.
+ * 이용 조건 글이 있는 자료(full)는 바로 다음 줄에 붙인다.
+ */
 function evidenceLines(a: Answer): string[] {
-  return a.evidence.map((e) => {
+  return a.evidence.flatMap((e) => {
     const s = a.sources?.find((x) => x.ref === e.ref);
-    if (s?.mode === "link" || s?.mode === "excerpt") return `- ${s.org}${s.url ? ` ${s.url}` : ""}`;
-    return `- ${e.point}${s?.url ? ` ${s.url}` : ""}`;
+    if (s?.mode === "link" || s?.mode === "excerpt")
+      return [`- ${s.org}${s.url ? ` ${s.url}` : ""}`];
+    const line = `- ${e.point}${s?.url ? ` ${s.url}` : ""}`;
+    return s?.mode === "full" && s.license ? [line, `  ${s.license}`] : [line];
   });
 }
 
