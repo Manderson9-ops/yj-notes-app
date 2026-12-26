@@ -521,6 +521,9 @@ describe("동시에 시작한다", () => {
       links: [{ url: CDC, tag: "열어 본 글" }],
       ask: "영유아 검진을 받는 소아청소년과나 가까운 육아종합지원센터에 물어봐요",
     });
+    // 「찾아본 곳」에 쓸 칸은 허용 목록이 아니라 실제로 연 호스트다(T-K6)
+    const row = h.fake.sqlite.prepare("SELECT places FROM ask_find").get() as { places: string };
+    expect(JSON.parse(row.places)).toEqual(["cdc.gov"]);
   });
 });
 

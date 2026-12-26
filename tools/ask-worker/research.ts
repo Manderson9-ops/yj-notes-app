@@ -878,7 +878,6 @@ export function createResearcher(deps: ResearchDeps): Researcher {
         dailyMax: deps.dailyMax,
         pingMs: deps.pingMs ?? RESEARCH_PING_MS,
         mirrorPath: deps.mirrorPath,
-        allowHosts: deps.allow.allow.map((a) => a.host),
         denylist: deps.denylist,
         log: deps.log,
         now,
