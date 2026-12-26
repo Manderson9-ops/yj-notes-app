@@ -780,10 +780,15 @@ const LABEL_MAX = 80;
 /** 개월로 읽을 수 없는 연령대 제목: 단위 없는 나이(`Ages 9-12`·`Grade 3`)와 다른 연령대 낱말. */
 const OTHER_STAGE =
   /\bages?\s+\p{Nd}|\bgrades?\s*\p{Nd}|\b(?:teen\p{L}*|pre-?teen\p{L}*|tweens?|adolescen\p{L}*|pubert\p{L}*|youth|baby|babies|newborns?|infants?|kindergart\p{L}*|school[-\s]?age\p{L}*|school[-\s]?(?:children|child|kids?)|(?:elementary|primary|middle|high)[-\s]school\p{L}*|(?:big|older)\s(?:kids|children)|young\sadults?|adults?\sonly|for\sadults)\b|초등|중학|고등학생|고학년|학령기|사춘기|청소년|성인|신생아|영아|(?<!유)아기/u;
-/** 다른 연령대 낱말이 있어도 어린아이가 대상인 제목: 유아 낱말, 유치원·초등 입학 준비, 「youth sports」. */
-const ALSO_YOUNG =
-  /\b(?:toddlers?|preschool\p{L}*|young\schildren|youth\ssports?)\b|\b(?:ready\sfor|get(?:ting)?\sready\sfor|prepar\p{L}+[^.]{0,20}\sfor|start(?:ing)?|transition\p{L}*\sto)\skindergarten\b|(?<![가-힣])(?:영)?유아|유치원|(?:유치원|초등(?:학교)?)\s*입학/u;
-const otherStage = (low: string): boolean => OTHER_STAGE.test(low) && !ALSO_YOUNG.test(low);
+/** 다른 연령대 낱말이 있어도 어린아이가 대상인 제목: 입학 준비와 「youth sports」. */
+const ENTRY =
+  /\byouth\ssports?\b|\b(?:ready\sfor|prepar\p{L}+[^.]{0,20}\sfor|start(?:ing)?|transition\p{L}*\sto)\skindergarten\b|(?:유치원|초등(?:학교)?)\s*입학\s*(?:준비|전)/u;
+/** 학령기·청소년·어른: 유아 낱말이 함께 있어도 다른 나이대다. */
+const OLDER =
+  /\bgrades?\s*\p{Nd}|\b(?:teen\p{L}*|pre-?teen\p{L}*|tweens?|adolescen\p{L}*|pubert\p{L}*|youth|school[-\s]?age\p{L}*|school[-\s]?(?:children|child|kids?)|(?:elementary|primary|middle|high)[-\s]school\p{L}*|(?:big|older)\s(?:kids|children)|adults?)\b|초등|중학|고등학생|고학년|학령기|사춘기|청소년|성인/u;
+const YOUNG = /\b(?:toddlers?|preschool\p{L}*|young\schildren)\b|(?<![가-힣])(?:영)?유아|유치원/u;
+const otherStage = (low: string): boolean =>
+  OTHER_STAGE.test(low) && !ENTRY.test(low) && (OLDER.test(low) || !YOUNG.test(low));
 /** 아이가 아닌 사람(임신·수유 중인 사람)을 위한 제목. */
 const NOT_A_CHILD =
   /\b(?:pregnan\p{L}*|expectant\s(?:mothers?|parents?)|breastfeeding\s(?:women|mothers?|moms?))\b|임신부|임산부|임신\s?중|수유부/u;
@@ -795,7 +800,7 @@ const SPECIAL_NEEDS =
  * 영어는 그 말만 있거나 this/these 로 가리키거나 「:」로 끝날 때, 한국어는 하지 말라는 말로 맺거나 목록을 가리킬 때.
  */
 const PROHIBITS =
-  /^\s*(?:do not|don['’]?ts?|never|avoid|stop)(?:\s+(?:do|say|doing|saying))?(?:\s+(?:this|these(?:\s+things)?|that|the following))?\s*[:!.]?\s*$|^\s*(?:do not|don['’]?t|never|avoid)\b.*:\s*$|^\s*(?:what not to|things (?:not to|to avoid)|not to do)\b|\bdo not do\b|\b(?:to avoid|to stop doing)\s*:?\s*$|하지\s*(?:마세요|마십시오|마요|마라|말아요|말아\s*주세요|말아야|말\s*것|않아야)|(?:이런|다음)[^.]*지\s*(?:않|말)|(?:하지|지)\s*(?:말아야|않아야)\s*할|^\s*하지\s*(?:말|않)[가-힣]*\s*(?:것|행동|일|말)|금지\s*(?:행동|사항|목록|해야|:|$)|피해야\s*할|피할\s*(?:것|일|행동|말)|삼가/;
+  /^\s*(?:do not|don['’]?ts?|never|avoid|stop)(?:\s+(?:do|say|doing|saying))?(?:\s+(?:this|these(?:\s+things)?|that|the following))?\s*[:!.]?\s*$|^\s*(?:do not|don['’]?t|never|avoid)\b.*:\s*$|^\s*(?:do not|don['’]?t|never|avoid)\s+(?:(?:these|this|the following)\b|(?:giv|feed|offer|serv|leav|shak|hit|spank|forc)(?:e|ing)?\b|(?:let|put)(?:ting)?\b)|^\s*(?:what not to|things (?:not to|to avoid)|not to do)\b|\bdo not do\b|\b(?:to avoid|to stop doing)\s*:?\s*$|하지\s*(?:마세요|마십시오|마요|마라|말아요|말아\s*주세요|말아야|말\s*것|않아야)|(?:이런|다음)[^.]*지\s*(?:않|말)|(?:하지|지)\s*(?:말아야|않아야)\s*할|^\s*하지\s*(?:말|않)[가-힣]*\s*(?:것|행동|일|말)|금지\s*(?:행동|사항|목록|해야|:|$)|피해야\s*할|피할\s*(?:것|일|행동|말)|삼가/;
 /** 다시 어린아이 이야기로 돌아오는 짧은 줄과, 하라는 말을 여는 짧은 줄. */
 const OWN_STAGE = /^\s*(?:for\s+)?(?:toddlers?|preschool\p{L}*)\b|^\s*(?:유아|영유아)(?!아)/u;
 const DO_LABEL =
