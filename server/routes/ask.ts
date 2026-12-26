@@ -9,6 +9,7 @@ import { workerOnline } from "../ask/seen";
 import { parseFollowup } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { findBlock, laterFound } from "../research/find-block";
+import { hideDiscardedSources } from "../research/hide-sources";
 import { revisionsOf } from "../research/revisions";
 import { researchBlock } from "./research";
 import {
@@ -19,6 +20,7 @@ import {
   ASK_CARD_NOTES,
   ASK_REASK_MAX,
   ASK_VOTERS_MAX,
+  type Answer,
   type AskCardNote,
   type AskCardStatus,
   type AskStatus,
@@ -305,6 +307,29 @@ askRoutes.get("/api/ask/:id", async (c) => {
       review_score: number | null;
       created_at: string;
     }>();
+  const hist = await db
+    .prepare(
+      "SELECT version, level, answer_json, created_at FROM ask_answer_history WHERE question_id = ?1 ORDER BY version",
+    )
+    .bind(id)
+    .all<{ version: number; level: number; answer_json: string; created_at: string }>();
+  const read = (json: string): Answer | null => {
+    try {
+      const p = AnswerSchema.safeParse(JSON.parse(json));
+      return p.success ? p.data : null;
+    } catch {
+      return null;
+    }
+  };
+  const now = ans ? read(ans.answer_json) : null;
+  const past = hist.results.flatMap((h) => {
+    const parsed = read(h.answer_json);
+    return parsed ? [{ ...h, parsed }] : [];
+  });
+  const shown = await hideDiscardedSources(db, [
+    ...(now ? [now] : []),
+    ...past.map((h) => h.parsed),
+  ]);
   let answer: {
     /** 행동 질문이 아닌 답(not_behavior)·위기 안내(crisis)는 DB 에 단계가 있지만 API 는 null 로 숨긴다. */
     level: number | null;
@@ -314,23 +339,15 @@ askRoutes.get("/api/ask/:id", async (c) => {
     reviewScore: number | null;
   } | null = null;
   let currentCrisis: CrisisKind[] | null = null;
-  if (ans) {
-    let parsed: ReturnType<typeof AnswerSchema.safeParse> | null;
-    try {
-      parsed = AnswerSchema.safeParse(JSON.parse(ans.answer_json));
-    } catch {
-      parsed = null;
-    }
-    if (parsed?.success) {
-      answer = {
-        level: hidesLevel(parsed.data.kind) ? null : ans.level,
-        answer: parsed.data,
-        createdAt: ans.created_at,
-        totalMs: ans.total_ms,
-        reviewScore: ans.review_score,
-      };
-      currentCrisis = parsed.data.crisis ?? null;
-    }
+  if (ans && now) {
+    answer = {
+      level: hidesLevel(now.kind) ? null : ans.level,
+      answer: shown(now),
+      createdAt: ans.created_at,
+      totalMs: ans.total_ms,
+      reviewScore: ans.review_score,
+    };
+    currentCrisis = now.crisis ?? null;
   }
   // 메모(해 봤어요)만. 도움 여부는 votes 로 간다.
   const fb = await db
@@ -345,29 +362,12 @@ askRoutes.get("/api/ask/:id", async (c) => {
     )
     .bind(id)
     .all<{ by: string; helpful: number; reason: string | null; updated_at: string }>();
-  const hist = await db
-    .prepare(
-      "SELECT version, level, answer_json, created_at FROM ask_answer_history WHERE question_id = ?1 ORDER BY version",
-    )
-    .bind(id)
-    .all<{ version: number; level: number; answer_json: string; created_at: string }>();
-  const history: { version: number; level: number | null; createdAt: string; answer: unknown }[] =
-    [];
-  for (const h of hist.results) {
-    let parsed: ReturnType<typeof AnswerSchema.safeParse> | null;
-    try {
-      parsed = AnswerSchema.safeParse(JSON.parse(h.answer_json));
-    } catch {
-      parsed = null;
-    }
-    if (!parsed?.success) continue;
-    history.push({
-      version: h.version,
-      level: hidesLevel(parsed.data.kind) ? null : h.level,
-      createdAt: h.created_at,
-      answer: parsed.data,
-    });
-  }
+  const history = past.map((h) => ({
+    version: h.version,
+    level: hidesLevel(h.parsed.kind) ? null : h.level,
+    createdAt: h.created_at,
+    answer: shown(h.parsed),
+  }));
   const turnRows = await db
     .prepare(
       `SELECT id, seq, kind, asked_by, body, reask_reason, red_flag, status, reply_json, review_score,

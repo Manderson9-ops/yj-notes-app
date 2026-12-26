@@ -651,3 +651,44 @@ describe("ref 겹침과 올라간 뒤 버린 자료", () => {
     expect(current().answer_json).toContain("앞 판 할 일");
   });
 });
+
+describe("답의 출처(T-K6)", () => {
+  const SOURCE = {
+    ref: "E-SYN-1",
+    mode: "excerpt" as const,
+    status: "confirmed" as const,
+    org: "합성 보건 기관",
+    quote: "합성 인용 문장이에요.",
+    quoteLang: "ko" as const,
+    url: URL_A,
+  };
+
+  it("출처가 든 답은 올라가고, 버린 자료의 링크·발췌는 지금 답과 이전 답에서 숨긴다", async () => {
+    const id = await ask();
+    expect((await report(id)).status).toBe(200);
+    expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+    const res = await workerCall(
+      h,
+      "POST",
+      `/api/worker/ask/${String(id)}/answer`,
+      workerAnswerBody(5, { sources: [SOURCE] }),
+    );
+    expect(res.status).toBe(200);
+    sql(
+      `INSERT INTO ask_answer_history (question_id, version, level, answer_json, created_at)
+       SELECT question_id, 1, level, answer_json, created_at FROM ask_answer`,
+    );
+    interface Body {
+      answer: { answer: { sources: unknown[] } };
+      history: { answer: { sources: unknown[] } }[];
+    }
+    const get = async () =>
+      (await sessionCall(h, cookie, "GET", `/api/ask/${String(id)}`)).json<Body>();
+    expect((await get()).answer.answer.sources).toEqual([SOURCE]);
+    sql("UPDATE evidence_found SET status = 'discarded' WHERE url = ?", URL_A);
+    const after = await get();
+    const hidden = { ref: "E-SYN-1", mode: "link", status: "confirmed", org: "관리자가 뺀 자료" };
+    expect(after.answer.answer.sources).toEqual([hidden]);
+    expect(after.history[0]?.answer.sources).toEqual([hidden]);
+  });
+});
