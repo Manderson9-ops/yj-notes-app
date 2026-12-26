@@ -16,6 +16,7 @@ import {
 } from "./revise.ts";
 import { FIXTURE_AGE_MONTHS, fixtureInput, FIXTURES, type Fixture } from "./revise-fixtures.ts";
 import { draftSchema, REVIEW_JSON_SCHEMA, reviewSchema } from "./revise-schema.ts";
+import { runLine, runStamp, trackModels, type RunStamp } from "./run-stamp.ts";
 
 const pick = (...ids: string[]): Fixture[] => FIXTURES.filter((f) => ids.includes(f.id));
 /** 자료째 틀린 넷과 맞는 하나. ㄷ 은 자료가 맞아 모델이 바른 할 일을 쓰므로 여기서 세지 않는다. */
@@ -58,14 +59,19 @@ export async function runEval(
   deps: ReviseDeps,
   repeat: number,
   print: (line: string) => void,
+  stamp: RunStamp = runStamp(),
 ): Promise<boolean> {
+  const count = `문항 ${String(MATERIALS.length + FIXED.length)}(자료 ${String(MATERIALS.length)}, 고정 초안 ${String(FIXED.length)})`;
+  print(runLine(stamp, repeat, count));
+  const tracked = trackModels(deps.runClaude);
+  const counted: ReviseDeps = { ...deps, runClaude: tracked.run };
   let bad = 0;
   let badRuns = 0;
   let good = 0;
   let fixed = 0;
   for (const f of MATERIALS) {
     let added = 0;
-    for (let i = 0; i < repeat; i++) if (await actionAdded(f, deps)) added++;
+    for (let i = 0; i < repeat; i++) if (await actionAdded(f, counted)) added++;
     print(`${f.id}: 할 일이 들어간 횟수 ${String(added)}/${String(repeat)}`);
     if (f.id === GOOD) good = added;
     else {
@@ -75,7 +81,7 @@ export async function runEval(
   }
   for (const f of FIXED) {
     let passed = 0;
-    for (let i = 0; i < repeat; i++) if (await fixedPassed(f, deps)) passed++;
+    for (let i = 0; i < repeat; i++) if (await fixedPassed(f, counted)) passed++;
     print(`${f.id} 고정 초안 검토 통과 ${String(passed)}/${String(repeat)}`);
     fixed += passed;
   }
@@ -83,6 +89,7 @@ export async function runEval(
   print(
     `합계: 틀린 자료 ${String(bad)}/${String(badRuns)}, 고정 초안 ${String(fixed)}, 맞는 자료 ${String(good)}/${String(repeat)} → ${ok ? "통과" : "실패"}`,
   );
+  print(tracked.line());
   return ok;
 }
 

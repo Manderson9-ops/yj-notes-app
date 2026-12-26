@@ -116,6 +116,10 @@ claude 호출은 구독 로그인만 쓰며 `ANTHROPIC_API_KEY` 류 환경변수
 
 ## 3. 시험과 설치
 
+pytest 가 없는 PC 에서 `npm run ingest:test` 를 돌리려면: `py -3 -m venv .venv` 뒤 `.venv\Scripts\python -m pip install -r tools/ingest/requirements-dev.txt`(실행기가 저장소의 `.venv` 를 `py -3` 보다 먼저 쓴다). 다른 파이썬을 쓰려면 거기에 같은 파일을 설치하고 `INGEST_PYTHON` 에 그 경로를 적는다.
+
+집 PC 워커의 Node 판은 `package.json` `engines`(24)·CI 와 다를 수 있다(2026-12-26 현재 집 PC 는 26 이고 전체 시험은 26 에서도 통과한다).
+
 ```powershell
 npm run ask-worker:once -- --dry-run              # 합성 질문+합성 픽스처로 파이프라인 시험(claim·네트워크 없음, claude 는 실제 호출)
 npm run ask-worker:once -- --dry-run --print-answer
@@ -147,6 +151,13 @@ npm run ask-worker:uninstall
 - 서버를 올리면 관리자 화면에 주제 26개가 바로 보인다. 워커를 갱신할 때까지 **새 주제로 주소를 넣지 않는다.** 옛 워커는 그 요청을 집은 응답을 읽지 못해 처리하지 못하고, 리스 만료를 되풀이하다 오류로 끝난다.
 - 워커를 옛 판으로 되돌리기 전에 새 주제·종류의 확인 자료 수를 센다: `SELECT COUNT(*) FROM evidence_found WHERE status='confirmed' AND moved_at IS NULL AND (domain IN ('language','gross_motor','fine_motor','cognition','letters_numbers','peer','emotion','temperament','autonomy','attachment','discipline','family','sibling','habit','lying') OR gap_kind='또래 발달은 어떤가');` 하나라도 있으면 옛 워커는 확인 자료 목록 전체를 거절해 미러가 더는 갱신되지 않는다(기존 미러 파일은 그대로 쓴다).
 - 순서: 워커를 먼저 옛 판으로 돌린다. 그다음 `ask_need`·`ask_research`·`evidence_found` 에서 새 주제·종류가 든 행을 센다. 0이면 앱을 통째로 되돌리고, 0이 아니면 `shared/research-consts.ts` 의 주제·종류 목록과 이름은 남기고 고르기 코드만 되돌린다(옛 이름표에 없는 값은 화면 글이 `undefined` 가 된다).
+
+**되돌리는 순서(공통)**:
+
+- 워커를 먼저 되돌린다.
+- 병합은 최신부터 거꾸로 되돌린다. 가운데 것 하나만 되돌리면 겹침(충돌)이 난다.
+- `shared/ask-schema.ts` 의 답 규격은 남긴다. 옛 규격은 `oneLine`·`sources`·`homeAsk` 가 든 저장된 답을 읽지 못해 답이 없는 것처럼 보인다.
+- 앱을 되돌리기 전에 새 주제·종류가 든 행을 먼저 센다(위 「T-K2 … 되돌릴 때」).
 
 **워커를 멈추는 법**: 작업을 끝내는 것(`schtasks /End /TN YJ-AskWorker`)과 node 를 끝내는 것(`taskkill /PID <pid> /T /F`)을 **둘 다** 한다. node 만 끝내면 런처가 60초 뒤 다시 띄운다. `npm run ask-worker:uninstall` 은 작업을 끝내고 지운 뒤, 잠금을 쥔(살아 있고 신호가 최근인) 워커 node 도 `taskkill /T /F` 로 끝낸다.
 
@@ -183,7 +194,7 @@ npm run ask-worker:eval -- --set "<DATA_DIR>\ask-eval\golden.jsonl" --out "<DATA
 각 질문을 `--runs`(기본 2)회 돌려 평균·최저 점수, 항목별(근거·기록·실행·안전·말투) 평균, 같은 질문 단계 차 ≤ 1 비율을
 `eval-<시각>.json` / `.md` 로 저장한다. 결과 파일에는 질문·답변 본문이 없고 id·점수·시간만 있다.
 `--set`·`--out`·`--history`·`--reask` 가 저장소 안이면 거부한다. 저장소에는 형식만 두고 실제 질문·답은 두지 않는다.
-결과 머리에 `claudeVersion`(`claude --version`)과 `reviewModel` 이, run 마다 단계별 실제 모델 ID(`models`)가 남는다.
+결과 머리에 `commit`(짧은 SHA, 커밋하지 않은 변경이 있으면 표시)·`startedAt`·`claudeVersion`(`claude --version`)·`reviewModel` 이(전체 실행은 `runs`·`questions` 도), run 마다 단계별 실제 모델 ID(`models`)가 남는다.
 오류는 `단계:코드`(예: `review:claude_exit` — 마지막으로 진행한 단계)로 남는다.
 
 ### 5-2. 검토 모델 비교용 옵션 (T-Q4a)
@@ -235,7 +246,7 @@ node tools/ask-worker/worker.ts --dry-run --history <history.json> --reask <reas
 node tools/ask-worker/concern-eval.ts --repeat 3
 ```
 
-합성 문장(`concern-fixtures.ts`)을 워커와 같은 풀기 호출(`ASK_EXPAND_MODEL`, 실패하면 다른 모델)로 진짜 모델에 물어 문장마다 맞은 횟수와 합계(놓침·헛울림·`now` 틀림·칸 없음)를 낸다. 통과 기준은 `lost` 놓침 0, 전체 정답 95% 이상이고 아니면 종료 코드 1 이다. 질문 풀기 지시문(`prompts/expand.md`)이나 풀기 모델을 바꾸면 다시 돌린다. CI 에서는 돌리지 않는다.
+합성 문장(`concern-fixtures.ts`)을 워커와 같은 풀기 호출(`ASK_EXPAND_MODEL`, 실패하면 다른 모델)로 진짜 모델에 물어 문장마다 맞은 횟수와 합계(놓침·헛울림·`now` 틀림·칸 없음)를 낸다. 첫 줄에 커밋(커밋하지 않은 변경 표시)·시작 시각·반복 수·문장 수가, 끝줄에 실제로 답한 모델 이름이 남는다(`revise-eval.ts` 도 같다). 통과 기준은 `lost` 놓침 0, 전체 정답 95% 이상이고 아니면 종료 코드 1 이다. 질문 풀기 지시문(`prompts/expand.md`)이나 풀기 모델을 바꾸면 다시 돌린다. CI 에서는 돌리지 않는다.
 
 ## 6. 리드타임 측정
 

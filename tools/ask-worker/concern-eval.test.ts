@@ -5,6 +5,8 @@ import { runEval } from "./concern-eval.ts";
 import { CONCERN_CASES, type ConcernCase } from "./concern-fixtures.ts";
 import { EMPTY_EXPANSION, type Expansion } from "./expand.ts";
 
+const STAMP = { commit: "abc1234(고친 파일 있음)", startedAt: new Date("2020-03-06T01:02:03Z") };
+
 const LIST: ConcernCase[] = [
   { turn: "합성 가", kind: "lost", now: true },
   { turn: "합성 나", kind: "not_yet", now: false, origin: "합성 처음" },
@@ -21,8 +23,8 @@ const run = async (reply: (prompt: string) => Concern, list = LIST) => {
       model: "synthetic",
     });
   const lines: string[] = [];
-  const ok = await runEval({ runClaude }, 2, (l) => lines.push(l), list);
-  return { ok, last: lines.at(-1), lines };
+  const ok = await runEval({ runClaude }, 2, (l) => lines.push(l), list, STAMP);
+  return { ok, last: lines.at(-2), lines };
 };
 
 const right = (prompt: string): Concern =>
@@ -42,6 +44,14 @@ describe("concern-eval", () => {
     expect(ok).toBe(true);
     expect(last).toBe("합계: 정답 6/6, 놓침 0(lost 0), 헛울림 0, now 틀림 0, 칸 없음 0 → 통과");
     expect(seen.some((p) => p.includes("합성 나\n(처음 질문) 합성 처음"))).toBe(true);
+  });
+
+  it("첫 줄은 커밋·시작 시각·반복·문장 수, 끝줄은 답한 모델이다", async () => {
+    const { lines } = await run(right);
+    expect(lines[0]).toBe(
+      "실행: 커밋 abc1234(고친 파일 있음), 시작 2020-03-06T01:02:03.000Z, 반복 2, 문장 3",
+    );
+    expect(lines.at(-1)).toBe("답한 모델: synthetic");
   });
 
   it("모두 none 이면 놓침을 센다", async () => {

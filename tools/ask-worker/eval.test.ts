@@ -54,7 +54,7 @@ const cfg: WorkerConfig = {
   researchAllowlist: "",
   home: root,
 };
-const io = { cfg, claudeVersion: "9.9.9 (Claude Code)", now: () => STAMP };
+const io = { cfg, claudeVersion: "9.9.9 (Claude Code)", now: () => STAMP, commit: "abc1234" };
 
 const reqs: ClaudeRequest[] = [];
 let handGen = 0;
@@ -122,6 +122,16 @@ describe("전체 실행: --review-model · 오류 단계 꼬리표 · 모델 ID 
     );
     expect(r.claudeVersion).toBe("9.9.9 (Claude Code)");
     expect(r.reviewModel).toBe("sonnet");
+    expect(r).toMatchObject({
+      commit: "abc1234",
+      startedAt: STAMP.toISOString(),
+      runs: 2,
+      questions: 3,
+    });
+    const md = readdirSync(fullOut).find((n) => n.endsWith(".md")) ?? "";
+    expect(readFileSync(join(fullOut, md), "utf8")).toContain(
+      `실행: 커밋 abc1234, 시작 ${STAMP.toISOString()}, 반복 2, 문항 3, 답한 모델: claude-opus-x, claude-sonnet-x`,
+    );
     const [g01, g02, g03] = r.items;
     expect(g01?.runs).toHaveLength(2);
     expect(g01?.runs[0]?.models).toEqual({ generate: "claude-opus-x", review: "claude-sonnet-x" });

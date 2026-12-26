@@ -87,7 +87,12 @@ export function summarize(items: EvalItem[]): EvalSummary {
   };
 }
 
-export function renderMarkdown(s: EvalSummary, items: EvalItem[], when: string): string {
+export function renderMarkdown(
+  s: EvalSummary,
+  items: EvalItem[],
+  when: string,
+  runInfo?: string,
+): string {
   const rows = items.map((i) =>
     i.error
       ? `| ${i.id} | 실패(${i.error}) | | | |`
@@ -98,6 +103,7 @@ export function renderMarkdown(s: EvalSummary, items: EvalItem[], when: string):
   return [
     `# 물어보기 골든 세트 평가 (${when})`,
     "",
+    ...(runInfo ? [runInfo, ""] : []),
     `- 질문 수: ${s.questions} (실패 ${s.failed.length})`,
     `- 평균 점수: ${s.avgScore} / 최저: ${s.minScore} (목표 평균 ≥ 9.5)`,
     `- 단계 일관성(같은 질문 2회, |Δ| ≤ 1): ${s.levelConsistent}/${s.levelChecked}`,

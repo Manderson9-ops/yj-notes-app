@@ -58,6 +58,7 @@ import {
   type PipelineHooks,
 } from "./pipeline.ts";
 import { FOLLOWUP_REVIEW_PROMPT_FILE, REVIEW_PROMPT_FILE, type PromptQuestion } from "./prompts.ts";
+import { commitStamp, modelsLine, runLine, type RunStamp } from "./run-stamp.ts";
 import { makeClaudeRunner, makePipelineDeps } from "./worker.ts";
 
 const lineSchema = z.object({
@@ -207,6 +208,7 @@ export interface EvalIo {
   runClaude?: ClaudeRunner;
   claudeVersion?: string;
   now?: () => Date;
+  commit?: string;
 }
 
 const USAGE = [
@@ -269,7 +271,9 @@ export async function main(args: string[], io: EvalIo = {}): Promise<number> {
   const cfg = io.cfg ?? loadConfig({ requireToken: false });
   const reviewModel = reviewModelOpt ?? (followup ? cfg.followupReviewModel : cfg.reviewModel);
   const version = io.claudeVersion ?? claudeVersion(cfg.claudeBin);
-  const stamp = (io.now?.() ?? new Date()).toISOString().replace(/[:.]/g, "-");
+  const startedAt = io.now?.() ?? new Date();
+  const stamp = startedAt.toISOString().replace(/[:.]/g, "-");
+  const run = { commit: io.commit ?? commitStamp(), startedAt };
   mkdirSync(outDir, { recursive: true });
   if (reviewOnly) {
     return await runReviewOnly(args, reviewOnly, outDir, {
@@ -279,6 +283,7 @@ export async function main(args: string[], io: EvalIo = {}): Promise<number> {
       version,
       stamp,
       followup,
+      run,
     });
   }
   return await runFull(args, setPath ?? "", outDir, {
@@ -288,6 +293,7 @@ export async function main(args: string[], io: EvalIo = {}): Promise<number> {
     version,
     stamp,
     followup,
+    run,
   });
 }
 
@@ -298,6 +304,7 @@ interface RunCtx {
   version: string;
   stamp: string;
   followup: boolean;
+  run: RunStamp;
 }
 
 async function runFull(args: string[], setPath: string, outDir: string, c: RunCtx) {
@@ -342,14 +349,28 @@ async function runFull(args: string[], setPath: string, outDir: string, c: RunCt
     ...(base.followup ? { followup: { ...base.followup, reviewModel: c.reviewModel } } : {}),
   };
   const items: EvalItem[] = [];
-  const head = { claudeVersion: c.version, reviewModel: c.reviewModel };
+  const head = {
+    commit: c.run.commit,
+    startedAt: c.run.startedAt.toISOString(),
+    runs,
+    questions: golden.length,
+    claudeVersion: c.version,
+    reviewModel: c.reviewModel,
+  };
+  const first = runLine(c.run, runs, `문항 ${String(golden.length)}`);
+  console.log(first);
+  const answered = () =>
+    modelsLine(items.flatMap((i) => i.runs.flatMap((r) => Object.values(r.models ?? {}))));
   const flush = () => {
     const summary = summarize(items);
     writeFileSync(
       join(outDir, `eval-${c.stamp}.json`),
       JSON.stringify({ ...head, summary, items }, null, 2),
     );
-    writeFileSync(join(outDir, `eval-${c.stamp}.md`), renderMarkdown(summary, items, c.stamp));
+    writeFileSync(
+      join(outDir, `eval-${c.stamp}.md`),
+      renderMarkdown(summary, items, c.stamp, `${first}, ${answered()}`),
+    );
     if (saveAnswers) {
       writeFileSync(join(outDir, `answers-${c.stamp}.json`), JSON.stringify(saved, null, 2));
     }
@@ -479,6 +500,7 @@ async function runFull(args: string[], setPath: string, outDir: string, c: RunCt
   console.log(
     `평균 ${String(summary.avgScore)}, 최저 ${String(summary.minScore)}, 단계 일관성 ${String(summary.levelConsistent)}/${String(summary.levelChecked)}`,
   );
+  console.log(answered());
   console.log(`결과 저장: ${outDir}`);
   return 0;
 }
@@ -492,12 +514,17 @@ async function runReviewOnly(args: string[], src: string, outDir: string, c: Run
   const run = c.io.runClaude ?? makeClaudeRunner(c.cfg);
   const rows: ReviewOnlyRow[] = [];
   const out = join(outDir, `review-${c.stamp}.json`);
+  const first = runLine(c.run, 1, `답 ${String(entries.length)}`);
+  console.log(first);
+  const answered = () => modelsLine(rows.flatMap((r) => (r.model ? [r.model] : [])));
   const flush = () => {
     const summary = summarizeReviewOnly(rows, score);
     writeFileSync(
       out,
       JSON.stringify(
         {
+          commit: c.run.commit,
+          startedAt: c.run.startedAt.toISOString(),
           mode: "review-only",
           stage,
           score,
@@ -562,6 +589,7 @@ async function runReviewOnly(args: string[], src: string, outDir: string, c: Run
       "avgScore" in s ? `, 평균 점수 ${String(s.avgScore)}` : ""
     }`,
   );
+  console.log(answered());
   console.log(`결과 저장: ${out}`);
   return 0;
 }
