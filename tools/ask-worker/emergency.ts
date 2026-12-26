@@ -15,12 +15,13 @@ export const loadEmergencyMd = (): string => readFileSync(EMERGENCY_FILE, "utf8"
 /** redflags.ts 규칙 번호 → 응급 절. (규칙 번호는 RED_FLAG_PATTERNS 의 순서)
  *  숨·호흡·막힘·파래짐·삼킴→A, 의식·깨워도·반응·고열·탈수→B, 경련→C, 약·독→D, 외상·출혈→E, 자해·학대→F, 갑자기 못 함→G, 알레르기→I, 켁켁·걸림→A, 화상→H, 추락→E */
 const RULE_SECTIONS: Record<number, readonly string[]> = {
-  0: ["A"],
-  1: ["A"],
-  2: ["A"],
-  3: ["A"],
-  4: ["A"],
-  5: ["A"],
+  // 0~5(숨·파래짐)는 막힌 정황을 모른다. 걸림·삼킴 규칙(10·22·26)이 함께 걸릴 때만 A 가 붙는다
+  0: [],
+  1: [],
+  2: [],
+  3: [],
+  4: [],
+  5: [],
   6: ["B"],
   7: ["B"],
   8: ["B"],
@@ -40,14 +41,33 @@ const RULE_SECTIONS: Record<number, readonly string[]> = {
   22: ["A"],
   23: ["H"],
   24: ["E"],
+  25: [],
+  26: ["A"],
+  27: ["B"],
+  28: ["C"],
+  29: ["D"],
+  30: ["E"],
+  31: ["E"],
+  32: ["E"],
+  33: [],
+  34: ["I"],
+  35: ["H"],
+  36: ["G"],
+  37: [],
 };
+
+/** 맞는 처치 절이 없을 때의 일반 안내. 붙는 ref 가 없으므로 근거는 「일반 권고」다. */
+const GENERAL = [
+  "## 일반 응급 안내",
+  "1. 바로 119에 전화해요(옆 사람이 있으면 부탁해요). 혼자면 스피커로 켜고 안내를 들어요.",
+  "2. 아이 곁에서 숨 쉬는 모습과 반응을 지켜보고, 상황에 맞지 않는 처치를 지어내지 않아요.",
+].join("\n");
 
 export const RULE_NUMBERS_WITH_SECTIONS = Object.keys(RULE_SECTIONS).map(Number);
 
 export function sectionsForRules(rules: readonly number[]): string[] {
   const set = new Set<string>();
   for (const r of rules) for (const s of RULE_SECTIONS[r] ?? []) set.add(s);
-  if (set.size === 0) set.add("B"); // 규칙을 모르면 가장 일반적인 위급 틀
   return [...set].sort();
 }
 
@@ -92,6 +112,7 @@ export function buildEmergencySection(md: string, rules: readonly number[]): Eme
       .join(" ");
     return [`## ${first}`, tag, ...rest].filter((x) => x !== "").join("\n");
   });
+  if (body.length === 0) body.push(GENERAL);
   const text = ["## 위급 처치 틀 (위급 신호가 있는 질문에만 붙어요)", head, ...body].join("\n");
   return { text, refs, sections };
 }

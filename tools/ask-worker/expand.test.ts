@@ -107,7 +107,7 @@ describe("concern 칸(T-K8)", () => {
 describe("응급 처치 틀", () => {
   const md = readFileSync(EMERGENCY_FILE, "utf8");
   it("위급 규칙 → 절 지도(호흡·막힘 A, 의식·고열 B, 경련 C, 약 D, 외상 E, 자해·학대 F, 갑자기 못 함 G)", () => {
-    for (const r of [0, 1, 2, 3, 4, 5]) expect(sectionsForRules([r]), String(r)).toEqual(["A"]);
+    for (const r of [0, 1, 2, 3, 4, 5]) expect(sectionsForRules([r]), String(r)).toEqual([]);
     for (const r of [6, 7, 8, 15, 16]) expect(sectionsForRules([r]), String(r)).toEqual(["B"]);
     expect(sectionsForRules([9])).toEqual(["C"]);
     expect(sectionsForRules([11])).toEqual(["D"]);
@@ -116,7 +116,7 @@ describe("응급 처치 틀", () => {
     expect(sectionsForRules([19, 20])).toEqual(["G"]);
     expect(sectionsForRules([10])).toEqual(["A", "D"]); // 삼킴: 막힘 + 약·물건
     expect(sectionsForRules([15, 9])).toEqual(["B", "C"]); // 한 질문이 여러 절
-    expect(sectionsForRules([])).toEqual(["B"]);
+    expect(sectionsForRules([])).toEqual([]);
   });
   it("절 제목에서 ref 를 읽는다", () => {
     expect(refsOfHeading("A. 목에 걸림 (ref EMERG-KDCA-CHOKE, EMERG-KDCA-2025)")).toEqual([
@@ -136,7 +136,7 @@ describe("응급 처치 틀", () => {
       F: ["EMERG-SAFETY"],
       G: ["EMERG-SUDDEN-LOSS"],
     };
-    const rule: Record<string, number> = { A: 0, B: 15, C: 9, D: 11, E: 12, F: 17, G: 19 };
+    const rule: Record<string, number> = { A: 22, B: 15, C: 9, D: 11, E: 12, F: 17, G: 19 };
     for (const [sec, refs] of Object.entries(expected)) {
       const e = buildEmergencySection(md, [rule[sec] ?? 0]);
       expect(e.sections).toEqual([sec]);

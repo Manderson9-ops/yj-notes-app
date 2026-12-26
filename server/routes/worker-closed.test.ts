@@ -285,7 +285,7 @@ describe("부모 위기 턴이 있으면 첫 답의 찾기·고쳐 쓰기를 닫
 });
 
 describe("모델이 10단계로 올린 답은 위급 잠금처럼 자료를 다루지 않는다", () => {
-  const TEXT = "아이 입술이 보라색이에요";
+  const TEXT = "아이가 아침부터 기운이 없어요";
 
   it("찾기 보고는 closed 이고 자료 줄·자료 찾기 구획이 없다", async () => {
     const id = await ask(TEXT);
