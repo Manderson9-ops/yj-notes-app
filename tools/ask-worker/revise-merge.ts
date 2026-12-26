@@ -141,6 +141,8 @@ export function mergeRevision(
       next.levelReason = reason.text;
       next.level = raised;
       next.levelTitle = levelTitle(raised);
+      // 첫 답의 한 문장은 낮은 단계의 말이라, 올린 답은 새 levelReason 이 첫 화면에 보이게 뺀다
+      delete next.oneLine;
     }
   }
   if (draft.observe && ok("observe", draft.observe.uses)) {

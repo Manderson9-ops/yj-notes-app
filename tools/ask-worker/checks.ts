@@ -209,6 +209,14 @@ export function familyStrings(a: Answer): string[] {
   });
 }
 
+/** 「」 안 글이 묶음의 글 그대로면 모델이 한 말이 아니다: 작성자·장소·호칭 검사에서 비운다. */
+function ownWords(text: string, packed: string): string {
+  return text.replace(/「([^」]*)」/g, (all, quote: string) => {
+    const bare = quote.replace(/\s+/g, "");
+    return bare !== "" && packed.includes(bare) ? "「」" : all;
+  });
+}
+
 export function stripAxisTags<T>(v: T): T {
   if (typeof v === "string")
     return v
@@ -303,6 +311,10 @@ export function claimRefuted(sentence: string, s: SearchSummary): string | null 
 }
 
 // ── 본 검사 ───────────────────────────────────────────────
+
+/** ref·basis 의 앞뒤 빈칸을 지운다: 뒤의 출처 붙이기·point 가리기가 글자 그대로 견준다. */
+const trimRefs = <T extends { ref: string }>(evidence: readonly T[]): T[] =>
+  evidence.map((e) => ({ ...e, ref: e.ref.trim() }));
 
 /** evidence.ref·tryNow.basis 가 묶음에 실재하는가(HARD). FAMILY-Q ref 는 이번 묶음의 가족 결과에 있어야 한다. */
 function checkRefs(
@@ -409,7 +421,8 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     {
       ...stripped,
       levelTitle: stripped.kind === "not_behavior" ? "" : levelTitle(stripped.level),
-      tryNow: stripped.tryNow.slice(0, maxTry),
+      tryNow: stripped.tryNow.slice(0, maxTry).map((t) => ({ ...t, basis: t.basis.trim() })),
+      evidence: trimRefs(stripped.evidence),
     },
     info.research,
     info.researchConfirmed,
@@ -421,7 +434,11 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   if (redFlag && answer.level !== 10) hard("redflag", "redFlag 질문은 level 10 이어야 해요");
   if (redFlag && answer.kind !== "behavior")
     hard("kind", "위급 신호 질문은 kind 가 behavior 여야 해요");
-  if (strings.some(hasForbiddenWord)) hard("forbidden", "금지어(판정·꼬리표 어휘)를 썼어요");
+  if (strings.some(hasForbiddenWord))
+    hard(
+      "forbidden",
+      "금지어(판정·꼬리표 어휘)를 썼어요. 「」 로 옮긴 글에 있으면 다른 문장을 고르거나 「」 없이 풀어 써요",
+    );
   if (strings.some((s) => INTERNAL_PHRASE.test(s) || SEARCH_COUNT.test(s))) {
     hard(
       "leak",
@@ -465,7 +482,8 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   }
 
   // ── SOFT: 막지 않는다(재작성 지시 + 코드 감점) ──
-  if (strings.some((s) => HONORIFIC.test(s))) {
+  const packed = info.pack.replace(/\s+/g, "");
+  if (strings.some((s) => HONORIFIC.test(ownWords(s, packed)))) {
     soft(
       "style",
       "가족 호칭은 아버님·어머님 대신 적힌 역할 그대로(엄마·아빠·할머니·할아버지)로 써요",
@@ -508,14 +526,15 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     }
     const m = meta.get(r.date);
     if (!m) continue;
-    const a = statedAuthor(`${r.what} ${r.link}`);
+    const said = ownWords(`${r.what} ${r.link}`, packed);
+    const a = statedAuthor(said);
     if (a && !m.authors.has(a)) {
       soft(
         "factual",
         `fromRecords ${r.date}: 작성자 표기(${a})가 묶음의 [작성자: ${[...m.authors].join("/")}] 와 달라요 — 표시 그대로 써요`,
       );
     }
-    const p = statedPlace(`${r.what} ${r.link}`);
+    const p = statedPlace(said);
     if (p && !m.places.has(p) && !(m.places.size === 1 && m.places.has("모름"))) {
       soft(
         "factual",
@@ -568,7 +587,8 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
       const waits = [
         answer.observe?.howLong ?? "",
         answer.observe?.how ?? "",
-        ...answer.tryNow.map((t) => t.action),
+        answer.oneLine ?? "",
+        ...answer.tryNow.flatMap((t) => [t.action, t.why ?? ""]),
         ...answer.downIf,
       ];
       if (waits.some((w) => /며칠\s*(?:더\s*)?지켜|지켜보기만/.test(w))) {
@@ -584,7 +604,8 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     const body = [
       answer.summary,
       answer.levelReason,
-      ...answer.tryNow.map((t) => t.action),
+      answer.oneLine ?? "",
+      ...answer.tryNow.flatMap((t) => [t.action, t.why ?? ""]),
       ...answer.upIf,
       ...answer.downIf,
       answer.observe?.how ?? "",
@@ -769,7 +790,11 @@ export function checkFollowup(
   }
   const reply: Followup = {
     ...parsed.data,
-    evidence: markResearchPoints(parsed.data.evidence, info.research, info.researchConfirmed),
+    evidence: markResearchPoints(
+      trimRefs(parsed.data.evidence),
+      info.research,
+      info.researchConfirmed,
+    ),
   };
   const strings = collectStrings(reply);
   if (strings.some(hasForbiddenWord)) hard("forbidden", "금지어(판정·꼬리표 어휘)를 썼어요");

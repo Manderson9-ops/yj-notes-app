@@ -434,3 +434,41 @@ describe("카드 파이프라인(대화 맥락 포함)", () => {
     expect(reqs[0]?.prompt).toContain("경련 (ref EMERG-SEIZURE)");
   });
 });
+
+describe("후속 짧은 답의 출처(T-K6 A4)", () => {
+  it("링크·발췌 자료는 끝까지 돌려도 모델의 point 가 나가지 않는다", async () => {
+    const found = "합성 찾은 자료";
+    const reply = goodFollowup({
+      evidence: [
+        { ref: "SYN-IV-01 ", point: "모델이 옮긴 말 하나" },
+        { ref: found, point: "모델이 옮긴 말 둘" },
+      ],
+    });
+    const { deps } = setup([reply, review()], {
+      buildPack: () =>
+        Promise.resolve({
+          ...PACK,
+          sources: { "SYN-IV-01": { mode: "link", org: "합성 기관" } },
+        }),
+      expand: () =>
+        Promise.resolve({
+          expansion: { domains: ["sleep"], topic: "잠", isBehaviorQuestion: true } as Expansion,
+          model: "synthetic",
+          ok: true,
+        }),
+      researchSection: () => ({
+        text: `## 새로 찾은 자료(사람 확인 전)\n[ref: ${found}]`,
+        refs: [found],
+        confirmedRefs: [],
+        sources: {
+          [found]: { ref: found, mode: "link", status: "unconfirmed", org: "합성 바깥 기관" },
+        },
+      }),
+    });
+    const r = await answerFollowup(deps, claimTurn());
+    expect(r.reply.evidence.map((e) => e.point)).toEqual([
+      "합성 기관 자료예요",
+      "확인 전 자료: 합성 바깥 기관 자료예요",
+    ]);
+  });
+});

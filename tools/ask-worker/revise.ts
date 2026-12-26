@@ -63,6 +63,8 @@ export interface ReviseMaterial {
   ageSentence: string;
   quotes: string[];
   context: QuoteContext[];
+  /** 그 글을 읽은 때(화면의 「확인한 날」). */
+  checkedAt?: string | undefined;
 }
 
 export interface ReviseInput {
@@ -448,6 +450,7 @@ export async function reviseAnswer(
       grade: s.grade,
       confirmed: input.confirmed.has(s.ref),
       action: actions.has(s.ref),
+      checkedAt: s.checkedAt,
     });
   }
   return {

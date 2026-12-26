@@ -17,6 +17,7 @@ export const CDC_LICENSE =
   "자료: 미국 질병통제예방센터(CDC). CDC 가 이 앱을 보증하지 않아요. 원문은 CDC 누리집에서 무료로 볼 수 있어요.";
 
 const QUOTE_MAX = 300;
+const OTHER_ORG = "바깥 기관";
 
 const hostOf = (url: string): string => {
   try {
@@ -69,7 +70,8 @@ export function foundSource(o: {
           ? CDC_LICENSE
           : undefined
       : undefined;
-  const org = nhs && o.action === true ? NHS_LICENSE : o.org.trim() || host || "바깥 기관";
+  // NHS 이용 조건 글은 「해 볼 것」 옆에서 화면이 기관 자리에 쓴다(근거 줄의 기관 이름은 「NHS」)
+  const org = nhs ? "NHS" : o.org.trim() || host || OTHER_ORG;
   const day = o.checkedAt?.slice(0, 10);
   return {
     ref: o.ref,
@@ -92,11 +94,22 @@ export function gradeOfHost(url: string): UseClass | undefined {
 
 const bad = (v: unknown): boolean => typeof v === "string" && hasForbiddenWord(v);
 
-/** 금지어가 든 칸은 그 칸만, 기관·ref 에 들면 항목을 뺀다. 모양이 안 맞는 항목도 뺀다. */
+/**
+ * 기관 이름에 금지어가 들면 이름만 바꾼다(항목을 빼면 근거 줄이 「짝 없음」이 되어 보이지 말아야 할 point 가 보인다).
+ * 논문 서지는 「저자 (연도)」를 남기고, 그래도 걸리면 「바깥 기관」이다.
+ */
+function safeOrg(org: unknown): unknown {
+  if (!bad(org)) return org;
+  const [head = ""] = String(org).split(" · ");
+  return head !== org && !bad(head) ? head : OTHER_ORG;
+}
+
+/** 금지어가 든 칸은 그 칸만(기관은 이름만 바꾸고), ref 에 들면 항목을 뺀다. 모양이 안 맞는 항목도 뺀다. */
 function cleanSource(ref: string, raw: unknown): AnswerSource | null {
   if (typeof raw !== "object" || raw === null) return null;
   const item: Record<string, unknown> = { ...(raw as Record<string, unknown>), ref };
-  if (bad(item.org) || bad(ref)) return null;
+  if (bad(ref)) return null;
+  item.org = safeOrg(item.org);
   for (const k of ["quote", "title", "license", "url"] as const) {
     if (bad(item[k])) item[k] = undefined;
   }
@@ -154,7 +167,7 @@ export function hideReplyPoints(
       if (!Object.hasOwn(map, e.ref)) return e;
       const raw = map[e.ref] as { mode?: unknown; org?: unknown } | null;
       if (raw?.mode !== "link" && raw?.mode !== "excerpt") return e;
-      const org = typeof raw.org === "string" && !bad(raw.org) ? raw.org : "바깥 기관";
+      const org = typeof raw.org === "string" && !bad(raw.org) ? raw.org : OTHER_ORG;
       const prefix = [CONFIRMED_PREFIX, UNCHECKED_PREFIX].find((p) => e.point.startsWith(p));
       return { ...e, point: `${prefix ? `${prefix} ` : ""}${org} 자료예요`.slice(0, 200) };
     }),

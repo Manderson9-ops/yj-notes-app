@@ -61,6 +61,7 @@ export function reviseMaterials(o: {
       ageSentence: s.ageSentence ?? "",
       quotes: s.quotes.map((q) => cleanWeb(q, 1000)),
       context: s.context ?? [],
+      checkedAt: s.fetchedAt,
     });
   }
   return out;

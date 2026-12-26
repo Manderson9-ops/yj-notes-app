@@ -19,7 +19,7 @@ import {
   type NeedItem,
   type NeedStatus,
 } from "../../shared/research-schema.ts";
-import { USE_CLASSES, type UseClass } from "../../shared/research-hosts.ts";
+import { stricter, USE_CLASSES, type UseClass } from "../../shared/research-hosts.ts";
 import type { AnswerSource } from "../../shared/ask-schema.ts";
 import { storedLinkOnly } from "./research-grade.ts";
 import { cleanWeb, QUOTE_MAX, researchRef } from "./research-text.ts";
@@ -788,7 +788,13 @@ export function buildResearchSection(
   if (domain !== "other") {
     const order = byConfirmedOrder(new Set(q.gapKinds ?? []));
     // 확인 사본에는 등급이 없다: 같은 주소의 조사 기록, 없으면 주소만으로 확실한 것
-    const graded = new Map(records.flatMap((r) => r.sources).map((s) => [s.url, s.useClass]));
+    // 등급 없는 옛 기록은 덮지 않고, 기록끼리 다르면 더 엄한 등급
+    const graded = new Map<string, UseClass>();
+    for (const s of records.flatMap((r) => r.sources)) {
+      if (!s.useClass) continue;
+      const had = graded.get(s.url);
+      graded.set(s.url, had ? stricter(had, s.useClass) : s.useClass);
+    }
     for (const m of mirror.filter((i) => i.domain === domain).sort(order))
       add({
         url: m.url,

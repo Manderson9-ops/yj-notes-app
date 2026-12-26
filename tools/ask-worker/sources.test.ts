@@ -60,7 +60,7 @@ describe("찾은 자료의 표시 방식", () => {
     expect(cdc).toMatchObject({ mode: "full", license: CDC_LICENSE });
     expect(cdc.title).toBeUndefined();
     const nhs = found({ confirmed: true, grade: "가", url: "https://www.nhs.uk/x", action: true });
-    expect(nhs).toMatchObject({ mode: "full", org: NHS_LICENSE, license: NHS_LICENSE });
+    expect(nhs).toMatchObject({ mode: "full", org: "NHS", license: NHS_LICENSE });
   });
 
   it("긴 발췌는 낱말 사이에서 자르고, 등급은 주소로만 알 수 있을 때 준다", () => {
@@ -91,8 +91,18 @@ describe("attachSources", () => {
     expect(out.sources?.[0]?.quote).toBeUndefined();
     expect(out.sources?.[0]?.title).toBeUndefined();
     expect(AnswerSchema.safeParse(out).success).toBe(true);
-    const dropped = attachSources(goodAnswer(), { "SYN-IV-01": card({ org: "자폐 협회" }) });
-    expect(dropped.sources).toBeUndefined();
+  });
+
+  it("A4: 기관 이름이 금지어에 걸려도 항목은 남는다(link·excerpt 의 point 가 안 보이게)", () => {
+    const org = (o: Partial<AnswerSource>) =>
+      attachSources(goodAnswer(), { "SYN-IV-01": card(o) }).sources?.[0];
+    expect(org({ mode: "link", org: "자폐 협회" })).toMatchObject({
+      mode: "link",
+      org: "바깥 기관",
+    });
+    expect(org({ mode: "cite", org: "합성저자 외 (2012) · 언어장애 연구" })?.org).toBe(
+      "합성저자 외 (2012)",
+    );
   });
 
   it("A6: http 주소는 빼고, 발췌가 없어진 발췌 자료는 링크가 된다", () => {
@@ -158,5 +168,68 @@ describe("T-K6 SOFT 검사", () => {
     const quoted = (what: string) => ({ fromRecords: [{ ...record, what }] });
     expect(soft(quoted("「밥을 반만 먹었어요」"))).toEqual([]);
     expect(soft(quoted("「밥을 전부 남겼다고 했어요」"))).toContain("factual");
+  });
+});
+
+describe("ref 의 빈칸과 옮긴 글(T-K6)", () => {
+  it("ref·basis 끝의 빈칸은 지워져 출처가 붙는다", () => {
+    const raw = goodAnswer({
+      evidence: [{ ref: "SYN-IV-01 ", point: "합성 근거" }],
+      tryNow: goodAnswer().tryNow.map((t) => ({ ...t, basis: `${t.basis} ` })),
+    });
+    const r = checkAnswer(raw, PACK, false);
+    expect(r.hard).toEqual([]);
+    expect(r.answer?.evidence[0]?.ref).toBe("SYN-IV-01");
+    expect(attachSources(r.answer!, { "SYN-IV-01": card() }).sources).toHaveLength(1);
+  });
+
+  const said = [
+    "엄마와 헤어질 때 울었지만 금방 놀았어요",
+    "집에서도 이렇게 먹는지 궁금해요",
+    "어머님, 오늘은 많이 웃었어요",
+  ];
+  const quoting = (what: string, pack: string) => {
+    const record = goodAnswer().fromRecords[0]!;
+    return checkAnswer(
+      goodAnswer({ fromRecords: [{ ...record, what }] }),
+      { ...PACK, pack },
+      false,
+    );
+  };
+  const meta = `${PACK.pack}\n[2020-03-02][작성자: 교사][장소: 어린이집]`;
+
+  it.each(said)("묶음 그대로 옮긴 글은 작성자·장소·호칭으로 깎지 않는다: %s", (s) => {
+    expect(quoting(`「${s}」`, `${meta} ${s}`).items).toEqual([]);
+  });
+
+  it("묶음에 없는 「」 글은 그대로 검사한다", () => {
+    const soft = quoting("「어머님, 지어낸 문장이에요」", meta).soft.map((i) => i.category);
+    expect(soft).toContain("style");
+    expect(soft).toContain("factual");
+  });
+
+  it.each(["오늘은 조금 지연되어 먹었어요", "오늘은 정상적으로 먹었어요"])(
+    "금지어는 옮긴 글이어도 막는다: %s",
+    (s) => {
+      expect(quoting(`「${s}」`, `${meta} ${s}`).hard.map((i) => i.category)).toContain(
+        "forbidden",
+      );
+    },
+  );
+
+  it("oneLine·why 도 병 낱말·내부 표지·기다림 모순을 본다", () => {
+    const run = (over: Parameters<typeof goodAnswer>[0]) =>
+      checkAnswer(goodAnswer(over), PACK, false);
+    expect(run({ oneLine: "병이 아니라서 지켜보면 돼요." }).soft.map((i) => i.category)).toContain(
+      "style",
+    );
+    const why = (text: string) => goodAnswer().tryNow.map((t) => ({ ...t, why: text }));
+    for (const over of [{ oneLine: "INT-SYN 대로 하면 돼요." }, { tryNow: why("묶음에 있어요") }])
+      expect(run(over).hard.map((i) => i.category)).toContain("leak");
+    for (const over of [
+      { oneLine: "며칠 더 지켜보면 돼요.", tryNow: why("바로 상담이 좋아요") },
+      { oneLine: "바로 상담해 주세요.", tryNow: why("며칠 더 지켜보면 돼요") },
+    ])
+      expect(run(over).issues.join()).toContain("앞뒤로 어긋나요");
   });
 });

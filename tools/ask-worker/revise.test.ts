@@ -87,6 +87,40 @@ describe("고친 답의 새 칸(T-K6 A14)", () => {
     });
     expect(out.answer.sources?.map((s) => s.ref)).toEqual([REF]);
   });
+
+  it("첫 답의 출처 중 계속 쓰는 것은 남고, 「해 볼 것」의 「나」 자료는 발췌와 확인한 날을 갖는다", async () => {
+    const base = {
+      ...fixtureAnswer(),
+      sources: [
+        { ref: "E-SYN-1", mode: "brief" as const, status: "sealed" as const, org: "합성 기관" },
+      ],
+    };
+    const material = { ...input().sources[0]!, grade: "나" as const, checkedAt: "2030-01-01T00Z" };
+    const out = await run(
+      input({ base, sources: [material] }),
+      action("조금만 담아 줘요"),
+      review(["tryNow.1"]),
+    );
+    if (out.result !== "revised") throw new Error(out.result);
+    expect(out.answer.sources).toMatchObject([
+      { ref: "E-SYN-1", mode: "brief" },
+      { ref: REF, mode: "excerpt", quote: material.quotes[0], checkedAt: "2030-01-01" },
+    ]);
+  });
+
+  it("단계가 오르면 첫 답의 oneLine 을 빼고, 그대로면 둔다", () => {
+    const base = { ...fixtureAnswer(), oneLine: "합성 안심 문장이에요" };
+    const d = draft({
+      ...action("조금만 담아 줘요"),
+      level: 7,
+      levelReason: { text: "곧 상담하는 것이 좋아요", uses: ["tryNow.1"] },
+    });
+    const passed = new Set(["tryNow.1", "levelReason"]);
+    const up = mergeRevision(base, d, passed, ctx());
+    expect(up).toMatchObject({ level: 7, levelReason: "곧 상담하는 것이 좋아요" });
+    expect(up.oneLine).toBeUndefined();
+    expect(mergeRevision(base, d, passed, ctx({ raise: false })).oneLine).toBe(base.oneLine);
+  });
 });
 
 describe("열린 자리와 합치기(A4·A5)", () => {
