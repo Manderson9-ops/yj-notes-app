@@ -162,14 +162,15 @@ const REAL_SIZE = {
 test("검진용 한 장은 실제 크기의 목록도 A4 한 장이다", async ({ page }, info) => {
   test.skip(info.project.name !== "mobile-chromium", "page.pdf 는 Chromium 만");
   await page.route("**/api/milestones", (r) => r.fulfill({ json: REAL_SIZE }));
-  await prefs(page);
+  // 가장 넓게 차지하는 조합: 숲 테마·큰 글씨·여백 1인치
+  await prefs(page, "forest", true);
   await login(page);
   await page.goto("/milestones/summary");
   await expect(page.getByRole("listitem")).toHaveCount(17);
   const memo = [1, 2, 3, 4, 5].map((n) => `합성 질문 ${String(n)}: 잠드는 시간이 궁금해요`);
   await page.getByRole("textbox", { name: "물어볼 것" }).fill(memo.join("\n"));
   await page.emulateMedia({ media: "print" });
-  const margin = { top: "10mm", bottom: "10mm", left: "10mm", right: "10mm" };
+  const margin = { top: "1in", bottom: "1in", left: "1in", right: "1in" };
   const pdf = (await page.pdf({ format: "A4", margin })).toString("latin1");
   expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
 });

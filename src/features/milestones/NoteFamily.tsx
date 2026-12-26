@@ -30,6 +30,8 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   const change = (on: boolean, note: string | null) => {
     // 같은 사람의 연타는 한 번만 보낸다(다른 사람의 누름은 막지 않는다).
     if (!recorder || pending) return;
+    // 칸에 보이던 글(다시 연 화면의 못 저장한 메모까지)을 쓰던 메모로 잡아 둔다.
+    setTexts((t) => ({ ...t, [recorder]: text }));
     save(recorder, on, note, () => {
       // 저장하는 동안 더 쓴 메모는 남긴다.
       setTexts((t) => (t[recorder]?.trim() === (note ?? "") ? { ...t, [recorder]: undefined } : t));

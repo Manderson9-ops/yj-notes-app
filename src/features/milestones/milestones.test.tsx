@@ -444,6 +444,23 @@ describe("화면을 떠난 뒤의 저장", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("저장하지 못했어요.");
   });
 
+  it("못 저장한 메모는 화면을 다시 열어 하트를 취소해도 칸에 남는다", async () => {
+    const qc = createQueryClient();
+    const mine = { recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" };
+    const hearted = <NoteFamily day={{ ...day, reactions: [mine] }} />;
+    const first = on(qc, hearted);
+    await userEvent.type(memo(), "합성 메모");
+    await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    first.unmount();
+    on(qc, hearted);
+    await userEvent.click(heart());
+    await sent(2);
+    expect(memo()).toHaveValue("합성 메모");
+  });
+
   it("응답만 끊긴 반응 저장도 서버 값이 같으면 실패로 알리지 않는다", async () => {
     mount(<NoteFamily day={day} />);
     await userEvent.click(heart());

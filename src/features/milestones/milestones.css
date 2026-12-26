@@ -139,7 +139,7 @@ a.card.ms-day {
 
   .ms-summary {
     font-size: 11pt;
-    line-height: 1.4;
+    line-height: 1.35;
   }
 
   .ms-summary h1 {
@@ -147,7 +147,8 @@ a.card.ms-day {
     font-size: 16pt;
   }
 
-  .ms-summary h2 {
+  /* 테마의 제목 모양이 이기지 않게 body 를 붙인다 */
+  body:has(.ms-summary) .ms-summary section > h2 {
     margin: 8pt 0 3pt;
     padding: 0;
     border: 0;
@@ -158,6 +159,17 @@ a.card.ms-day {
   .ms-summary p,
   .ms-summary ul {
     margin: 2pt 0;
+  }
+
+  /* 큰 글씨·테마 설정과 상관없이 한 장에 들어가게 종이 크기로 맞춘다 */
+  .ms-summary :is(p, li, .link) {
+    font-size: 11pt;
+    line-height: 1.35;
+  }
+
+  .ms-summary li {
+    margin: 0;
+    padding-block: 0;
   }
 
   .ms-summary .link {
