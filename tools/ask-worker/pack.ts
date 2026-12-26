@@ -96,6 +96,7 @@ export function buildPack(
   signal?: AbortSignal,
   expansion?: Expansion,
   familyLogs?: readonly FamilyLogItem[],
+  redFlag?: boolean,
 ): Promise<PackResult> {
   const args = [CONTEXT_PY, "--data-dir", o.dataDir, "--cache-dir", o.cacheDir];
   if (o.ingestRoot) args.push("--ingest-root", o.ingestRoot);
@@ -139,6 +140,7 @@ export function buildPack(
         question,
         ...(expansion ? { expansion } : {}),
         ...(familyLogs ? { familyLogs } : {}),
+        ...(redFlag ? { redFlag: true } : {}),
       }),
     );
   });

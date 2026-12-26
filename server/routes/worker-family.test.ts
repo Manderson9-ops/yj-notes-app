@@ -167,6 +167,13 @@ describe("GET /api/worker/family-logs", () => {
     expect(many[0]?.on).toBe("2020-03-06");
   });
 
+  it("날짜가 YYYY-MM-DD 모양이 아닌 기록은 건너뛰고 나머지를 낸다", async () => {
+    add("cry", "2020-03-05T10:00:00", { place: "집" });
+    add("cry", "2020-03-5", { place: "집" });
+    add("cry", "2020-03-04", { place: "집" });
+    expect((await items()).map((i) => i.on)).toEqual(["2020-03-04"]);
+  });
+
   it("A10: days 가 0·181·x·빈 값이면 400", async () => {
     for (const q of ["?days=0", "?days=181", "?days=x", "?days=", "?days=1.5"]) {
       const res = await workerCall(h, "GET", PATH + q);

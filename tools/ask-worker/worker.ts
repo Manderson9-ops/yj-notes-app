@@ -385,7 +385,7 @@ export function makePipelineDeps(
       ),
     emergencyMd: loadEmergencyMd(),
     today: () => process.env.YJ_TODAY ?? new Date().toISOString().slice(0, 10),
-    buildPack: async (question, signal, expansion) => {
+    buildPack: async (question, signal, expansion, redFlag) => {
       // 가져오기에 실패해도 가족 기록 없이 답한다
       const familyLogs = await getFamilyLogs?.().catch(() => []);
       const out = await buildPack(
@@ -401,6 +401,7 @@ export function makePipelineDeps(
         signal,
         expansion,
         familyLogs,
+        redFlag,
       );
       if (out.stateNote) log?.("state_unavailable", { code: out.stateNote });
       return out;

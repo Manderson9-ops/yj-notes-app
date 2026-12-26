@@ -100,6 +100,15 @@ describe("상태 정리 표와 가족 기록(T-K8)", () => {
     expect(JSON.parse(sent.join(""))).toEqual({ question: "합성 질문" });
   });
 
+  it("위급이면 redFlag 를 stdin 으로 넘기고, 아니면 칸이 없다", async () => {
+    const deps = makePipelineDeps(config(""), OPTS);
+    await deps.buildPack("합성 질문", undefined, undefined, true);
+    expect(JSON.parse(sent.join(""))).toEqual({ question: "합성 질문", redFlag: true });
+    sent.length = 0;
+    await deps.buildPack("합성 질문", undefined, undefined, false);
+    expect(JSON.parse(sent.join(""))).toEqual({ question: "합성 질문" });
+  });
+
   it("A16: 표를 못 쓰면 까닭 코드만 로그에 남긴다", async () => {
     const lines: [string, unknown][] = [];
     const log = (event: string, fields?: unknown) => {

@@ -548,6 +548,53 @@ def test_section_drops_items_from_the_end_but_keeps_care(kenv):
     assert child_state.CARE_LINE in body
 
 
+@pytest.mark.parametrize("question", ["갑자기 말을 안 해요", "갑자기 걷지 못해요"])
+@pytest.mark.parametrize("exp", [expansion("lost", True), expansion(), None])
+def test_emergency_has_no_care_line_and_no_ask(kenv, question, exp):
+    write_state(kenv, [gone(r) for r in MS])
+    if exp is not None:
+        exp = {**exp, "domains": ["skill_loss", "language"]}
+    out = pack(kenv, question, expansion=exp, emergency=True)
+    assert not re.search("상담 안내|K-DST|K-SIED", out["pack"])
+    assert not {"care", "careNow", "homeAsk"} & set(out)
+
+
+def test_emergency_flag_comes_from_stdin(kenv):
+    req = {"question": "갑자기 말을 안 해요", "expansion": expansion("lost", True), "redFlag": True}
+    args = ["--data-dir", kenv["data"], "--ingest-root", kenv["ingest"], "--cache-dir", kenv["cache"]]
+    args += ["--state-file", kenv["state"], "--today", TODAY.isoformat()]
+    for red in (True, False):
+        done = subprocess.run(
+            [sys.executable, str(HERE / "context.py"), *map(str, args)],
+            input=json.dumps({**req, "redFlag": red}),
+            capture_output=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONUTF8": "1", "YJ_CHILD_BIRTH_DATE": "", "YJ_GESTATION_WEEKS": ""},
+            check=True,
+        )
+        assert ("care" in json.loads(done.stdout)) is not red
+
+
+def test_a_long_sentence_is_cut_and_does_not_empty_the_section(kenv):
+    long = "가" * 5000
+    write_state(kenv, [seen(MS[0], sentence=long, prev_sentence=long, prev_date="2020-01-20")])
+    body = "\n".join(a4(pack(kenv)))
+    cut = "「" + "가" * child_state.SENTENCE_MAX + "…」"
+    assert body.count(cut) == 2
+    assert "가" * (child_state.SENTENCE_MAX + 1) not in body
+
+
+def test_family_topic_line_outlives_milestones_in_the_budget(kenv):
+    long = "가" * 200
+    write_state(kenv, [seen(r, sentence=long, prev_sentence=long, prev_date="2020-01-20") for r in MS])
+    logs = [{"type": "meal", "on": "2020-03-05", "values": {"came": "바로 옴"}}]
+    body = a4(pack(kenv, "말이 또래만큼 느는지, 밥은 왜 안 먹는지 궁금해요", family_logs=logs))
+    shown = context.REF_TAG.findall("\n".join(body))
+    assert shown == MS[: len(shown)] and len(shown) < len(MS)
+    assert "- 식사" in body
+    assert any("식탁에 바로 왔어요" in line for line in body)
+
+
 # ── 검토 반영 ──
 
 

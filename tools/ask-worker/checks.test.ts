@@ -469,6 +469,22 @@ describe("상담 안내(T-K8 A14)", () => {
   });
 });
 
+describe("A-4 의 내부 건수 표기(T-K8)", () => {
+  const leaked = [
+    "(내부: 최근 30일 가운데 2일, 그 앞 90일 가운데 1일)",
+    "내부 : 두 번 보였어요",
+    "최근 30일 가운데 2일 보였어요",
+    "그 앞 90일 가운데 1일이에요",
+  ];
+
+  it.each(leaked)("첫 답과 짧은 답에 새면 leak: %s", (text) => {
+    const first = checkAnswer(goodAnswer({ limits: text }), PACK, false);
+    expect(first.hard.map((i) => i.category)).toContain("leak");
+    const reply = checkFollowup(goodFollowup({ reply: text }), PACK, {});
+    expect(reply.hard.map((i) => i.category)).toContain("leak");
+  });
+});
+
 describe("A-4 의 날짜로 쓴 fromRecords(T-K8 A17)", () => {
   const pack = [
     "## A-4. 상태 정리 (판정이 아니라 적힌 문장이에요)",

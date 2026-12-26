@@ -94,6 +94,8 @@ export interface PipelineDeps {
     question: string,
     signal?: AbortSignal,
     expansion?: Expansion,
+    /** 위급(10단계)이면 상담 안내와 집에 묻는 한 줄이 빠진 묶음을 만든다. */
+    redFlag?: boolean,
   ) => Promise<PackInfo & { tokens: number }>;
   /** 질문 확장(빠른 모델). 없으면 건너뛴다. */
   expand?: (q: PromptQuestion, signal?: AbortSignal) => Promise<ExpandResult>;
@@ -186,15 +188,19 @@ export function reviewRequest(
   };
 }
 
-/** 집에 묻는 한 줄(T-K8)은 코드가 만든 것만, 위급·상담 안내가 없는 행동 답에 붙인다. */
+/**
+ * 집에 묻는 한 줄(T-K8)은 코드가 만든 것만, 위급(질문·모델의 10단계)·상담 안내가 없는 첫 행동 답에 붙인다.
+ * 앞 턴이 있는 질문(q.thread)은 가족이 이미 답했을 수 있어 다시 묻지 않는다(글 없는 「다시 답변」 포함).
+ */
 export function attachHomeAsk(
   answer: Answer,
   info: Pick<PackInfo, "homeAsk" | "care">,
-  redFlag: boolean,
+  q: Pick<PromptQuestion, "redFlag" | "thread">,
 ): Answer {
   const ask = info.homeAsk;
   if (!ask || ask.length > ASK_LIMITS.homeAsk || hasForbiddenWord(ask)) return answer;
-  if (answer.kind !== "behavior" || redFlag || (info.care?.length ?? 0) > 0) return answer;
+  if (q.redFlag || q.thread || answer.level === 10) return answer;
+  if (answer.kind !== "behavior" || (info.care?.length ?? 0) > 0) return answer;
   return { ...answer, homeAsk: ask };
 }
 
@@ -361,7 +367,7 @@ export async function answerQuestion(
     scope: exp?.ok ? exp.expansion.scope : undefined,
   };
   const packed = await stage("pack", () =>
-    deps.buildPack(q.body, signal, exp?.ok ? exp.expansion : undefined),
+    deps.buildPack(q.body, signal, exp?.ok ? exp.expansion : undefined, q.redFlag),
   );
   const e = exp?.ok ? exp.expansion : undefined;
   if (e) {
@@ -464,7 +470,7 @@ export async function answerQuestion(
           info.sources,
         ),
         info,
-        q.redFlag,
+        q,
       ),
       reviewScore: Math.round(c.score * 10) / 10,
       deductions: deductionsByCategory(c.issues),

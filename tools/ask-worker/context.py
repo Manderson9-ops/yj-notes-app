@@ -1,6 +1,7 @@
 """물어보기 워커용 근거 묶음(context pack) 생성기 (T-Q §7). 읽기 전용.
 
-입력(stdin JSON): {"question": str, "ageMonths"?: int, "expansion"?: {...}, "familyLogs"?: [...]}
+입력(stdin JSON): {"question": str, "ageMonths"?: int, "expansion"?: {...}, "familyLogs"?: [...],
+  "redFlag"?: true(위급: 상담 안내·집에 묻는 한 줄을 만들지 않는다)}
 출력(stdout JSON): {"pack": str, "refs": [str], "tokens": int, "runId": str, "cacheHit": bool, "timingMs": {...}}
   + 있을 때만 "homeAsk": str, "care": [str], "careNow": bool, "stateNote": "missing"|"broken"|"stale"
 오류: stdout {"error": "<code>"} + 종료코드 2 (질문·자료 내용은 오류에 싣지 않는다).
@@ -615,6 +616,7 @@ def build_pack(
     gestation_weeks: int | None = None,
     state_file: Path | None = None,
     family_logs: list | None = None,
+    emergency: bool = False,
 ) -> dict:
     t0 = time.perf_counter()
     timing: dict[str, int] = {}
@@ -671,8 +673,9 @@ def build_pack(
         state_file or ingest_root.parent / "state" / "child-state.json", day
     )
     concern = child_state.read_concern(exp.get("concern"))
-    care, care_now = child_state.care_for(concern, age)
-    maybe = child_state.care_maybe(concern, topics, question, bool(ms_refs))
+    # 위급 질문에는 상담 안내(조건부 포함)와 집에 묻는 한 줄이 없다. concern 만 지우면 조건부 줄이 대신 켜진다
+    care, care_now = ([], False) if emergency else child_state.care_for(concern, age)
+    maybe = not emergency and child_state.care_maybe(concern, topics, question, bool(ms_refs))
     state_text, state_refs, state_items = child_state.render(
         state or [],
         child_state.family_rows(family_logs, day),
@@ -685,7 +688,9 @@ def build_pack(
         est_tokens,
     )
     # 조건부 안내가 실린 답에서는 되묻지 않는다(한 답에 상담 안내와 함께 나가지 않게)
-    ask = None if maybe else child_state.home_ask(state_items, question, exp.get("asks"), concern)
+    ask = (
+        None if maybe or emergency else child_state.home_ask(state_items, question, exp.get("asks"), concern)
+    )
     dinner = cs.dinner_log_fact(guide)
 
     refs: list[str] = list(summary.get("refs", []))
@@ -1092,6 +1097,7 @@ def main(argv: list[str] | None = None) -> int:
             parse_weeks(args.gestation_weeks),
             Path(args.state_file) if args.state_file else None,
             req.get("familyLogs") if isinstance(req.get("familyLogs"), list) else None,
+            req.get("redFlag") is True,
         )
     except LookupError:
         print(json.dumps({"error": "no_export"}))

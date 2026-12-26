@@ -96,7 +96,7 @@ DATA_DIR=<DATA_DIR 경로>
 `DATA_DIR` 는 읽기 전용으로만 쓴다(알림장·guide·근거 DB). 최신 ingest export 는
 `%LOCALAPPDATA%\yj-notes\ingest\<최신 run>` 에서 읽는다(`YJ_INGEST_ROOT` 로 바꿀 수 있음). ingest 폴더를 옮기면 `YJ_STATE_FILE` 도 함께 적는다.
 
-**상태 정리 표(T-K8)**: 밤 수집이 만드는 `state/child-state.json` 을 읽기만 한다. 경로는 `context.py --state-file`, 없으면 환경변수 `YJ_STATE_FILE`, 그것도 없으면 ingest 폴더의 형제 `state/child-state.json` 이다(`YJ_INGEST_ROOT` 처럼 `worker.env` 가 아니라 워커를 띄우는 환경변수다). 이 파일에는 알림장 문장이 있으므로 로그·커밋에 옮기지 않는다. 가족 기록은 워커가 `GET /api/worker/family-logs` 로 받아(제한 2초, 60초 캐시) `context.py` 에 stdin 으로 넘긴다. `--dry-run` 과 평가는 가족 기록을 받지 않고, `--dry-run` 은 `YJ_STATE_FILE` 도 지운다.
+**상태 정리 표(T-K8)**: 밤 수집이 만드는 `state/child-state.json` 을 읽기만 한다. 경로는 `context.py --state-file`, 없으면 환경변수 `YJ_STATE_FILE`, 그것도 없으면 ingest 폴더의 형제 `state/child-state.json` 이다(`YJ_INGEST_ROOT` 처럼 `worker.env` 가 아니라 워커를 띄우는 환경변수다). 이 파일에는 알림장 문장이 있으므로 로그·커밋에 옮기지 않는다. 가족 기록은 워커가 `GET /api/worker/family-logs` 로 받아(제한 2초, 60초 캐시) `context.py` 에 stdin 으로 넘긴다. 위급이면 stdin 에 `redFlag: true` 를 더해 상담 안내(조건부 포함)와 `homeAsk` 없이 묶음을 만든다(`11` §3-14). `--dry-run` 과 평가는 가족 기록을 받지 않고, `--dry-run` 은 `YJ_STATE_FILE` 도 지운다.
 
 | 일 | 워커가 하는 것 |
 |---|---|

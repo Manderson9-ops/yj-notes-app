@@ -7,6 +7,7 @@ import {
   FAMILY_LOG_DAYS_DEFAULT,
   FAMILY_LOG_DAYS_MAX,
   FAMILY_LOG_ROWS_MAX,
+  familyLogItemSchema,
   familyLogValues,
   fitFamilyLogs,
   type FamilyLogItem,
@@ -40,7 +41,9 @@ export function registerWorkerFamilyRoutes(routes: Hono<AppEnv>): void {
     const items: FamilyLogItem[] = [];
     for (const r of results) {
       const values = familyLogValues(r.type, r.payload);
-      if (values) items.push({ type: r.type, on: r.occurred_on, values });
+      // 날짜 모양이 다른 기록은 워커가 못 읽으므로 내보내지 않는다
+      if (values && familyLogItemSchema.shape.on.safeParse(r.occurred_on).success)
+        items.push({ type: r.type, on: r.occurred_on, values });
     }
     return jsonResponse(200, { items: fitFamilyLogs(items) });
   });

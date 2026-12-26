@@ -171,7 +171,7 @@ const NOTHING = /기록이\s*없|기록에\s*없|근거가\s*없|묶음에\s*없
 const NO_BASIS = /근거가\s*(?:없|부족)/;
 /** 가족에게 보이는 글에 쓰면 안 되는 내부 규칙·검색 표현과 검색 건수. */
 const INTERNAL_PHRASE =
-  /보수적인\s*쪽|더\s*일찍\s*확인을\s*권하는\s*쪽|월령\s*규준\s*경계|규준이\s*둘|연령대\s*경계|내부\s*규칙|전수\s*검색/;
+  /보수적인\s*쪽|더\s*일찍\s*확인을\s*권하는\s*쪽|월령\s*규준\s*경계|규준이\s*둘|연령대\s*경계|내부\s*규칙|전수\s*검색|내부\s*[:：]|(?:최근|그\s*앞)\s*\d+\s*일\s*가운데/;
 const SEARCH_COUNT = /\d+\s*건/;
 /** 질문과 관련 없는 기록을 「관련 없다」고 적어 두는 말. */
 const UNRELATED =
@@ -554,7 +554,8 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   for (const m of checkSpecialist(answer.level, answer.upIf)) soft("safety", m);
   checkShort(answer, info.pack, soft);
   const careText = [...answer.upIf, ...answer.tryNow.map((t) => t.action)].join(" ");
-  const careMissing = careIssue(careText, info.care, "upIf");
+  // 모델이 10단계(위급)로 올린 답에는 상담 안내를 요구하지 않는다
+  const careMissing = answer.level === 10 ? null : careIssue(careText, info.care, "upIf");
   if (careMissing) soft("safety", careMissing);
 
   checkRefs(answer, refs, hard);

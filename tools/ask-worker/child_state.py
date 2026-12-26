@@ -17,6 +17,7 @@ SECTION_TOKENS = 1_200
 MILESTONE_MAX = 8
 TOPIC_MAX = 2
 HOME_ASK_MAX = 160
+SENTENCE_MAX = 200  # 표의 문장 한 줄. 긴 문장 하나가 구역 예산을 다 쓰지 않게
 RECENT_DAYS = 30
 WINDOW_DAYS = 120  # 최근 30일 + 그 앞 90일
 FOLLOWUP_MARK = "\n(처음 질문) "  # followup.ts 의 expansionText
@@ -388,13 +389,18 @@ def _clean_rows(rows: list[dict]) -> list[dict]:
     return sorted(out, key=lambda r: r["date"], reverse=True)
 
 
+def _cut(sentence: str) -> str:
+    """잘린 글도 적힌 글의 앞부분이라 답에 「」 로 옮기면 checks.ts 의 묶음 대조를 지난다."""
+    return sentence if len(sentence) <= SENTENCE_MAX else sentence[:SENTENCE_MAX] + "…"
+
+
 def _row_lines(row: dict) -> list[str]:
     who, where = _meta(row, "place")
-    out = [f"  - [{row['date']}][작성자: {who}][장소: {where}] 「{row['sentence']}」"]
+    out = [f"  - [{row['date']}][작성자: {who}][장소: {where}] 「{_cut(row['sentence'])}」"]
     if row.get("prev_sentence"):
         who, where = _meta(row, "prev_place")
         out.append(
-            f"  - 전 문장 [{row['prev_date']}][작성자: {who}][장소: {where}] 「{row['prev_sentence']}」"
+            f"  - 전 문장 [{row['prev_date']}][작성자: {who}][장소: {where}] 「{_cut(row['prev_sentence'])}」"
         )
     out.append(
         f"  (내부: 최근 {RECENT_DAYS}일 가운데 {row['count_30d']}일, "
@@ -467,6 +473,7 @@ def render(
             return ""
         return "\n".join(["## A-4. 상태 정리 (판정이 아니라 적힌 문장이에요)", *body, *tail])
 
+    # 이정표를 뒤에서부터 먼저 뺀다. 주제 줄(가족 기록)은 이정표가 다 빠진 뒤에 뺀다
     while blocks and estimate(text()) > SECTION_TOKENS:
-        blocks.pop()
+        blocks.pop(max((i for i, (ref, _l) in enumerate(blocks) if ref), default=-1))
     return text(), [ref for ref, _lines in blocks if ref], items

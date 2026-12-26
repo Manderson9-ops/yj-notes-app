@@ -565,6 +565,22 @@ describe("집에 묻는 한 줄(T-K8 A13)", () => {
 
   it("행동 답이 아니면 붙이지 않는다", () => {
     const other = { ...goodAnswer(), kind: "not_behavior" as const };
-    expect(attachHomeAsk(other, { homeAsk: ask }, false)).not.toHaveProperty("homeAsk");
+    expect(attachHomeAsk(other, { homeAsk: ask }, q)).not.toHaveProperty("homeAsk");
+  });
+
+  it("앞 턴이 있는 질문(글 없는 「다시 답변」)에는 다시 묻지 않는다", async () => {
+    const thread = { question: { by: "테스트", body: q.body }, card: null, turns: [] };
+    const { deps } = setup([goodAnswer(), review()]);
+    deps.buildPack = () => Promise.resolve({ ...PACK, homeAsk: ask });
+    const r = await answerQuestion(deps, { ...q, thread });
+    expect(r.answer).not.toHaveProperty("homeAsk");
+  });
+
+  it("모델이 10단계로 올린 답에는 붙이지 않고 상담 안내도 요구하지 않는다", () => {
+    const top = goodAnswer({ level: 10 });
+    expect(attachHomeAsk(top, { homeAsk: ask }, q)).not.toHaveProperty("homeAsk");
+    const care = ["소아과", "K-DST", "K-SIED"];
+    const issues = checkAnswer(top, { ...PACK, care }, false).issues;
+    expect(issues.filter((i) => i.includes("K-DST"))).toEqual([]);
   });
 });
