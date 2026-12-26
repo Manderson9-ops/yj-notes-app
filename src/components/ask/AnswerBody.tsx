@@ -112,7 +112,7 @@ export function TryNowList({
   );
 }
 
-/** 근거 한 줄의 출처. 무엇을 보이는지는 자료의 표시 방식(mode)이 정한다(docs/11 §3-8). */
+/** 근거 한 줄의 출처. 무엇을 보이는지는 자료의 표시 방식(mode)이 정한다(docs/11 §3-13). */
 function SourceView({ source, point }: { source: AnswerSource; point?: string | undefined }) {
   const { mode, org, quote } = source;
   const quoted = (mode === "full" || mode === "excerpt") && quote !== undefined;

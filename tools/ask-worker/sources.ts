@@ -1,4 +1,4 @@
-// 답의 근거를 화면까지(T-K6, docs/12 §9-5): 출처는 코드만 붙인다. 모델은 주소·기관을 쓰지 않는다.
+// 답의 근거를 화면까지(T-K6, docs/12 §9-9): 출처는 코드만 붙인다. 모델은 주소·기관을 쓰지 않는다.
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import {
   ANSWER_SOURCES_MAX,
