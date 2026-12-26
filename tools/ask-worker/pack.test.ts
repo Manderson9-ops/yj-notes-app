@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createClient } from "./client.ts";
 import { loadConfig } from "./config.ts";
 import { buildPack } from "./pack.ts";
-import { makePipelineDeps } from "./worker.ts";
+import { makeLivePipeline, makePipelineDeps } from "./worker.ts";
 
 const spawned = vi.hoisted(() => [] as NodeJS.ProcessEnv[]);
 const sent = vi.hoisted(() => [] as string[]);
@@ -133,5 +134,41 @@ describe("상태 정리 표와 가족 기록(T-K8)", () => {
     sent.length = 0;
     await makePipelineDeps(config(""), OPTS).buildPack("합성 질문");
     expect(JSON.parse(sent.join(""))).not.toHaveProperty("familyLogs");
+  });
+
+  it("운영 배선: client.familyLogs 가 받은 기록이 context.py 의 stdin 까지 간다", async () => {
+    const paths: string[] = [];
+    const client = createClient({
+      origin: "https://app.example.test",
+      token: "x".repeat(32),
+      fetchFn: (input) => {
+        paths.push(new URL(input instanceof Request ? input.url : input).pathname);
+        return Promise.resolve(new Response(JSON.stringify({ items: logs })));
+      },
+    });
+    const deps = makeLivePipeline(config(`DATA_DIR=${OPTS.dataDir}\n`), {
+      home,
+      client,
+      log: () => undefined,
+      getHistory: () => Promise.resolve([]),
+    });
+    await deps.buildPack("합성 질문");
+    await deps.buildPack("합성 질문");
+    expect(paths).toEqual(["/api/worker/family-logs"]); // 60초 캐시
+    expect(JSON.parse(sent[0] ?? "")).toMatchObject({ familyLogs: logs });
+  });
+
+  it("운영 배선: 가져오기에 실패하면 코드 한 줄만 남기고 빈 목록으로 답 재료를 만든다", async () => {
+    const lines: unknown[][] = [];
+    const deps = makeLivePipeline(config(""), {
+      home,
+      client: { familyLogs: () => Promise.reject(new Error("합성 본문")) },
+      log: (...args: unknown[]) => {
+        lines.push(args);
+      },
+      getHistory: () => Promise.resolve([]),
+    });
+    await expect(deps.buildPack("합성 질문")).resolves.toMatchObject({ runId: "r" });
+    expect(lines).toEqual([["family_logs_unavailable"]]);
   });
 });

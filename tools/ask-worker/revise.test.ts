@@ -265,6 +265,24 @@ describe("열린 자리와 합치기(A4·A5)", () => {
   });
 });
 
+describe("상담 안내 줄은 고쳐 써도 남는다(T-K8)", () => {
+  const care = "소아과에 상의하고 K-DST·K-SIED 를 받아 봐요";
+  const base = fixtureAnswer();
+
+  it("upIf 3줄이 차 있으면 상담 안내가 아닌 옛 줄을 밀어낸다", () => {
+    const full = { ...base, upIf: ["가", "나", care] };
+    const d = draft({ upIf: [{ text: "새 신호", source: "N1" }] });
+    const next = mergeRevision(full, d, new Set(["upIf.1"]), ctx({ earlier: new Set(["upIf.1"]) }));
+    expect(next.upIf).toEqual(["새 신호", "가", care]);
+  });
+
+  it("상담 안내가 든 할 일 자리는 열지 않는다", () => {
+    const first = base.tryNow[0]!;
+    const tryNow = [{ ...first, action: care, basis: "일반 권고" }, ...base.tryNow.slice(1)];
+    expect(openSlots({ ...base, tryNow }, [], []).has(1)).toBe(false);
+  });
+});
+
 describe("마지막 검사(A6)", () => {
   const base = fixtureAnswer();
   const refs = new Set(["E-SYN-1", REF]);

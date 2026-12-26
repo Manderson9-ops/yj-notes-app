@@ -319,11 +319,7 @@ describe("familyLogs(T-K8)", () => {
   });
 
   it("모양이 틀리거나 200,000자를 넘으면 502, 옛 서버는 404", async () => {
-    for (const body of [
-      "x",
-      JSON.stringify({ items: [{ ...item, type: "mood" }] }),
-      JSON.stringify({ items: [item], pad: "a".repeat(200_000) }),
-    ]) {
+    for (const body of ["x", JSON.stringify({ items: [item], pad: "a".repeat(200_000) })]) {
       const f = fakeFetch([ok(body)]);
       await expect(createClient({ ...opts, fetchFn: f.fn }).familyLogs()).rejects.toMatchObject({
         status: 502,
@@ -333,6 +329,12 @@ describe("familyLogs(T-K8)", () => {
     await expect(createClient({ ...opts, fetchFn: f.fn }).familyLogs()).rejects.toMatchObject({
       status: 404,
     });
+  });
+
+  it("모양이 다른 항목은 그것만 버린다", async () => {
+    const items = [{ ...item, type: "mood" }, { ...item, on: "어제" }, null, item];
+    const f = fakeFetch([ok(JSON.stringify({ items }))]);
+    expect(await createClient({ ...opts, fetchFn: f.fn }).familyLogs()).toEqual([item]);
   });
 
   it("2초 안에 답이 없으면 끊는다", async () => {

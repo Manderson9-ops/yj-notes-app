@@ -12,8 +12,6 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-import context_search as cs
-
 STATE_MAX_DAYS = 7  # 이보다 낡은 표는 쓰지 않는다
 SECTION_TOKENS = 1_200
 MILESTONE_MAX = 8
@@ -27,11 +25,39 @@ BANNED = re.compile(
     r"못\s*함|정상|지연|장애|자폐|adhd|문제\s*아|진단|이상(?:하|해|한|함|이\s*있|\s*행동|\s*증상|\s*소견|\s*징후|\s*반응)",
     re.I,
 )
-CONCERN = re.compile(r"아직|못\s*(?:해|하|했)|할\s*줄\s*몰|안\s*(?:해요|하려)|하던.{0,12}(?:안|못)|잃")
-HOME_TOO = re.compile(r"집에서도.{0,12}(?:안|못|없)")
+# 아직 못 한다는 말. 「아직」만으로는 켜지 않고(「아직 친구를 때려요」), 「못하게 하면」은 금지하는 말이라 뺀다
+CONCERN = re.compile(
+    r"아직(?=.{0,20}(?:(?<!불)안|못|없|몰|않|늦|단어만))"
+    r"|못\s*(?:해|하(?!게\s*(?:하|해|했))|했)|할\s*줄\s*몰|안\s*(?:해요|하려)"
+)
+# 하던 것을 못 하게 됐다는 말. skill_loss 낱말(참고 자료 고르기용)은 넓어서(「잃」「하던」「못하게」) 상담 안내는 이 꼴만 본다
+LOST_SKILL = re.compile(
+    r"퇴행"
+    r"|하던(?!\s*(?:중|도중|때)).{0,12}(?:안(?:\s+|\s*(?=해|하|보))|못(?!\s*하게\s*(?:하|해|했))|잃(?!어\s*버))"
+    r"|할\s*줄\s*(?:알던|알았).{0,14}(?:안\s|못|잃|잊|까먹)"
+    r"|(?:말|단어|눈\s*맞춤|기술)(?:을|를|이|은|도)?\s*(?:자꾸\s*|다\s*|점점\s*)?(?:잃|없어졌)"
+    r"|(?:못|안)\s*하게\s*(?:됐|되었|돼\s*버)"
+    r"|예전(?:엔|에는|에).{0,20}했는데.{0,20}(?:안\s|못)"
+)
+# 발달 질문일 때만 더 넓게 본다(「못 알아들어요」「말 안 해」「말이 늦어요」)
+DEV_CONCERN = re.compile(
+    r"(?<![연잘])못(?!지\s*않|\s*하게\s*(?:하|해|했))\s*[가-힣]|안\s*해"
+    r"|(?:말|발달|걸음|또래보다).{0,12}(?:늦|느려|느린)"
+)
+# 집에 되물은 것에 아니라고 답한 말. 「문제없이」「걱정 없이」「안정적으로」는 잘한다는 답이다
+HOME_TOO = re.compile(
+    r"집에서(?:도|는)?.{0,12}?(?:안\s*(?:보(?!관)|해|하)|못\s*(?:해|하(?!게\s*(?:하|해|했))|봤)"
+    r"|(?:본|한)\s*적(?:이|은|도)?\s*(?:전혀\s*|거의\s*)?없)"
+    r"|^\s*(?:아니(?:요|오)?[,.\s]*)?(?:전혀\s*|아직\s*)?안\s*(?:보여|보이)"
+)
+# 후속 글에서 부모가 방법을 아직 안 써 봤다고 하는 말(아이가 못 한다는 말이 아니다)
+PARENT_TRY = re.compile(r"(?:안|못)\s*해\s*(?:봤|보았)|해\s*볼\s*게|알려\s*(?:준|주신|주셨)")
+CLAUSE_END = re.compile(r"[.!?,\n]|는데|지만")
 # 질문 풀기가 실패했을 때, 주제 사전만으로는 발달 질문처럼 보이는 행동 질문을 거른다
 NOT_DEVELOPMENT = re.compile(
-    r"때(?:리|려|렸|림)|깨[물무]|던[지져졌]|밀[치쳐쳤]|꼬집|떼\s*[를쓰써썼]|뱉|안\s*먹"
+    r"때(?:리|려|렸|림)|깨[물무]|던[지져졌]|밀[치쳐쳤]|꼬집|떼\s*[를쓰써썼]|뱉|안\s*먹|뺏|빼앗|할퀴|괴롭"
+    # 「친구를 물어요」. 「선생님께 물어봐요」는 아니다
+    r"|(?:친구|동생|아이|사람)(?:를|을)\s*(?:자꾸\s*|또\s*)?(?:물어(?!\s*(?:보|봐|봤|본|볼))|물었|물려|물고)"
 )
 DEVELOPMENT = frozenset({"language", "gross_motor", "fine_motor", "cognition", "letters_numbers", "peer"})
 NOT_WITH_DEVELOPMENT = frozenset({"tantrum", "feeding", "sleep", "aggression", "toileting", "separation"})
@@ -40,8 +66,12 @@ ASK_DEVELOPMENT = "또래 발달은 어떤가"
 # (표의 항목 이름, 주제 판정, 질문 낱말)
 TOPIC_RULES = (
     ("식사", ("feeding",), re.compile(r"밥|식사|먹|편식|간식")),
-    ("울음", ("tantrum", "separation"), re.compile(r"울어|울고|울음|울었|우는|눈물")),
-    ("손 뜯기", (), re.compile(r"손톱|손을\s*뜯|손가락")),
+    (
+        "울음",
+        ("tantrum", "separation"),
+        re.compile(r"울어|울고|울음|울었|우는|눈물|(?<![가-힣])(?:운다|우네|울\s*때|울면)"),
+    ),
+    ("손 뜯기", (), re.compile(r"손톱|손가락|손(?:을|은|도)?(?:\s.{0,6})?뜯")),
     ("밴드 연습", (), re.compile(r"밴드")),
 )
 
@@ -79,6 +109,7 @@ def _text(value: object) -> str:
     """한 줄로. 대괄호 표지처럼 보이는 것은 괄호로 바꾼다(ref·작성자 표지를 흉내 내지 않게)."""
     if not isinstance(value, str):
         return ""
+    value = value.encode("utf-8", "ignore").decode("utf-8")  # 짝 없는 서로게이트는 출력에서 죽는다
     return re.sub(r"\s+", " ", value).replace("[", "(").replace("]", ")").strip()
 
 
@@ -86,12 +117,12 @@ def _count(value: object) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def _row(raw: object) -> dict | None:
+def _row(raw: object, as_of: date) -> dict | None:
     """칸이 틀린 줄은 None(그 줄만 버린다)."""
     if not isinstance(raw, dict):
         return None
     ref, state = raw.get("item_ref"), raw.get("state")
-    if not isinstance(ref, str) or not ref or state not in STATE_LABEL:
+    if not isinstance(ref, str) or not ref or not isinstance(state, str) or state not in STATE_LABEL:
         return None
     row: dict = {"item_ref": ref, "state": state, "reason": None, "source": None, "via": "알림장"}
     if state == "unclear":
@@ -101,9 +132,11 @@ def _row(raw: object) -> dict | None:
     if state != "seen":
         return row
     sentence, day = _text(raw.get("sentence")), _day(raw.get("date"))
-    if raw.get("source") not in ("어린이집", "부모") or not sentence or day is None:
+    if raw.get("source") not in ("어린이집", "부모") or not sentence or day is None or day > as_of:
         return None
     prev, prev_day = _text(raw.get("prev_sentence")), _day(raw.get("prev_date"))
+    if prev_day is not None and prev_day > day:
+        prev_day = None
     row.update(
         source=raw["source"],
         sentence=sentence,
@@ -136,7 +169,10 @@ def load_state(path: Path, today: date) -> tuple[list[dict] | None, str | None]:
         return None, "broken"
     if (today - as_of).days > STATE_MAX_DAYS:
         return None, "stale"
-    return [r for r in map(_row, rows) if r], None
+    try:
+        return [r for r in (_row(raw, as_of) for raw in rows) if r], None
+    except Exception:  # 예상 못 한 모양이어도 답 재료는 표 없이 만든다
+        return None, "broken"
 
 
 # ───────────────────────── 가족 기록 ─────────────────────────
@@ -309,22 +345,33 @@ def is_development(topics: list[str]) -> bool:
     return bool(got & DEVELOPMENT) and not got & NOT_WITH_DEVELOPMENT
 
 
+def _concern(text: str, development: bool) -> bool:
+    return bool(CONCERN.search(text) or LOST_SKILL.search(text) or (development and DEV_CONCERN.search(text)))
+
+
 def care_for(
-    topics: list[str], question: str, has_milestone: bool, age: int | None
+    topics: list[str], question: str, has_milestone: bool, age: int | None, asks: object = None
 ) -> tuple[list[str], bool]:
     """(답에 있어야 할 낱말, 이번 답에서 꼭 요구하는가)."""
     turn, followup = this_turn(question)
+    if followup:  # 부모의 시도를 말하는 마디는 아이 이야기로 세지 않는다
+        kept = "\n".join(c for c in CLAUSE_END.split(turn) if not PARENT_TRY.search(c))
+        question = kept + FOLLOWUP_MARK + question.partition(FOLLOWUP_MARK)[2]
+        turn = kept
     development = is_development(topics)
     concern_applies = has_milestone or development
     skill = "skill_loss" in topics
-    home_too = followup and development and bool(HOME_TOO.search(turn))
-    if not (skill or home_too or (concern_applies and CONCERN.search(question))):
+    # 집에 되묻는 조건(home_ask)과 맞춘다: asks 에 있으면 식사 같은 주제가 섞여도 발달 질문이다
+    asked = isinstance(asks, list) and ASK_DEVELOPMENT in asks
+    home_too = followup and (development or asked) and bool(HOME_TOO.search(turn))
+    lost = skill and bool(LOST_SKILL.search(question))
+    if not (lost or home_too or (concern_applies and _concern(question, development))):
         return [], False
     now = (
         not followup
         or home_too
-        or bool(concern_applies and CONCERN.search(turn))
-        or (skill and cs.mentions("skill_loss", [turn]))
+        or (concern_applies and _concern(turn, development))
+        or (skill and bool(LOST_SKILL.search(turn)))
     )
     care = ["소아과"]
     if age is not None:
@@ -334,10 +381,13 @@ def care_for(
 
 def home_ask(items: list[dict], topics: list[str], question: str, asks: object) -> str | None:
     """고른 이정표 가운데 「기록에서 보임」이 아닌 첫 항목 하나를 집에 묻는 글."""
+    turn, followup = this_turn(question)
+    if followup:  # 앞 답에서 이미 물었거나 가족이 답하는 중이다
+        return None
     if isinstance(asks, list) and asks:
         if ASK_DEVELOPMENT not in asks:
             return None
-    elif not is_development(topics) or NOT_DEVELOPMENT.search(this_turn(question)[0]):
+    elif not is_development(topics) or NOT_DEVELOPMENT.search(turn):
         return None
     unseen = [i for i in items if i["state"] != "seen"]
     if not unseen:

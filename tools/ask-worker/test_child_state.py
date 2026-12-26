@@ -128,6 +128,9 @@ def test_broken_rows_are_dropped_one_by_one(kenv):
         seen(MS[1], date="어제"),
         seen(MS[1], sentence=""),
         gone(MS[1], "unclear", "다른 까닭"),
+        {"item_ref": MS[1], "state": ["x"]},
+        {"item_ref": MS[1], "state": {"x": 1}},
+        seen(MS[1], day="2020-03-20"),
     ]
     write_state(kenv, [*bad, seen(MS[0])])
     refs = context.REF_TAG.findall("\n".join(a4(pack(kenv))))
@@ -159,7 +162,8 @@ def test_a16_unusable_state_still_gives_a_pack(kenv, raw, code):
 
 
 def test_a16_seven_days_old_is_still_used(kenv):
-    write_state(kenv, [seen(MS[0])], as_of=(TODAY - timedelta(days=child_state.STATE_MAX_DAYS)).isoformat())
+    as_of = (TODAY - timedelta(days=child_state.STATE_MAX_DAYS)).isoformat()
+    write_state(kenv, [seen(MS[0], day=as_of)], as_of=as_of)
     out = pack(kenv)
     assert "stateNote" not in out and MS[0] in "\n".join(a4(out))
 
@@ -459,3 +463,143 @@ def test_section_drops_items_from_the_end_but_keeps_care(kenv):
     shown = context.REF_TAG.findall("\n".join(body))
     assert shown == MS[: len(shown)] and 0 < len(shown) < len(MS)
     assert child_state.CARE_LINE in body
+
+
+# ── 검토 반영 ──
+
+CARE3 = ["소아과", "K-DST", "K-SIED"]
+MARK = child_state.FOLLOWUP_MARK
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "장난감을 잃어버려서 울어요",
+        "놀이하던 중에 친구를 때려요",
+        "친구랑 놀다가 물건을 잃어버렸어요",
+        "친구와 놀 때 못하게 하면 울어요",
+        "친구와 놀 때 못 하게 했더니 울어요",
+        "친구 물건을 자꾸 잃어버려요",
+        "친구가 놀자고 하면 아직 부끄러워해요 괜찮나요",
+        "아직 친구를 때려요",
+    ],
+)
+def test_everyday_sentences_get_no_care(kenv, question):
+    assert "care" not in pack(kenv, question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "하던 말을 안 해요",
+        "말을 잃었어요",
+        "하던 걸 갑자기 안 해요",
+        "말을 못 알아들어요 친구랑 못 어울려요",
+        "말을 못 걸어요",
+        "문장으로 말 안 해",
+        "친구랑 잘 못 놀아요",
+        "또래보다 말이 늦어요 단어만 써요",
+    ],
+)
+def test_real_concerns_get_care(kenv, question):
+    assert pack(kenv, question)["care"] == CARE3
+
+
+@pytest.mark.parametrize("turn", ["아직 안 해 봤어요 내일 해볼게요", "알려 준 놀이는 아직 못 했어요"])
+def test_parents_own_try_is_not_a_concern(kenv, turn):
+    assert "care" not in pack(kenv, f"{turn}{MARK}{DEV_Q}")
+    assert pack(kenv, f"{turn}{MARK}아직 말을 못 해요")["careNow"] is False
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [
+        "집에서도 걱정 없이 잘해요",
+        "집에서도 문제없이 잘해요",
+        "집에서도 안정적으로 잘 말해요",
+        "집에서는 잘해요",
+    ],
+)
+def test_good_answers_about_home_are_not_a_concern(kenv, turn):
+    assert "care" not in pack(kenv, f"{turn}{MARK}{DEV_Q}")
+
+
+@pytest.mark.parametrize(
+    "turn", ["집에서는 전혀 안 보여요", "안 보여요", "집에서는 본 적 없어요", "집에서는 못 해요"]
+)
+def test_negative_answers_about_home_are_a_concern(kenv, turn):
+    assert pack(kenv, f"{turn}{MARK}{DEV_Q}")["careNow"] is True
+
+
+def test_home_too_follows_asks_like_home_ask(kenv):
+    q = f"집에서도 안 보여요{MARK}밥을 안 먹고 말이 또래만큼 느는지 궁금해요"
+    exp = {"domains": ["language", "feeding"], "asks": [child_state.ASK_DEVELOPMENT]}
+    assert pack(kenv, q, expansion=exp)["care"] == CARE3
+
+
+def test_followups_never_ask_back(kenv):
+    write_state(kenv, [gone(r) for r in MS])
+    assert "homeAsk" in pack(kenv, DEV_Q)
+    for turn in ("집에서는 해요", "집에서는 잘해요", "고마워요"):
+        assert "homeAsk" not in pack(kenv, f"{turn}{MARK}{DEV_Q}")
+
+
+def test_care_now_from_a_lost_skill_without_milestones_or_development(kenv):
+    q = "요즘 퇴행 같아요"
+    out = pack(kenv, f"{q}{MARK}{q}", age_hint=80)
+    assert out["care"] == ["소아과"] and out["careNow"] is True
+    assert pack(kenv, f"고마워요{MARK}{q}", age_hint=80)["careNow"] is False
+
+
+def test_lone_surrogate_does_not_break_the_output(kenv):
+    write_state(kenv, [])
+    row = json.dumps(seen(MS[0], sentence="합성 문장 X"), ensure_ascii=False).replace("X", "\\ud800")
+    kenv["state"].write_text(f'{{"format":1,"asOf":"2020-03-06","rows":[{row}]}}', "utf-8")
+    out = pack(kenv)
+    assert "「합성 문장」" in out["pack"].replace(" 」", "」")
+    json.dumps(out, ensure_ascii=False).encode("utf-8")
+
+
+def test_later_previous_date_drops_only_the_previous_sentence(kenv):
+    write_state(kenv, [seen(MS[0], prev_sentence="합성 전 문장", prev_date="2020-03-05")])
+    text = "\n".join(a4(pack(kenv)))
+    assert MS[0] in text and "전 문장" not in text
+
+
+@pytest.mark.parametrize("question", ["손을 자꾸 뜯어요", "손 뜯는 버릇이 있어요", "아이가 자주 운다고 해요"])
+def test_common_wordings_pick_the_family_topic(kenv, question):
+    logs = [
+        {"type": "cry", "on": "2020-03-05", "values": {"place": "집"}},
+        {"type": "skin_pick", "on": "2020-03-05", "values": {}},
+    ]
+    want = "- 울음" if "운다" in question else "- 손 뜯기"
+    assert want in a4(pack(kenv, question, family_logs=logs))
+
+
+@pytest.mark.parametrize("question", ["친구를 물어요", "친구 장난감을 뺏어요"])
+def test_more_behaviour_words_do_not_ask_back(question):
+    items = [{"state": "absent", "reason": None, "label": "합성"}]
+    assert child_state.home_ask(items, ["peer"], question, None) is None
+    assert child_state.home_ask(items, ["peer"], "친구랑 어떻게 노는지 물어봐요", None)
+
+
+def test_a18_section_counts_toward_the_budget(kenv):
+    write_state(kenv, [seen(MS[0], sentence="가" * 130), seen("topic:식사", sentence="나" * 130)])
+    q = "말이 또래만큼 느는지, 밥은 왜 안 먹는지 궁금해요"
+    section = context.est_tokens("\n".join(a4(pack(kenv, q))))
+    write_state(kenv, [])
+    plain = pack(kenv, q)["tokens"]
+    write_state(kenv, [seen(MS[0], sentence="가" * 130), seen("topic:식사", sentence="나" * 130)])
+    limit = plain + section // 2
+    assert pack(kenv, q, max_tokens=limit)["tokens"] <= limit
+
+
+def test_a18_section_adds_its_own_refs(kenv, monkeypatch):
+    real = child_state.render
+
+    def fake(*args):
+        text, refs, items = real(*args)
+        return text, [*refs, "CDC-SYN-ONLY"], items
+
+    monkeypatch.setattr(child_state, "render", fake)
+    assert "CDC-SYN-ONLY" in pack(kenv)["refs"]

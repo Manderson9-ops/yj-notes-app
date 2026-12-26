@@ -670,7 +670,7 @@ def build_pack(
     state, state_note = child_state.load_state(
         state_file or ingest_root.parent / "state" / "child-state.json", day
     )
-    care, care_now = child_state.care_for(topics, question, bool(ms_refs), age)
+    care, care_now = child_state.care_for(topics, question, bool(ms_refs), age, exp.get("asks"))
     state_text, state_refs, state_items = child_state.render(
         state or [],
         child_state.family_rows(family_logs, day),

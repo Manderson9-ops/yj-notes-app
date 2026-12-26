@@ -51,6 +51,11 @@ export const familyLogsResponseSchema = z.object({
   items: z.array(familyLogItemSchema).max(FAMILY_LOG_ROWS_MAX),
 });
 
+/** 워커가 읽는 겉모양. 항목은 하나씩 familyLogItemSchema 로 거른다. */
+export const familyLogsEnvelopeSchema = z.object({
+  items: z.array(z.unknown()).max(FAMILY_LOG_ROWS_MAX),
+});
+
 const allowed = (rule: Rule, v: unknown): v is string | number =>
   "max" in rule
     ? typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= rule.max

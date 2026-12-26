@@ -24,7 +24,8 @@ import {
 } from "../../shared/research-schema.ts";
 import {
   FAMILY_LOG_READ_MAX,
-  familyLogsResponseSchema,
+  familyLogItemSchema,
+  familyLogsEnvelopeSchema,
   type FamilyLogItem,
 } from "../../shared/family-logs.ts";
 import type { Answer } from "./answer-schema.ts";
@@ -279,9 +280,13 @@ export function createClient(
       } catch {
         throw new ApiError(502);
       }
-      const parsed = familyLogsResponseSchema.safeParse(json);
+      const parsed = familyLogsEnvelopeSchema.safeParse(json);
       if (!parsed.success) throw new ApiError(502);
-      return parsed.data.items;
+      // 모양이 다른 항목은 그것만 버린다(서버가 먼저 바뀌어도 나머지는 쓴다)
+      return parsed.data.items.flatMap((raw) => {
+        const item = familyLogItemSchema.safeParse(raw);
+        return item.success ? [item.data] : [];
+      });
     },
     async progress(id, status) {
       await call(`/api/worker/ask/${id}/progress`, "POST", { status });
