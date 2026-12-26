@@ -9,6 +9,7 @@ const baseRef = (ref: string): string => ref.split("#")[0] ?? ref;
 
 /** 상담 안내(T-K8)가 든 줄. 고쳐 쓰면서 지우지 않는다. */
 const CARE_WORDS = /소아과|K-DST|K-SIED/;
+const CARE_TOOL_WORDS = /K-DST|K-SIED/;
 
 /**
  * 바꿀 수 있는 할 일 자리(1부터). 「일반 권고」이거나 직접 답이 아니라고 판정한 줄, 그리고 단계 틀의 빈자리.
@@ -58,10 +59,10 @@ const LINES_MAX = 3;
 
 const addLines = (base: readonly string[], first: string[], last: string[]): string[] => {
   const front = [...new Set(first)].filter((t) => !base.includes(t));
-  // 3줄이 넘치면 상담 안내가 아닌 옛 줄부터 밀어낸다
-  const care = base.filter((t) => CARE_WORDS.test(t)).slice(0, LINES_MAX);
-  let room = LINES_MAX - care.length;
-  const head = [...front, ...base].filter((t) => care.includes(t) || room-- > 0);
+  // 3줄이 넘쳐도 상담 안내 줄 하나는 남긴다. 하나만 잠가야 더 이른 상담을 말하는 새 줄이 늘 들어간다
+  const care = base.find((t) => CARE_TOOL_WORDS.test(t)) ?? base.find((t) => t.includes("소아과"));
+  let room = care === undefined ? LINES_MAX : LINES_MAX - 1;
+  const head = [...front, ...base].filter((t) => t === care || room-- > 0);
   return [...new Set([...head, ...last])].slice(0, LINES_MAX);
 };
 
