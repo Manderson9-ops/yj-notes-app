@@ -106,7 +106,7 @@
 - `POST /ask/:id/reask` 의 `choice` 에 `「양육 질문으로 답 받기」`(자유 글 없음)를 더한다. 지금 답이 `kind="crisis"` 일 때만 받고 아니면 `409 not_crisis`. 위급 잠금이면 `422 redflag_level`.
 - `GET /worker/ask/history` 는 `crisis` 가 있는 답을 넣지 않는다.
 
-답 JSON(`answer`·`history[].answer`)의 선택 칸(T-K6, `11` §3·§3-13): `oneLine`, `tryNow[].why`, `sources`, `homeAsk`. 옛 답에는 없다. `sources` 와 `homeAsk` 는 코드만 채운다. 상세 응답은 관리자가 버린 주소의 `sources` 항목을 링크·발췌 없이 돌려준다.
+답 JSON(`answer`·`history[].answer`)의 선택 칸(T-K6, `11` §3·§3-13): `oneLine`, `tryNow[].why`, `sources`, `homeAsk`. 옛 답에는 없다. `sources` 와 `homeAsk` 는 코드만 채운다. 상세 응답은 `sealed` 가 아닌 `sources` 항목의 `status` 를 지금의 확인 여부로 다시 정하고, 관리자가 버린 주소의 항목은 링크·발췌 없이 돌려준다.
 
 | 메서드 | 경로 | 요청/응답 |
 |---|---|---|
