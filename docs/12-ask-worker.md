@@ -22,7 +22,7 @@
 | `tools/ask-worker/followup.schema.json` | 짧은 답 JSON Schema. `shared/ask-schema.ts` 의 `FollowupSchema` 와 같은 내용(`npm run ask:schema` 로 만들고 시험이 일치를 본다) |
 
 흐름: claim → progress(answering) → 질문 확장 → 근거 묶음 → 작성(claude) → 결정적 검사 → progress(reviewing) → 검토(claude)
-→ 점수 < 9.5 이거나 safety·danger 지적이 남으면 지적만 고치는 재작성 **1회**·재검토(danger 가 적은 쪽, 다음은 더 높은 점수. 10단계 답의 규칙은 `11` §3-2) → answer 업로드. 결정적 검사에서 걸리면 검토를 건너뛰고 바로 재작성한다. 품질 정책 상세는 docs/11 §3-2. 9.5 미만으로 게시된 답은 `reviewScore` 로 서버에 저장되고, 앱이 「품질 검사 기준보다 낮아 참고용이에요」를 작게 보여 준다.
+→ 점수 < 9.5 이거나 safety·danger 지적·걸린 문장이 있으면 지적만 고치는 재작성 **1회**·재검토(danger 가 적은 쪽, 다음은 더 높은 점수. 위급 판정과 고정 응급 답은 `11` §3-2) → answer 업로드. 결정적 검사에서 걸리면 검토를 건너뛰고 바로 재작성한다. 품질 정책 상세는 docs/11 §3-2. 9.5 미만으로 게시된 답은 `reviewScore` 로 서버에 저장되고, 앱이 「품질 검사 기준보다 낮아 참고용이에요」를 작게 보여 준다.
 실패하면 `fail(code)` 로 되돌린다(3회 실패 시 서버가 failed 처리). 코드: `pack_failed`, `claude_exit`, `timeout`,
 `checks_failed`, `low_score`(게시 하한 8.5 미만), `review_invalid`, `upload_<HTTP>`, `worker_stopped`, `internal_error`.
 턴(T-Q5)에서만 더 나오는 코드: `redflag_level`(위급 턴의 카드가 10단계가 아니라고 422 를 받음), `followup_unconfigured`(짧은 답 설정 없음 — 시험·평가 전용).

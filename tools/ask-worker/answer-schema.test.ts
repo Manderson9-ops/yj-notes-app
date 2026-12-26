@@ -54,6 +54,7 @@ describe("재검토 병합", () => {
   ];
   it("처음 검토는 모델이 낸 지적 전부", () => {
     const r = reviewSchema.parse({
+      urgent: false,
       issues: [issue("style"), issue("record_link")],
       previousStatus: [],
     });
@@ -62,6 +63,7 @@ describe("재검토 병합", () => {
   });
   it("고쳐진 이전 지적은 빠지고, 안 고친 것·응답 없는 것은 이어진다", () => {
     const r = reviewSchema.parse({
+      urgent: false,
       issues: [],
       previousStatus: [
         { index: 1, fixed: true },
@@ -73,6 +75,7 @@ describe("재검토 병합", () => {
   });
   it("재검토에서 새로 추가되는 지적은 factual·ungrounded·safety 만(문체 트집 차단)", () => {
     const r = reviewSchema.parse({
+      urgent: false,
       issues: [
         issue("style", "n1"),
         issue("template", "n2"),
@@ -105,7 +108,9 @@ describe("검토 스키마", () => {
     expect(reviewSchema.safeParse({ score: 9.9, issues: [], previousStatus: [] }).success).toBe(
       false,
     );
-    expect(reviewSchema.safeParse({ issues: [], previousStatus: [] }).success).toBe(true);
+    expect(reviewSchema.safeParse({ urgent: false, issues: [], previousStatus: [] }).success).toBe(
+      true,
+    );
   });
   it("CLI 용 JSON Schema 가 같은 범주를 담는다", () => {
     const cats = REVIEW_JSON_SCHEMA.properties.issues.items.properties.category.enum;
@@ -120,6 +125,6 @@ describe("검토 스키마", () => {
       "recall",
       "style",
     ]);
-    expect(REVIEW_JSON_SCHEMA.required).toEqual(["issues", "previousStatus"]);
+    expect(REVIEW_JSON_SCHEMA.required).toEqual(["urgent", "issues", "previousStatus"]);
   });
 });

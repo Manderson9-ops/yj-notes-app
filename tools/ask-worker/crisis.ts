@@ -111,6 +111,47 @@ export function crisisAnswer(kinds: readonly CrisisKind[]): Answer {
   };
 }
 
+const CHILD_LINES = CRISIS_GUIDE.shaken.lines;
+const BASIS = "일반 권고";
+
+/**
+ * 아이 응급의 고정 답(부모 위기 카드가 아닌 보통 10단계 꼴). 문장은 위기 안내 줄(shared/crisis.ts)과
+ * 응급 절의 일반 안내(emergency.ts·emergency.md)에 있는 것만 쓴다. kinds 는 부모 위기 낱말이 함께 있을 때만.
+ */
+export function urgentAnswer(kinds: readonly CrisisKind[] = []): Answer {
+  const [call = "", visit = ""] = CHILD_LINES;
+  return {
+    kind: "behavior",
+    ...(kinds.length > 0 ? { crisis: orderKinds(kinds) } : {}),
+    level: 10,
+    levelTitle: levelInfo(10).title,
+    levelReason: "지금은 연락이 먼저예요.",
+    summary: call,
+    oneLine: call,
+    fromRecords: [],
+    evidence: [{ ref: BASIS, point: call }],
+    tryNow: [
+      { action: "바로 119에 전화해요(옆 사람이 있으면 부탁해요).", basis: BASIS },
+      { action: "혼자면 스피커로 켜고 안내를 들어요.", basis: BASIS },
+      { action: "아이 곁에서 숨 쉬는 모습과 반응을 지켜봐요.", basis: BASIS },
+    ],
+    avoid: ["먹을 것·물을 억지로 입에 넣지 않아요."],
+    observe: { what: "숨 쉬는 모습과 반응", howLong: "지금", how: "아이 곁에서 지켜봐요" },
+    upIf: ["반응이 없고 숨을 안 쉬면 119 안내를 들으며 가슴압박을 시작해요."],
+    downIf: [visit],
+    forAsker: "옆 사람이 있으면 119 신고를 부탁해요.",
+  };
+}
+
+export function urgentReply(): Followup {
+  return {
+    reply: CHILD_LINES.join(" "),
+    fromRecords: [],
+    evidence: [],
+    cardUpdate: { needed: true, reason: "위급 안내" },
+  };
+}
+
 export function crisisReply(kinds: readonly CrisisKind[]): Followup {
   return {
     reply: "지금은 연락이 먼저예요. 안내된 번호로 바로 전화해요.",

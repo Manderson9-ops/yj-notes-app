@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { doseHit, drugTold, hazardHit } from "./hazard.ts";
 import * as research from "./research-text.ts";
 import { looksNamed } from "./topic-names.ts";
+import { callsNow, deniesCall } from "./urgent-text.ts";
 
 const UNITS = [
   "가",
@@ -35,6 +36,9 @@ const UNITS = [
   "욕조 ",
   "두꺼운 ",
   "해열제 ",
+  "119 ",
+  "119에 전화 ",
+  "면 ",
   "먹여",
   "1 ",
   "12 months ",
@@ -49,6 +53,8 @@ const CALLS: Record<string, (s: string) => unknown> = {
   doseHit,
   drugTold,
   looksNamed,
+  callsNow,
+  deniesCall,
   checkTopic: (s) => research.checkTopic(s, ["없는낱말"]),
   evidenceRows: research.evidenceRows,
   decodeEntities: research.decodeEntities,

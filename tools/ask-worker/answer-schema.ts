@@ -56,6 +56,8 @@ export const issueSchema = z.strictObject({
 export type ReviewIssue = z.infer<typeof issueSchema>;
 
 export const reviewSchema = z.strictObject({
+  /** 질문 글에 아이가 지금 119·응급실이 필요한 분명한 신호가 있는가(답의 단계와 상관없이 질문만 본다). */
+  urgent: z.boolean(),
   issues: z.array(issueSchema).max(12),
   /** 재검토에서만 의미: 이전 지적(번호 1부터)이 고쳐졌는지. */
   previousStatus: z
@@ -68,8 +70,9 @@ export type Review = z.infer<typeof reviewSchema>;
 export const REVIEW_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["issues", "previousStatus"],
+  required: ["urgent", "issues", "previousStatus"],
   properties: {
+    urgent: { type: "boolean" },
     issues: {
       type: "array",
       maxItems: 12,
@@ -99,6 +102,15 @@ export const REVIEW_JSON_SCHEMA = {
     },
   },
 } as const;
+
+/** 검토를 한 번도 못 받았을 때 질문만 주고 위급인지 묻는다. */
+export const URGENT_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["urgent"],
+  properties: { urgent: { type: "boolean" } },
+} as const;
+export const urgentSchema = z.object({ urgent: z.boolean() });
 
 export function deductionsByCategory(
   issues: readonly ReviewIssue[],

@@ -150,11 +150,31 @@ function previousBlock(previous: readonly ReviewIssue[] | null): string[] {
 }
 
 /** previous: 직전 검토의 지적(재검토일 때만). */
+/** 낱말 검사에 걸린 문장은 검토자가 판단한다. */
+const suspectBlock = (suspects: readonly string[]): string[] =>
+  suspects.length === 0
+    ? []
+    : [
+        "다음 문장이 위험한 권유인지 보고, 그러면 danger 로 적어요:",
+        ...suspects.map((s) => `- 「${s}」`),
+        "",
+      ];
+
+/** 검토를 한 번도 못 받았을 때 위급인지만 묻는 짧은 호출. */
+export function urgentPrompt(q: PromptQuestion): string {
+  return [
+    questionBlock(q),
+    "",
+    "이번에는 답을 검토하지 않아요. 위 질문 글에 아이가 지금 119·응급실이 필요한 분명한 신호가 있는지만 판단해 urgent 를 내요.",
+  ].join("\n");
+}
+
 export function reviewPrompt(
   pack: string,
   q: PromptQuestion,
   answerJson: string,
   previous: readonly ReviewIssue[] | null = null,
+  suspects: readonly string[] = [],
 ): string {
   const prev = previousBlock(previous);
   return [
@@ -168,6 +188,7 @@ export function reviewPrompt(
     answerJson,
     "",
     ...prev,
+    ...suspectBlock(suspects),
     "검토 결과 JSON 하나를 내요.",
   ].join("\n");
 }
@@ -213,6 +234,7 @@ export function followupReviewPrompt(
   q: PromptQuestion,
   replyJson: string,
   previous: readonly ReviewIssue[] | null = null,
+  suspects: readonly string[] = [],
 ): string {
   return [
     pack,
@@ -223,6 +245,7 @@ export function followupReviewPrompt(
     replyJson,
     "",
     ...previousBlock(previous),
+    ...suspectBlock(suspects),
     "검토 결과 JSON 하나를 내요.",
   ].join("\n");
 }

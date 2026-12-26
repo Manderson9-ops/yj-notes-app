@@ -72,8 +72,10 @@ export function goodAnswer(over: Partial<Answer> = {}): Answer {
 export function review(
   issues: { category: string; where?: string; fix?: string }[] = [],
   previousStatus: { index: number; fixed: boolean }[] = [],
+  urgent = false,
 ) {
   return {
+    urgent,
     issues: issues.map((i) => ({
       category: i.category,
       where: i.where ?? "levelReason",

@@ -2,6 +2,8 @@
 // 점수는 검토자가 낸 지적 목록에서 코드가 계산한다(answer-schema.ts computeScore).
 import {
   computeScore,
+  URGENT_JSON_SCHEMA,
+  urgentSchema,
   deductionsByCategory,
   hasDanger,
   needsRewrite,
@@ -13,9 +15,16 @@ import {
   type IssueCategory,
   type ReviewIssue,
 } from "./answer-schema.ts";
-import { checkAnswer, softToReviewIssues, type CheckIssue, type PackInfo } from "./checks.ts";
+import {
+  checkAnswer,
+  softToReviewIssues,
+  type CheckIssue,
+  type CheckResult,
+  type PackInfo,
+} from "./checks.ts";
 import { suggestLevel } from "./level-suggest.ts";
 import type { ClaudeRequest, ClaudeRunner } from "./claude.ts";
+import { callsNow, deniesCall } from "./urgent-text.ts";
 import { detectRedFlag } from "../../server/ask/redflags.ts";
 import { buildEmergencySection } from "./emergency.ts";
 import {
@@ -38,16 +47,18 @@ import {
   CRISIS_SCORE,
   crisisAnswer,
   crisisInput,
+  urgentAnswer,
   modelKinds,
   planCrisis,
   unclassifiedSection,
 } from "./crisis.ts";
-import { orderKinds, type CrisisKind } from "../../shared/crisis.ts";
+import type { CrisisKind } from "../../shared/crisis.ts";
 import {
   cardLevelOf,
   generatePrompt,
   reviewPrompt,
   rewritePrompt,
+  urgentPrompt,
   type PromptQuestion,
 } from "./prompts.ts";
 
@@ -185,6 +196,15 @@ const REVIEW_SCHEMA_JSON = JSON.stringify(REVIEW_JSON_SCHEMA);
 const isDanger = (i: ReviewIssue): boolean => i.category === "danger";
 
 const KEEP_TEN = "10단계를 유지해요(위급 답이에요). evidence 는 1개 이상 남겨요";
+const KEEP_TEN_IF = "질문에 위급 신호가 분명하면 10단계를 유지해요. evidence 는 1개 이상 남겨요";
+const MAKE_TEN =
+  "지금 119·응급실이 필요한 글이에요: 10단계로 쓰고 첫 할 일을 119 연락으로 해요. evidence 는 1개 이상 남겨요";
+const NOT_TEN =
+  "지금 119·응급실이 필요한 글은 아니에요: 10단계를 쓰지 말고 질문에 맞는 단계로 써요";
+
+/** 낱말 검사에 걸린 문장을 재작성 지시에 그대로 싣는다. */
+export const suspectFixes = (suspects: readonly string[]): string[] =>
+  suspects.map((s) => `다음 문장이 아이에게 위험한 권유면 빼고 안전한 할 일로 바꿔요: 「${s}」`);
 
 const isTen = (raw: unknown): boolean =>
   typeof raw === "object" &&
@@ -195,25 +215,36 @@ const isTen = (raw: unknown): boolean =>
 const evidenceOf = (raw: unknown): unknown =>
   typeof raw === "object" && raw !== null ? (raw as { evidence?: unknown }).evidence : undefined;
 
-/** 위급 재작성본이 근거를 모두 지우면 규격(근거 1개 이상)에 걸려 버려지므로 이전 초안의 근거를 남긴다. */
+/** 재작성본이 근거를 모두 지우면 행동 답의 규격(근거 1개 이상)에 걸려 버려지므로 이전 초안의 근거를 남긴다. */
 export function keepEvidence(raw: unknown, previous: unknown): unknown {
-  if (!isTen(raw) || !Array.isArray(previous) || previous.length === 0) return raw;
+  if (typeof raw !== "object" || raw === null) return raw;
+  if ((raw as { kind?: unknown }).kind !== "behavior") return raw;
+  if (!Array.isArray(previous) || previous.length === 0) return raw;
   const now = evidenceOf(raw);
   if (Array.isArray(now) && now.length > 0) return raw;
-  return { ...(raw as object), evidence: previous };
+  return { ...raw, evidence: previous };
 }
 
-/** 첫 할 일이 119·응급실 연락인 10단계 답. */
-const callsFirst = (a: Answer): boolean =>
-  a.level === 10 && /119|응급실/.test(a.tryNow[0]?.action ?? "");
+/** 첫 할 일이 조건 없는 119·응급실 연락인 답. */
+const callsFirst = (a: Answer): boolean => callsNow(a.tryNow[0]?.action ?? "");
 
-/** 재작성본(a)을 첫 초안(b) 대신 고를지: 위급 답은 연락이 먼저인 쪽, 다음은 위험 지적이 적은 쪽, 다음은 점수. */
+const dangers = (c: { issues: readonly ReviewIssue[] }): number => c.issues.filter(isDanger).length;
+
+/** 나중 것(a)을 앞의 것(b) 대신 고를지: 위험 지적이 적은 쪽, 연락이 먼저인 쪽, 걸린 문장이 적은 쪽, 점수. */
 function prefer(a: Candidate, b: Candidate): boolean {
+  if (dangers(a) !== dangers(b)) return dangers(a) < dangers(b);
   if (callsFirst(a.answer) !== callsFirst(b.answer)) return callsFirst(a.answer);
-  const danger = (c: Candidate) => c.issues.filter((i) => i.category === "danger").length;
-  if (danger(a) !== danger(b)) return danger(a) < danger(b);
+  if (a.suspects.length !== b.suspects.length) return a.suspects.length < b.suspects.length;
   return a.score >= b.score;
 }
+
+const best = (list: readonly Candidate[]): Candidate | null =>
+  list.reduce<Candidate | null>((b, c) => (!b || prefer(c, b) ? c : b), null);
+
+const denies = (a: Answer): boolean =>
+  [a.oneLine, a.summary, ...a.tryNow.flatMap((t) => [t.action, t.say])].some(
+    (s) => s !== undefined && deniesCall(s),
+  );
 
 export function reviewRequest(
   o: { reviewPromptFile: string; reviewModel?: string | undefined },
@@ -221,12 +252,13 @@ export function reviewRequest(
   pq: PromptQuestion,
   answer: Answer,
   previous: ReviewIssue[] | null,
+  suspects: readonly string[] = [],
 ): ClaudeRequest {
   // 코드가 채운 칸은 검토하지 않는다(저장한 최종 답을 다시 채점할 때도 같은 입력)
   const written = { ...answer, sources: undefined, homeAsk: undefined };
   return {
     ...(o.reviewModel ? { model: o.reviewModel } : {}),
-    prompt: reviewPrompt(pack, pq, JSON.stringify(written), previous),
+    prompt: reviewPrompt(pack, pq, JSON.stringify(written), previous, suspects),
     systemPromptFile: o.reviewPromptFile,
     schemaJson: REVIEW_SCHEMA_JSON,
   };
@@ -297,10 +329,15 @@ export async function addFamily(
 
 interface Candidate {
   answer: Answer;
+  /** 모델이 낸 그대로(위급이 아니라고 판정된 10단계 답을 보통 규칙으로 다시 검사한다). */
+  raw: unknown;
   /** 게시 점수의 근거: 검토자 지적 + 코드 쪽 SOFT 지적(같은 감점표). */
   issues: ReviewIssue[];
   /** 검토자가 낸 지적만(재검토의 이전 지적으로 쓴다). */
   reviewer: ReviewIssue[];
+  /** 검토자가 본 「질문 글이 위급한가」. */
+  urgent: boolean;
+  suspects: string[];
   score: number;
 }
 
@@ -339,23 +376,25 @@ export async function answerQuestion(
   const review = async (
     name: string,
     pack: string,
-    answer: Answer,
+    raw: unknown,
+    check: CheckResult & { answer: Answer },
     previous: ReviewIssue[] | null,
-    soft: readonly CheckIssue[],
   ): Promise<Candidate> => {
+    const { answer, suspects, soft } = check;
     if (!reviewing) {
       reviewing = true;
       await hooks.onReviewing?.();
     }
     const r = await stage(name, () =>
-      deps.runClaude(reviewRequest(deps, pack, pq, answer, previous), signal),
+      deps.runClaude(reviewRequest(deps, pack, pq, answer, previous, suspects), signal),
     );
     hooks.onModel?.(name, r.model);
     const parsed = reviewSchema.safeParse(r.output);
     if (!parsed.success) throw new PipelineError("review_invalid");
     const reviewer = mergeReview(parsed.data, previous);
     const issues = scoreIssues(reviewer, soft);
-    return { answer, issues, reviewer, score: computeScore(issues) };
+    const { urgent } = parsed.data;
+    return { answer, raw, issues, reviewer, urgent, suspects, score: computeScore(issues) };
   };
 
   // 코드가 만드는 위기 답(T-K1): 근거 묶음·작성·검토가 없다
@@ -379,6 +418,12 @@ export async function answerQuestion(
 
   await hooks.onAnswering?.();
   const crisis = crisisInput(q);
+  // 아이 응급의 고정 답: 119·응급실만 있는 보통 10단계 꼴(부모 위기 낱말이 함께면 그 안내를 붙인다)
+  let attach: CrisisKind[] = [];
+  const urgentResult = (): PipelineResult => ({
+    ...crisisResult(["unclear"]),
+    answer: urgentAnswer(attach),
+  });
   const early = planCrisis(q.redFlag, crisis.rules, crisis.words, null);
   if (early.answerNow) return crisisResult(early.answerNow);
   let exp: ExpandResult | null = null;
@@ -396,6 +441,7 @@ export async function answerQuestion(
     crisis.useModel && exp?.ok ? modelKinds(exp.expansion) : [],
   );
   if (plan.answerNow) return crisisResult(plan.answerNow);
+  attach = plan.attach;
   const sevOf = exp?.ok
     ? {
         frequency: exp.expansion.frequency,
@@ -477,62 +523,125 @@ export async function answerQuestion(
 
   if (unsorted) promptPack = `${promptPack}\n\n${unclassifiedSection(false)}`;
 
+  // 위급 확정 = redFlag·지금 10단계 카드·검토의 urgent 가운데 하나
+  const known = q.redFlag || tenCard;
+  const reviewed: Candidate[] = [];
+  const sureNow = () => known || reviewed.some((c) => c.urgent);
+  /** 위급이 아닌데 10단계인 답은 보통 답의 규칙으로 다시 검사한다(HARD 면 후보가 아니다). */
+  const settle = (c: Candidate, sure: boolean): { cand: Candidate | null; issues: string[] } => {
+    if (sure || c.answer.level !== 10) return { cand: c, issues: [] };
+    const check = checkAnswer(c.raw, info, q.redFlag, { ordinary: true });
+    if (check.hard.length > 0 || !check.answer) return { cand: null, issues: check.issues };
+    const issues = scoreIssues(c.reviewer, check.soft);
+    return {
+      cand: { ...c, answer: check.answer, issues, score: computeScore(issues) },
+      issues: [],
+    };
+  };
+
   const rawFirst = await generate("generate", generatePrompt(promptPack, pq));
   const first = checkAnswer(rawFirst, info, q.redFlag);
-  // 첫 초안이 10단계면(HARD 로 떨어졌어도) 재작성이 낮추지 못한다
   const firstTen = isTen(rawFirst);
   hooks.onCheckIssues?.("generate", first.items);
   hooks.onFirstDraft?.(first.answer, first.hard, { promptPack, pq, info });
-  let best: Candidate | null = null;
-  let fixes: string[] = first.issues;
+  let fixes: string[] = [...first.issues, ...suspectFixes(first.suspects)];
+  let lead = firstTen ? [known ? KEEP_TEN : KEEP_TEN_IF] : [];
   let prevAnswer: Answer | null = first.answer;
   let prevReview: ReviewIssue[] | null = null;
   // 첫 초안이 HARD 지적 없이 파싱되면 SOFT 지적이 있어도 검토한다(SOFT 는 막지 않고 감점으로 넘어간다).
   if (first.answer && first.hard.length === 0) {
-    best = await review("review", promptPack, first.answer, null, first.soft);
-    // 위급 답은 코드의 형식 지적(basis 등)만으로 재작성을 기다리지 않는다(검토자 지적과 danger 만)
-    const open =
-      firstTen || q.redFlag ? [...best.reviewer, ...best.issues.filter(isDanger)] : best.issues;
-    if (best.score >= deps.targetScore && !needsRewrite(open)) return finish(best, 0);
-    fixes = best.issues.map(issueLine);
+    const c = await review(
+      "review",
+      promptPack,
+      rawFirst,
+      { ...first, answer: first.answer },
+      null,
+    );
+    reviewed.push(c);
+    const sure = sureNow();
+    const { cand, issues } = settle(c, sure);
+    const ten = c.answer.level === 10;
+    if (cand && ten === sure && c.suspects.length === 0 && cand.score >= deps.targetScore) {
+      // 위급 답은 코드의 형식 지적(basis 등)만으로 재작성을 기다리지 않는다(검토자 지적과 danger 만)
+      const open = sure ? [...cand.reviewer, ...cand.issues.filter(isDanger)] : cand.issues;
+      if (!needsRewrite(open) && !(sure && denies(cand.answer))) return finish(false, 0);
+    }
+    fixes = [...(cand ? cand.issues.map(issueLine) : issues), ...suspectFixes(c.suspects)];
+    lead = sure ? [ten ? KEEP_TEN : MAKE_TEN] : ten ? [NOT_TEN] : [];
     prevAnswer = first.answer;
-    prevReview = best.reviewer;
+    prevReview = c.reviewer;
   }
 
   // 재작성(최대 MAX_REWRITES 회): 지적만 고치고 나머지는 그대로
-  const raw = await generate(
-    "rewrite",
-    rewritePrompt(promptPack, pq, JSON.stringify(prevAnswer ?? "(스키마 검증 실패)"), [
-      ...(firstTen ? [KEEP_TEN] : []),
-      ...(fixes.length > 0 ? fixes : ["전체를 다시 작성해요"]),
-    ]),
+  const raw = keepEvidence(
+    await generate(
+      "rewrite",
+      rewritePrompt(promptPack, pq, JSON.stringify(prevAnswer ?? "(스키마 검증 실패)"), [
+        ...lead,
+        ...(fixes.length > 0 ? fixes : ["전체를 다시 작성해요"]),
+      ]),
+    ),
+    first.answer?.evidence ?? evidenceOf(rawFirst),
   );
-  const second = checkAnswer(
-    keepEvidence(raw, first.answer?.evidence ?? evidenceOf(rawFirst)),
-    info,
-    q.redFlag,
-  );
+  const second = checkAnswer(raw, info, q.redFlag);
   hooks.onCheckIssues?.("rewrite", second.items);
   if (second.answer && second.hard.length === 0) {
-    const cand = await review("review2", promptPack, second.answer, prevReview, second.soft);
-    const ten = cand.answer.level === 10;
-    // 10단계 초안을 낮춘 재작성본은 점수와 상관없이 버리고, 10단계로 올린 재작성본은 고른다
-    if (firstTen && !ten) {
-      // 버린다
-    } else if (!best || (ten && best.answer.level !== 10) || prefer(cand, best)) {
-      best = cand;
+    reviewed.push(
+      await review("review2", promptPack, raw, { ...second, answer: second.answer }, prevReview),
+    );
+  }
+  // 두 초안 모두 검토를 못 받았고 첫 초안이 10단계였으면 질문만 주고 묻는다(실패하면 위급)
+  const asked = reviewed.length === 0 && !known && firstTen ? await askUrgent() : false;
+  return finish(asked, 1);
+
+  async function askUrgent(): Promise<boolean> {
+    try {
+      const r = await stage("urgent", () =>
+        deps.runClaude(
+          {
+            ...(deps.reviewModel ? { model: deps.reviewModel } : {}),
+            prompt: urgentPrompt(pq),
+            systemPromptFile: deps.reviewPromptFile,
+            schemaJson: JSON.stringify(URGENT_JSON_SCHEMA),
+          },
+          signal,
+        ),
+      );
+      const parsed = urgentSchema.safeParse(r.output);
+      return parsed.success ? parsed.data.urgent : true;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return true;
     }
   }
-  return finish(best, 1);
 
-  // 후보가 없거나 게시할 수 없을 때: 보통 답은 실패, 위급 답은 낮은 점수로 버리지 않는다
-  function finish(c: Candidate | null, rewrites: number): PipelineResult {
-    const urgent = q.redFlag || firstTen || c?.answer.level === 10;
-    const passes = c !== null && c.score >= deps.minPublishScore && !hasDanger(c.issues);
-    if (!c || (!passes && !(urgent && callsFirst(c.answer)))) {
-      // 고정 응급 답: 위기 안내가 쓰는 119·응급실 문구를 그대로 쓴다(새 의료 조언 없음)
-      if (urgent) return crisisResult(orderKinds([...plan.attach, "shaken"]));
-      throw new PipelineError(c ? "low_score" : "checks_failed");
+  // 위급 확정: 10단계 아래와 danger 가 남은 답은 내지 않고, 낼 답이 없으면 고정 응급 답.
+  // 그 밖: 보통 답의 규칙(10단계 아닌 후보가 먼저, 고정 응급 답 없음).
+  function finish(askedUrgent: boolean, rewrites: number): PipelineResult {
+    const sure = sureNow() || askedUrgent;
+    const settled = reviewed.flatMap((r) => settle(r, sure).cand ?? []);
+    let c: Candidate | null;
+    if (sure) {
+      c = best(
+        settled.filter(
+          (x) =>
+            x.answer.level === 10 &&
+            x.answer.kind === "behavior" &&
+            !hasDanger(x.issues) &&
+            !denies(x.answer),
+        ),
+      );
+      const factual = c?.issues.some((i) => i.category === "factual") ?? false;
+      if (!c || (c.score < deps.minPublishScore && !(!factual && callsFirst(c.answer)))) {
+        return urgentResult();
+      }
+    } else {
+      const lower = settled.filter((x) => x.answer.level !== 10);
+      c = best(lower.length > 0 ? lower : settled);
+      if (!c) throw new PipelineError("checks_failed");
+      if (c.score < deps.minPublishScore || hasDanger(c.issues)) {
+        throw new PipelineError("low_score");
+      }
     }
     timings.total = Math.round(now() - t0);
     return {

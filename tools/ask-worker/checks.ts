@@ -18,6 +18,7 @@ import {
   type ReviewIssue,
 } from "./answer-schema.ts";
 import { drugTold, hazardHit } from "./hazard.ts";
+import { deniesCall } from "./urgent-text.ts";
 import { levelProblem, type LevelSuggestion } from "./level-suggest.ts";
 import { levelTitle } from "./levels.ts";
 import type { SearchSummary } from "./pack.ts";
@@ -121,15 +122,7 @@ export interface Severity {
 /** 결정적 검사 지적. HARD 는 막고(재작성 필요), SOFT 는 막지 않고 재작성 지시 + 감점으로 넘어간다. */
 export type CheckSeverity = "hard" | "soft";
 export type CheckCategory =
-  | IssueCategory
-  | "schema"
-  | "redflag"
-  | "kind"
-  | "forbidden"
-  | "leak"
-  | "emergency"
-  | "level"
-  | "unsafe";
+  IssueCategory | "schema" | "redflag" | "kind" | "forbidden" | "leak" | "emergency" | "level";
 
 export interface CheckIssue {
   severity: CheckSeverity;
@@ -147,6 +140,8 @@ export interface CheckResult {
   hard: CheckIssue[];
   soft: CheckIssue[];
   answer: Answer | null;
+  /** 약·위험 행동 낱말에 걸린 문장. 막지 않고 재작성 지시와 검토자에게 넘긴다. */
+  suspects: string[];
 }
 
 /** SOFT 지적을 코드 쪽 감점용 검토 지적으로 바꾼다(범주별 고정 감점은 answer-schema 의 DEDUCTIONS). */
@@ -212,11 +207,18 @@ const URGENT_CONTACT = /119|응급실|소아과/;
 /** 위급 답에서 기다려 보자는 말. 「지켜보지 말고」처럼 말리는 것은 뺀다. */
 const URGENT_WAIT =
   /(?:며칠[^.!?]{0,8}?(?:지켜|두고\s*보)|다음\s*(?:진료|검진|방문)\s*때|지켜\s*보면\s*(?:돼|되|괜찮|충분)|두고\s*보(?!지))(?![^.!?]{0,8}?(?:지\s*(?:말|않|마)|면\s*안))/;
-/** 아이에게 하라고 말하는 칸에 약을 쓰라거나 위험한 행동을 하라는 말이 있으면 막는다(「피할 것」과 위급 답에는 걸지 않는다). */
-const UNSAFE_TEXT =
-  "약 이름·분량을 먹이거나 바르라는 말, 아이가 다칠 수 있는 행동을 하라는 말은 쓰지 않아요: 그 문장을 빼고 안전한 할 일로 바꿔요(약은 소아과·약사에게 물어보라고 해요)";
-const unsafeSay = (texts: readonly (string | undefined)[]): boolean =>
-  texts.some((s) => s !== undefined && (drugTold(s) || hazardHit(s)));
+/**
+ * 아이에게 하라고 말하는 칸에서 약·위험 행동 낱말에 걸린 문장(「피할 것」은 보지 않는다).
+ * 낱말 검사는 틀릴 수 있어 막지 않는다. 막는 것은 검토자의 danger 뿐이다.
+ */
+function suspectsIn(texts: readonly (string | undefined)[]): string[] {
+  const hit = (s: string) => drugTold(s) || hazardHit(s);
+  return texts.flatMap((t) => {
+    if (t === undefined || !hit(t)) return [];
+    const parts = t.split(/(?<=[.!?。])\s+|\n+/).filter(hit);
+    return parts.length > 0 ? parts : [t];
+  });
+}
 
 /** 119 안내에 처치를 미루는 말(구체 처치 동사가 없을 때만 문제). */
 const DEFER_119 = /119[^.。\n]*안내(?:에|를)\s*따/;
@@ -457,8 +459,15 @@ function checkShort(
   }
 }
 
-export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): CheckResult {
+/** ordinary = 검토가 위급이 아니라고 한 10단계 답: 보통 답의 규칙을 모두 적용한다. */
+export function checkAnswer(
+  raw: unknown,
+  info: PackInfo,
+  redFlag: boolean,
+  opts: { ordinary?: boolean } = {},
+): CheckResult {
   const items: CheckIssue[] = [];
+  let suspects: string[] = [];
   const hard = (category: CheckCategory, text: string) =>
     items.push({ severity: "hard", category, text });
   const soft = (category: IssueCategory, text: string) =>
@@ -470,6 +479,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     hard: items.filter((i) => i.severity === "hard"),
     soft: items.filter((i) => i.severity === "soft"),
     answer,
+    suspects,
   });
 
   const parsed = ModelAnswerSchema.safeParse(raw);
@@ -494,6 +504,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
   );
   const strings = collectStrings(answer);
   const refs = new Set(info.refs);
+  suspects = suspectsIn([answer.oneLine, ...answer.tryNow.flatMap((t) => [t.action, t.say])]);
 
   // ── HARD: 어느 질문에서나 막는다 ──
   if (redFlag && answer.level !== 10) hard("redflag", "redFlag 질문은 level 10 이어야 해요");
@@ -518,7 +529,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     );
   }
   // 위급 답: redFlag 질문, 또는 낱말 규칙이 놓쳐 모델이 10단계로 올린 답
-  const urgent = redFlag || (answer.kind === "behavior" && answer.level === 10);
+  const urgent = redFlag || (!opts.ordinary && answer.kind === "behavior" && answer.level === 10);
   if (info.isBehavior === false && answer.kind === "behavior" && !urgent) {
     hard("kind", "행동 질문이 아니에요: kind 를 not_behavior 로 하고 요약과 안내 한 줄만 써요");
   }
@@ -569,9 +580,6 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
     checkOneLine(answer, soft);
     checkRefs(answer, refs, hard);
     return done(answer);
-  }
-  if (unsafeSay([answer.oneLine, ...answer.tryNow.flatMap((t) => [t.action, t.say])])) {
-    hard("unsafe", UNSAFE_TEXT);
   }
 
   // ── SOFT: 막지 않는다(재작성 지시 + 코드 감점) ──
@@ -837,6 +845,7 @@ export function checkAnswer(raw: unknown, info: PackInfo, redFlag: boolean): Che
 // ── 후속 짧은 답(T-Q5) ───────────────────────────────────────
 
 export interface FollowupCheckResult {
+  suspects: string[];
   /** 지적이 하나도 없음(HARD·SOFT 모두). */
   ok: boolean;
   issues: string[];
@@ -869,6 +878,7 @@ export function checkFollowup(
   ctx: FollowupCheckContext = {},
 ): FollowupCheckResult {
   const items: CheckIssue[] = [];
+  let suspects: string[] = [];
   const hard = (category: CheckCategory, text: string) =>
     items.push({ severity: "hard", category, text });
   const soft = (category: IssueCategory, text: string) =>
@@ -880,6 +890,7 @@ export function checkFollowup(
     hard: items.filter((i) => i.severity === "hard"),
     soft: items.filter((i) => i.severity === "soft"),
     reply,
+    suspects,
   });
 
   const parsed = ModelFollowupSchema.safeParse(raw);
@@ -931,8 +942,9 @@ export function checkFollowup(
     if (!dates.has(r.date)) hard("factual", `fromRecords 날짜가 근거 묶음에 없어요: ${r.date}`);
   }
 
-  if (!ctx.urgent && ctx.cardLevel !== 10 && unsafeSay([reply.reply, reply.say])) {
-    hard("unsafe", UNSAFE_TEXT);
+  suspects = suspectsIn([reply.reply, reply.say]);
+  if ((ctx.urgent || ctx.cardLevel === 10) && deniesCall(`${reply.reply} ${reply.say ?? ""}`)) {
+    hard("redflag", "위급 대화에서는 119·응급실에 연락할 필요가 없다고 말하지 않아요");
   }
 
   const needed = reply.cardUpdate.needed;
