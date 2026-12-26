@@ -393,7 +393,8 @@ export async function answerQuestion(
     if (!parsed.success) throw new PipelineError("review_invalid");
     const reviewer = mergeReview(parsed.data, previous);
     const issues = scoreIssues(reviewer, soft);
-    const { urgent } = parsed.data;
+    // 검토가 urgent 를 빼먹으면 redFlag·10단계 초안만 위급으로 본다
+    const urgent = parsed.data.urgent ?? (q.redFlag || answer.level === 10);
     return { answer, raw, issues, reviewer, urgent, suspects, score: computeScore(issues) };
   };
 

@@ -246,7 +246,8 @@ export async function answerFollowup(
     if (!parsed.success) throw new PipelineError("review_invalid");
     const reviewer = mergeReview(parsed.data, previous);
     const issues = [...reviewer, ...softToReviewIssues(soft)];
-    const { urgent } = parsed.data;
+    // 검토가 urgent 를 빼먹으면 위급 턴만 위급으로 본다(짧은 답에는 단계가 없고 10단계 카드는 따로 본다)
+    const urgent = parsed.data.urgent ?? c.turn.redFlag;
     return { reply, issues, reviewer, urgent, suspects, score: computeScore(issues) };
   };
 

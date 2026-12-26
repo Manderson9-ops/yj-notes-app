@@ -57,7 +57,8 @@ export type ReviewIssue = z.infer<typeof issueSchema>;
 
 export const reviewSchema = z.strictObject({
   /** 질문 글에 아이가 지금 119·응급실이 필요한 분명한 신호가 있는가(답의 단계와 상관없이 질문만 본다). */
-  urgent: z.boolean(),
+  // 모델이 빼먹어도 검토는 버리지 않는다(빠진 값은 쓰는 쪽이 redFlag·초안 단계로 정한다)
+  urgent: z.boolean().optional(),
   issues: z.array(issueSchema).max(12),
   /** 재검토에서만 의미: 이전 지적(번호 1부터)이 고쳐졌는지. */
   previousStatus: z

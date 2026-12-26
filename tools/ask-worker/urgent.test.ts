@@ -315,6 +315,31 @@ describe("검토의 urgent 로 위급을 정한다", () => {
   });
 });
 
+describe("검토가 urgent 를 빼먹으면", () => {
+  const bare = () => {
+    const rest: Partial<ReturnType<typeof review>> = review();
+    delete rest.urgent;
+    return rest;
+  };
+  const body = "테스트아이가 친구를 때려요 밥도 안 먹어요";
+
+  it.each([
+    ["보통 초안은 위급이 아니다", goodAnswer(), false, 4],
+    ["10단계 초안은 위급이다", ten(), false, 10],
+    ["redFlag 는 위급이다", ten(), true, 10],
+  ])("검토를 버리지 않는다: %s", async (_name, draft, redFlag, level) => {
+    const { deps, reqs } = setup([draft, bare()]);
+    const r = await answerQuestion(deps, { ...q, body, redFlag });
+    expect(r.level).toBe(level);
+    expect(reqs).toHaveLength(2);
+  });
+  it("짧은 답도 버리지 않는다", async () => {
+    const { deps, reqs } = setup([goodFollowup(), bare()]);
+    expect((await answerFollowup(deps, claimTurn())).reply.reply).toBe(goodFollowup().reply);
+    expect(reqs).toHaveLength(2);
+  });
+});
+
 describe("연락하라는 말과 하지 말라는 말(N1)", () => {
   it.each([
     "바로 119에 전화해요",
