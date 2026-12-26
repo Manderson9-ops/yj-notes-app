@@ -47,16 +47,21 @@ export function TryNowList({
             {source ? (
               <span className="meta" data-testid="ask-source">
                 {" "}
-                {source.tag} ·{" "}
-                <a
-                  href={source.url}
-                  className="ask-open"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-fb="ask-detail.revise.open"
-                >
-                  열기
-                </a>
+                {source.tag}
+                {source.url ? (
+                  <>
+                    {" · "}
+                    <a
+                      href={source.url}
+                      className="ask-open"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-fb="ask-detail.revise.open"
+                    >
+                      열기
+                    </a>
+                  </>
+                ) : null}
               </span>
             ) : null}
             {source?.quote ? <blockquote className="ask-quote">{source.quote}</blockquote> : null}

@@ -984,8 +984,9 @@ def test_knowledge_rows_by_topic_without_a_question(tmp_path: Path):
     assert _knowledge(data, "") == []
 
 
-def test_knowledge_is_empty_without_the_view(env):
-    assert _knowledge(env["data"], "feeding") == []
+def test_knowledge_without_the_view_is_an_error_with_no_rows(env):
+    # 찾기는 0줄로 보고(rows), 고쳐 쓰기는 실패로 본다(error)
+    assert _knowledge_out(env["data"]) == {"rows": [], "error": "no_view"}
 
 
 def _knowledge_out(data: Path) -> dict:

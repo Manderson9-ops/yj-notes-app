@@ -524,7 +524,7 @@ export async function runLoop(deps: LoopDeps, signal: AbortSignal): Promise<void
   let errors = 0;
   deps.log("loop_start", { pollMs: deps.pollMs });
   if (deps.probe) await startProbe(deps, deps.probe, signal);
-  deps.research?.resume?.();
+  deps.research?.resume?.(signal);
   while (!signal.aborted) {
     const r = await handleOne(deps, signal);
     if (r.authFailed && deps.probe) {

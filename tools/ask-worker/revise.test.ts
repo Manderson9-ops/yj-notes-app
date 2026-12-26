@@ -537,7 +537,7 @@ describe("검토 지적", () => {
       context: [quoteContext(blocks, "Second habit.")],
     };
     const prompt = reviewPrompt(input({ sources: [source] }), unitsOf(draft(action(PLAIN))));
-    expect(prompt).toContain("바로 위 제목: Avoid these / Some habits:");
+    expect(prompt).toContain("위 제목: Avoid these / Some habits:");
   });
 });
 

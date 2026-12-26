@@ -541,3 +541,77 @@ describe("검토 지적", () => {
     },
   );
 });
+
+describe("ref 겹침과 올라간 뒤 버린 자료", () => {
+  const PLAIN_REF = "CDC · 안내문 1";
+  const URL_B = "https://www.cdc.gov/synthetic/other";
+  const source = (ref: string, url: string) => ({ ...SOURCE, ref, url, org: "CDC" });
+  const answer = (...lines: [string, string][]) => ({
+    ...FIRST,
+    tryNow: lines.map(([action, basis]) => ({ action, basis })),
+  });
+  const rereport = (id: number) =>
+    sql(
+      `INSERT INTO ask_revise (find_id, question_id, status, created_at, updated_at)
+       VALUES (999, ?, 'waiting', '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`,
+      id,
+    );
+  /** 2판: URL_A 를 PLAIN_REF 로 넣고, 3판을 기다리는 상태. */
+  async function twice(): Promise<{ id: number; c: Claim & { known: unknown } }> {
+    const id = await ready();
+    const first = await claim();
+    expect(
+      (
+        await finish(first, {
+          answer: answer(["앞 판 할 일", PLAIN_REF]),
+          sources: [source(PLAIN_REF, URL_A)],
+        })
+      ).status,
+    ).toBe(200);
+    rereport(id);
+    return { id, c: (await claim()) as Claim & { known: unknown } };
+  }
+
+  it("claim 은 앞 판의 ref·주소를 알리고, 같은 ref 에 다른 주소는 거절한다", async () => {
+    const { c } = await twice();
+    expect(c.known).toEqual([{ ref: PLAIN_REF, url: URL_A }]);
+    const res = await finish(c, {
+      answer: answer(["앞 판 할 일", PLAIN_REF], ["새 할 일", PLAIN_REF]),
+      sources: [source(PLAIN_REF, URL_B)],
+    });
+    expect(res.status).toBe(422);
+    expect(history()).toHaveLength(1);
+  });
+
+  it("제목이 같아진 두 주소도 번호를 붙이면 앞 판 링크가 남는다", async () => {
+    const { id, c } = await twice();
+    const next = `${PLAIN_REF} (2)`;
+    const res = await finish(c, {
+      answer: answer(["앞 판 할 일", PLAIN_REF], ["새 할 일", next]),
+      sources: [source(next, URL_B)],
+    });
+    expect(res.status).toBe(200);
+    const last = (await detail(id)).revisions.at(-1);
+    expect(last?.sources.map((s) => [s.ref, s.url])).toEqual([
+      [PLAIN_REF, URL_A],
+      [next, URL_B],
+    ]);
+  });
+
+  it("올라간 뒤 버리면 꼬리표를 바꾸고 링크·발췌를 숨기며, 이어받은 판도 같다", async () => {
+    const { id, c } = await twice();
+    const next = `${PLAIN_REF} (2)`;
+    await finish(c, {
+      answer: answer(["앞 판 할 일", PLAIN_REF], ["새 할 일", next]),
+      sources: [source(next, URL_B)],
+    });
+    sql("UPDATE evidence_found SET status = 'discarded' WHERE url = ?", URL_A);
+    const d = await detail(id);
+    const hidden = { ref: PLAIN_REF, tag: "관리자가 뺀 자료", url: null, quote: null };
+    expect(d.revisions[0]?.sources).toEqual([hidden]);
+    expect(d.revisions[1]?.sources[0]).toEqual(hidden);
+    expect(d.revisions[1]?.sources[1]?.url).toBe(URL_B);
+    // 할 일 문장은 그대로다
+    expect(current().answer_json).toContain("앞 판 할 일");
+  });
+});

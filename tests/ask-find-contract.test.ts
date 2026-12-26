@@ -1172,6 +1172,35 @@ describe("꺼 둔 설정·재시작·지름길(검토 지적)", () => {
   });
 });
 
+describe("켤 때의 정리", () => {
+  async function twoDeferred() {
+    const w = start({ dailyMax: 0 });
+    for (let i = 0; i < 2; i++) {
+      await ask();
+      await w.one();
+      await w.settled();
+    }
+  }
+
+  it("연결 오류면 첫 건에서 멈춘다", async () => {
+    await twoDeferred();
+    const findReport = vi.fn(() => Promise.reject(new TypeError("synthetic network")));
+    const next = start({ find: { findReport } });
+    next.research.resume?.(new AbortController().signal);
+    await next.settled();
+    expect(findReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("중단 신호가 이미 섰으면 알리지 않는다", async () => {
+    await twoDeferred();
+    const findReport = vi.fn(() => Promise.reject(new TypeError("synthetic network")));
+    const next = start({ find: { findReport } });
+    next.research.resume?.(AbortSignal.abort());
+    await next.settled();
+    expect(findReport).not.toHaveBeenCalled();
+  });
+});
+
 describe("로그인 만료와 루프", () => {
   const authError = () => new ClaudeError("claude_error", "auth");
 
@@ -1586,10 +1615,83 @@ describe("찾은 자료로 답 고치기", () => {
         signal,
       );
     const { w } = await searched({ revise: { knowledge } });
-    await w.idle();
-    expect(reviseRows()).toEqual([{ status: "waiting", code: "knowledge", attempts: 1 }]);
+    expect(await w.idle()).toMatchObject({ ran: false });
+    expect(reviseRows()).toEqual([{ status: "waiting", code: "knowledge", attempts: 0 }]);
     expect(w.reviseCalls).toEqual([]);
     expect(h.fake.sqlite.prepare("SELECT * FROM ask_answer_history").all()).toEqual([]);
+  });
+
+  it("DB 를 못 읽으면 10분 쉬고(그동안 답과 찾기는 돈다) 돌아오면 고친다", async () => {
+    let down = true;
+    let reads = 0;
+    const knowledge = () => {
+      reads += 1;
+      return down ? Promise.reject(new Error("synthetic no db")) : Promise.resolve([]);
+    };
+    const { w } = await searched({ revise: { knowledge } });
+    await w.idle();
+    const second = await ask();
+    await w.one();
+    await w.settled();
+    expect((await detail(second)).status).toBe("done");
+    expect(w.calls.search.length).toBeGreaterThan(0);
+    expect(serverRows()).toHaveLength(2);
+    down = false;
+    clock = new Date(clock.getTime() + 9 * 60_000);
+    await w.idle();
+    expect(reads).toBe(1);
+    clock = new Date(clock.getTime() + 2 * 60_000);
+    await w.idle();
+    expect(reviseRows()[0]).toEqual({ status: "done", code: "ok", attempts: 1 });
+  });
+
+  it("로그인 만료 뒤 10분은 claim 하지 않고, 지나면 한 번 한다", async () => {
+    let expired = true;
+    const { w } = await searched({
+      revise: {
+        error: () => (expired ? new ClaudeError("claude_exit", "auth") : undefined),
+      },
+    });
+    const claim = vi.spyOn(w.client, "reviseClaim");
+    expect(await w.idle()).toMatchObject({ authFailed: true });
+    expired = false;
+    clock = new Date(clock.getTime() + 9 * 60_000);
+    await w.idle();
+    expect(claim).toHaveBeenCalledTimes(1);
+    clock = new Date(clock.getTime() + 2 * 60_000);
+    await w.idle();
+    expect(claim).toHaveBeenCalledTimes(2);
+    expect(reviseRows()).toEqual([{ status: "done", code: "ok", attempts: 1 }]);
+  });
+
+  it("메모리의 「다」 글은 진행 파일 20개 몫까지이고 가장 오래된 것부터 버린다", async () => {
+    const w = start({ urls: [AAP], revise: {} });
+    for (let i = 0; i < 20; i++) w.brief.set(`old-${String(i)}`, []);
+    const id = await ask();
+    await w.one();
+    await w.settled();
+    expect(w.brief.size).toBe(20);
+    expect(w.brief.has("old-0")).toBe(false);
+    expect(w.brief.has("old-1")).toBe(true);
+    expect(w.brief.has(`${String(id)}-0`)).toBe(true);
+  });
+
+  it("본문이 「2세 미만」 글이면 구절만 잘라 와도 고치지 않는다", async () => {
+    const { w } = await searched({
+      html: HTML.replace(AGE, "children less than 3 years old"),
+      revise: { age: "3 years old" },
+    });
+    await w.idle();
+    expect(reviseRows()).toEqual([{ status: "kept", code: "not_usable", attempts: 0 }]);
+    expect(w.reviseCalls).toEqual([]);
+  });
+
+  it("검토 입력에 나이 구절이 든 문장 전체가 실린다", async () => {
+    const { w } = await searched({ revise: {} });
+    await w.idle();
+    expect(w.reviseCalls[1]).toContain(
+      "대상 나이 구절이 든 문장: This page is for ages 2 to 5 years.",
+    );
   });
 
   it("고칠 일이 없거나 끝나면 메모리의 「다」 글을 지운다(A16)", async () => {

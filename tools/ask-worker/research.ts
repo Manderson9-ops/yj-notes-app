@@ -64,6 +64,7 @@ import {
   AGE_PHRASE_MAX,
   extractBlocks,
   extractParagraphs,
+  ageSentences,
   matchAge,
   matchQuote,
   pageTitle,
@@ -195,6 +196,8 @@ export function judgeMaterial(job: QueuedJob): string {
 
 export const EXCLUDE_MAX = 20;
 export const AUTH_BLOCK_MS = 10 * 60_000;
+/** 정식 DB 를 못 읽었을 때 고쳐 쓰기만 쉬는 시간. */
+export const KNOWLEDGE_BLOCK_MS = 10 * 60_000;
 /** 고쳐 쓰기를 기다리며 메모리에 쥘 healthychildren.org 글의 진행 파일 수. */
 export const BRIEF_MAX = 20;
 export const OPENED_MAX = 4;
@@ -524,17 +527,19 @@ export async function runResearch(
       // 대상 나이는 원문에 있는 구절만. 인용 앞뒤 글은 고쳐 쓰기의 검토가 본다
       const phrase = matchAge(picked.age ?? "", title, paragraphs);
       const range = phrase === null ? null : parseAge(phrase);
+      const sentence =
+        phrase !== null && range ? ageSentences(phrase, title, paragraphs) : undefined;
       if (phrase !== null && range)
         Object.assign(source, { ageText: phrase, ageMin: range.min, ageMax: range.max });
       const marked = page.pdf ? [] : extractBlocks(page.html);
       const blocks = paragraphs.map((text, i) => marked[i] ?? { tag: "p", text });
       const context = source.quotes.map((q) => quoteContext(blocks, q));
-      if (cls !== "다") source.context = context;
+      if (cls !== "다") Object.assign(source, { context, ageSentence: sentence });
       // 글을 저장하지 않는 healthychildren.org 는 메모리에만 잠깐 쥔다(파일·서버에 쓰지 않는다)
       else if (job.findKey && !job.url && /(^|\.)healthychildren\.org$/.test(host)) {
         revise.brief.set(job.findKey, [
           ...(revise.brief.get(job.findKey) ?? []),
-          { ...source, quotes: [...source.quotes], context },
+          { ...source, quotes: [...source.quotes], context, ageSentence: sentence },
         ]);
         // 끝내 집히지 않는 건의 글이 쌓이지 않게: 오래된 것부터 버린다
         for (const old of revise.brief.keys()) {
@@ -746,7 +751,7 @@ export interface Researcher {
   plan?: (p: PlannedAsk) => void;
   answered?: (o: { questionId: number; turnId: number; general: boolean }) => void;
   halt?: () => void;
-  resume?: () => void;
+  resume?: (signal?: AbortSignal) => void;
   close?: () => Promise<void>;
   /** 로그인 확인이 끝났다: 막아 둔 찾기 줄을 다시 연다. */
   authResumed?: () => void;
@@ -758,6 +763,7 @@ export function createResearcher(deps: ResearchDeps): Researcher {
   const queue: QueuedJob[] = [];
   const now = deps.now ?? (() => new Date());
   let pausedDay = "";
+  let unreadableUntil = 0;
   let judgeDay = "";
   let judgeCount = 0; // 워커 메모리에만 센다(다시 시작하면 0. 조사 하루 상한은 기록 파일로 센다)
   const keyOf = (j: QueuedJob) => topicKey(j.domain, j.topic, j.kind ?? "");
@@ -919,8 +925,8 @@ export function createResearcher(deps: ResearchDeps): Researcher {
             pausedDay = localDay(now());
             finder.halt();
           },
-          resume: () => {
-            finder.resume();
+          resume: (signal?: AbortSignal) => {
+            finder.resume(signal);
           },
           close: () => finder.close(),
           authResumed: () => {
@@ -946,8 +952,10 @@ export function createResearcher(deps: ResearchDeps): Researcher {
         // 고쳐 쓰기 1건이 먼저다. 찾기 줄이 도는 중에도 함께 돈다(T-K5)
         // 시험 호출이 없는 워커는 찾기처럼 시간이 지나면 한 건으로 다시 본다
         const authBlocked = auth !== null && now().getTime() - auth.at < AUTH_BLOCK_MS;
-        if (reviser && pausedDay !== localDay(now()) && !authBlocked) {
+        const unreadable = now().getTime() < unreadableUntil;
+        if (reviser && pausedDay !== localDay(now()) && !authBlocked && !unreadable) {
           const r = await reviseOne(reviser, signal);
+          if (r.unreadable) unreadableUntil = now().getTime() + KNOWLEDGE_BLOCK_MS;
           if (r.ran && !r.stopped) auth = null;
           if (r.stopped === "auth") {
             auth = { at: now().getTime(), told: true };

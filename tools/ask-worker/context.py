@@ -765,8 +765,8 @@ KNOWLEDGE_COLUMNS = (
 )  # fmt: skip
 
 
-def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict]:
-    """주제가 맞는 지식 보기 줄(읽기 전용). 출처의 이용 조건 등급(use_class)을 붙인다. 보기가 없으면 빈 목록."""
+def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict] | None:
+    """주제가 맞는 지식 보기 줄(읽기 전용). 출처의 이용 조건 등급(use_class)을 붙인다. 보기가 없으면 None."""
     db = data_dir / "evidence" / "ops_master_evidence.db"
     if not topics or not db.exists():
         return []
@@ -775,9 +775,9 @@ def knowledge_rows(data_dir: Path, topics: list[str]) -> list[dict]:
         marks = ",".join("?" for _ in topics)
         cols = ", ".join(KNOWLEDGE_COLUMNS)
         sql = f"SELECT {cols} FROM v_knowledge WHERE topic IN ({marks}) ORDER BY item_id"
-        # 보기가 없는 옛 DB 만 0줄이다. 깨진 파일·잠김 같은 읽기 오류는 올려서 실패로 알린다
+        # 보기가 없는 DB(옛 것·만들다 만 것)는 0줄과 구분한다. 깨진 파일·잠김은 올려서 실패로 알린다
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'v_knowledge'").fetchone():
-            return []
+            return None
         rows = [dict(zip(KNOWLEDGE_COLUMNS, r, strict=True)) for r in conn.execute(sql, tuple(topics))]
         terms = dict(_rows(conn, "SELECT source_id, use_class FROM source_terms"))
         for r in rows:
@@ -815,7 +815,11 @@ def main(argv: list[str] | None = None) -> int:
             ):
                 out["error"] = "no_db"
             elif topics:
-                out["rows"] = knowledge_rows(Path(args.data_dir), topics)
+                rows = knowledge_rows(Path(args.data_dir), topics)
+                if rows is None:
+                    out["error"] = "no_view"
+                else:
+                    out["rows"] = rows
         except Exception:
             out["error"] = "read_failed"
         print(json.dumps(out, ensure_ascii=False))

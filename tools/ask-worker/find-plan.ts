@@ -324,7 +324,7 @@ const SAFE_WORDS: ReadonlySet<string> = new Set([
 ]);
 /** 두 글자 넘는 말 뒤의 「형」 + 조사(이름 + 형). 조사 없는 꼴은 PERSON 이 잡는다. */
 const NAMED_ELDER =
-  /(?<![가-힣])(?!(?:곰|토끼|아기|강아지)?인형)[가-힣]{2,}형(?:이랑|하고|한테|이|은|을|과|도|의)(?![가-힣])/;
+  /(?<!\p{L})(?!(?:곰|토끼|아기|강아지)?인형)\p{L}{2,}형(?:이랑|하고|한테|이|은|을|과|도|의)(?![가-힣])/u;
 
 const titleOf = (token: string): { swapped: string } | null => {
   const m = TITLE.exec(token);

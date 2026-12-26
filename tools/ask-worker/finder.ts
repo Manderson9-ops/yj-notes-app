@@ -173,7 +173,7 @@ export interface Finder {
   answered: (o: { questionId: number; turnId: number; general: boolean }) => void;
   /** 지금 도는 일을 끊고 줄에 선 건을 미룬다(그날 쉼은 호출한 쪽이 먼저 정한다). */
   halt: () => void;
-  resume: () => void;
+  resume: (signal?: AbortSignal) => void;
   close: () => Promise<void>;
   busy: () => boolean;
   /** 지금 도는 일이 끝날 때까지(시험·종료). */
@@ -231,16 +231,22 @@ export function createFinder(host: FinderHost): Finder {
     sources,
   });
 
+  /** 마지막 보고가 연결 오류였는가: 정리는 여기서 멈춘다. */
+  let offline = false;
+  const cutOff = (): boolean => offline;
+
   const send = async (report: FindReport): Promise<Sent> => {
     try {
       const r = await options.report(report);
+      offline = false;
       return r.enabled ? { kind: "ok", status: r.status } : { kind: "disabled" };
     } catch (e) {
       // 다시 보내도 받지 않을 보고(404·409·422)만 닫는다
       const status = (e as { status?: unknown }).status;
       if (status === 404 || status === 409) return { kind: "closed", gone: true };
       if (status === 422) return { kind: "closed", gone: false };
-      return { kind: "retry", network: typeof status !== "number" };
+      offline = typeof status !== "number";
+      return { kind: "retry", network: offline };
     }
   };
 
@@ -683,6 +689,7 @@ export function createFinder(host: FinderHost): Finder {
   const sweep = async (signal?: AbortSignal): Promise<void> => {
     sweptDay = localDay(now());
     pruneFinds(dir, now());
+    offline = false;
     for (const job of listFinds(dir).filter((j) => j.state === "deferred")) {
       if (closed || signal?.aborted) return;
       if (!expired(job.createdAt)) await tellDeferred(job);
@@ -691,6 +698,10 @@ export function createFinder(host: FinderHost): Finder {
       else {
         job.topic = "";
         await report(job, "failed", "expired");
+      }
+      if (cutOff()) {
+        sweptDay = ""; // 남은 건은 다음 쉬는 차례에 다시 본다
+        return;
       }
     }
   };
@@ -757,7 +768,7 @@ export function createFinder(host: FinderHost): Finder {
       live?.ctrl.abort("halt");
       kick();
     },
-    resume() {
+    resume(signal) {
       for (const job of listFinds(dir)) {
         if (job.state === "judging") {
           job.state = "queued";
@@ -774,7 +785,7 @@ export function createFinder(host: FinderHost): Finder {
         }
       }
       closeRunningRecords(host.recordsDir);
-      boot = sweep()
+      boot = sweep(signal)
         .catch(() => {
           log("research_off", { code: "internal_error" });
         })

@@ -147,6 +147,8 @@ export const reviseClaimSchema = z.object({
   answer: z.unknown(),
   /** 관리자가 「버리기」한 주소: 고쳐 쓰기에 쓰지 않는다. */
   discarded: z.array(z.string()).default([]),
+  /** 앞 판의 출처(ref·주소): 주소가 같을 때만 같은 ref 를 쓴다. */
+  known: z.array(z.object({ ref: z.string(), url: z.string() })).default([]),
 });
 export type ReviseClaim = z.infer<typeof reviseClaimSchema>;
 

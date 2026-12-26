@@ -55,6 +55,8 @@ export interface ReviseMaterial {
   /** brief = 글을 저장하지 않는 자료: 근거 줄에만 쓴다. */
   use: "basis" | "brief";
   ageText: string;
+  /** 그 구절이 든 문장 전체. */
+  ageSentence: string;
   quotes: string[];
   context: QuoteContext[];
 }
@@ -109,13 +111,14 @@ const material = (s: ReviseMaterial): string[] => [
   `기관: ${sanitize(s.org)}`,
   `제목: ${sanitize(s.title)}`,
   `대상 나이 구절: ${sanitize(s.ageText)}`,
+  `대상 나이 구절이 든 문장: ${sanitize(s.ageSentence)}`,
   ...s.quotes.flatMap((q, i) => {
     const c = s.context[i];
     return [
       `인용: ${sanitize(q)}`,
       ...(c
         ? [
-            `  바로 위 제목: ${sanitize(c.heading)}`,
+            `  위 제목: ${sanitize(c.heading)}`,
             `  앞 문단: ${sanitize(c.prev)}`,
             `  인용이 든 문단: ${sanitize(c.paragraph)}`,
             `  뒤 문단: ${sanitize(c.next)}`,

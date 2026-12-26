@@ -13,17 +13,20 @@ export async function discardedUrls(db: D1Database): Promise<string[]> {
   return results.map((r) => r.url);
 }
 
-/** 이 주소들 가운데 버린 것이 있는가(상한 없이 본다). */
-export async function anyDiscarded(db: D1Database, urls: readonly string[]): Promise<boolean> {
-  if (urls.length === 0) return false;
-  const marks = urls.map((_, i) => `?${String(i + 1)}`).join(",");
-  const row = await db
+/** 이 주소들 가운데 버린 것(상한 없이 본다). */
+export async function discardedAmong(
+  db: D1Database,
+  urls: readonly string[],
+): Promise<Set<string>> {
+  if (urls.length === 0) return new Set();
+  // 주소 수와 상관없이 묶는 값은 하나다(D1 의 자리표 한도)
+  const { results } = await db
     .prepare(
-      `SELECT 1 AS x FROM evidence_found d WHERE d.url IN (${marks}) AND d.status = 'discarded'
-         AND NOT EXISTS (SELECT 1 FROM evidence_found c WHERE c.url = d.url AND c.status = 'confirmed')
-       LIMIT 1`,
+      `SELECT DISTINCT d.url FROM evidence_found d
+       WHERE d.url IN (SELECT value FROM json_each(?1)) AND d.status = 'discarded'
+         AND NOT EXISTS (SELECT 1 FROM evidence_found c WHERE c.url = d.url AND c.status = 'confirmed')`,
     )
-    .bind(...urls)
-    .first<{ x: number }>();
-  return row !== null;
+    .bind(JSON.stringify(urls))
+    .all<{ url: string }>();
+  return new Set(results.map((r) => r.url));
 }

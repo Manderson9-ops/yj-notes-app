@@ -4,7 +4,8 @@ import type { Context, Hono } from "hono";
 import type { AppEnv } from "../app";
 import { activeTurnSql, collectStrings, LEASE_MS, parseCard, WORKER_ACTIVE } from "../ask/turns";
 import { errorResponse, jsonResponse } from "../http/errors";
-import { anyDiscarded, discardedUrls } from "../research/discarded";
+import { discardedAmong, discardedUrls } from "../research/discarded";
+import { earlierSources } from "../research/revisions";
 import { checkUrl, hostOf } from "../research/sanitize";
 import { reviseChange } from "../../shared/ask-change";
 import { hasForbiddenWord } from "../../shared/ask-forbidden";
@@ -136,11 +137,15 @@ const holdStatements = (
 function checkRevised(
   finish: ReviseFinish,
   current: Answer,
+  earlier: readonly { ref: string; url: string }[],
 ): { answer: Answer; json: string } | null {
   const parsed = AnswerSchema.safeParse(finish.answer);
   if (!parsed.success) return null;
   const next = parsed.data;
   const sources = finish.sources ?? [];
+  // 같은 ref 에 다른 주소가 붙으면 앞 판 할 일의 링크가 바뀐다(앞 판과도, 보낸 것끼리도)
+  const all = [...earlier, ...sources];
+  if (sources.some((s) => all.some((e) => e.ref === s.ref && e.url !== s.url))) return null;
   const json = JSON.stringify(next);
   if (new TextEncoder().encode(json).byteLength > ASK_ANSWER_MAX_BYTES) return null;
   const strings: string[] = [];
@@ -251,6 +256,7 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
       turnBody: q.turn_body,
       answer,
       discarded: await discardedUrls(db),
+      known: await earlierSources(db, row.question_id),
     });
   });
 
@@ -318,7 +324,7 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
 
     // 관리자가 버린 자료로는 고치지 않는다. 다시 해도 같으므로 닫는다
     const urls = (finish.sources ?? []).map((s) => s.url);
-    if (await anyDiscarded(db, urls)) {
+    if ((await discardedAmong(db, urls)).size > 0) {
       await db
         .prepare(
           `UPDATE ask_revise SET status = 'kept', code = 'discarded', lease_until = NULL, updated_at = ?3
@@ -329,7 +335,9 @@ export function registerWorkerReviseRoutes(app: Hono<AppEnv>): void {
       return conflict("closed");
     }
     const current = parseCard(row.answer_json);
-    const checked = current ? checkRevised(finish, current) : null;
+    const checked = current
+      ? checkRevised(finish, current, await earlierSources(db, row.question_id))
+      : null;
     if (!current || !checked) {
       await failRow(db, id, attempts, "invalid", now);
       return invalid("revise_check");

@@ -29,6 +29,7 @@ export const REVISE_COPY = {
   note: "답을 고쳤어요",
   confirmed: "관리자 확인",
   unconfirmed: "확인 전",
+  removed: "관리자가 뺀 자료",
   held: {
     earlier_consult: "보류: 더 이른 상담 신호예요",
     conflict: "보류: 정식 자료와 달라요",

@@ -48,6 +48,8 @@ export interface ReviseRun {
   ran: boolean;
   /** 사용량 한도·과부하·로그인 만료: 호출한 쪽이 쉰다. */
   stopped?: ExitKind | undefined;
+  /** 정식 DB 를 못 읽었다: 호출한 쪽이 고쳐 쓰기만 잠시 쉰다. */
+  unreadable?: boolean | undefined;
 }
 
 const stops = (k: ExitKind | undefined): k is ExitKind =>
@@ -139,6 +141,9 @@ export async function reviseOne(host: ReviseHost, signal: AbortSignal): Promise<
     if (code === "closed" || (last && code !== "stale")) options.brief.delete(key);
   }
   log("research_step", { step: "revise", code, ms: Date.now() - started });
+  // 한 건을 한 것으로 치지 않는다: 같은 차례에 답 쓰기·찾기가 이어서 돈다
+  if (done.result === "release" && done.code === "knowledge")
+    return { ran: false, unreadable: true };
   return { ran: true, stopped };
 }
 
@@ -165,15 +170,18 @@ async function work(
     urls: new Set((job.outcome?.sources ?? []).map((s) => s.url)),
     brief: options.brief,
     held,
+    used: [...base.data.tryNow.map((t) => t.basis), ...base.data.evidence.map((e) => e.ref)],
+    known: claim.known,
   });
   if (sources.length === 0) return kept("no_material");
 
   let raw: readonly unknown[] = [];
   try {
     raw = await host.knowledge([job.domain], signal);
-  } catch {
-    // DB 줄을 못 읽으면 어긋남을 못 본다: 다시 한다
-    return { result: "failed", code: "knowledge", holds: [] };
+  } catch (e) {
+    if (signal.aborted) throw e;
+    // DB 줄을 못 읽으면 어긋남을 못 본다. 모델의 잘못이 아니므로 시도를 쓰지 않고 돌려준다
+    return { result: "release", code: "knowledge", holds: [] };
   }
   const age = job.ageMonths;
   const rows: KnowledgeRow[] = raw

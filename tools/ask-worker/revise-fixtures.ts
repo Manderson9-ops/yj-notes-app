@@ -112,6 +112,7 @@ export const fixtureMaterial = (f: Fixture): ReviseMaterial => ({
   grade: "가",
   use: "basis",
   ageText: f.age,
+  ageSentence: f.age,
   quotes: [f.quote],
   context: [{ heading: f.heading, prev: "", paragraph: `${f.quote} ${f.age}`, next: "" }],
 });

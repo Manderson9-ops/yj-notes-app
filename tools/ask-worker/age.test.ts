@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ageFits,
+  ageSentences,
   extractBlocks,
   extractParagraphs,
   matchAge,
@@ -90,6 +91,53 @@ describe("matchAge (A9)", () => {
     expect(matchAge("2 to 5", "", ["Sessions run from 12 to 5 daily."])).toBeNull();
     expect(matchAge("", "title", paragraphs)).toBeNull();
     expect(matchAge("x".repeat(121), "x".repeat(121), [])).toBeNull();
+  });
+});
+
+describe("matchAge 는 구절 밖의 조건을 본다(T-K5)", () => {
+  it.each([
+    ["2 years old", "Tips for children less than 2 years old."],
+    ["2 years", "These ideas are for under 2 years."],
+    ["만 2세", "만 2세 미만 아이를 위한 안내예요."],
+    ["2 years", "For children up to 2 years of age."],
+    ["2 years old", "This is not for a child who is 2 years old."],
+    ["2 years", "For babies from birth, and toddlers 2 years."],
+    ["2 years old", "For kids 2 years old, or younger."],
+    ["2 years", "Children under, say, 2 years."],
+    ["2 years", "Use this until your child is 2 years."],
+    ["2 years", "UNDER 2 YEARS ONLY."],
+    ["5 years", "For ages 2 to 5 years."],
+    ["2 years", "Under approx. 2 years."],
+    ["2 years", "For kids < 2 years."],
+    ["만 2세", "만 2세까지의 아이에게 맞아요."],
+    ["만 2세", "만 2세가 되기 전에 해 보세요."],
+    ["2세", "2세보다 어린 아이용이에요."],
+  ])("「%s」 in 「%s」 → null", (phrase, text) => {
+    expect(matchAge(phrase, "", [text])).toBeNull();
+  });
+
+  it("나온 자리 가운데 하나라도 조건이 붙으면 null(제목·다른 문단·문단이 끊긴 줄)", () => {
+    const clean = "Ideas for 2 years old.";
+    expect(matchAge("2 years old", "", [clean])).toBe("2 years old");
+    expect(matchAge("2 years old", "Under 2 Years Old", [clean])).toBeNull();
+    expect(matchAge("2 years old", "", [clean, "Not for 2 years old."])).toBeNull();
+    expect(matchAge("2 years", "", ["Meant for children under", "2 years"])).toBeNull();
+    expect(matchAge("2 years", "", ["2 years", "or younger."])).toBeNull();
+  });
+
+  it("다른 문장의 말은 막지 않고, 문장 전체를 돌려준다", () => {
+    const text = "Do not rush. These games suit 2 years old, and they are short.";
+    expect(matchAge("2 years old", "", [text])).toBe("2 years old");
+    expect(ageSentences("2 years old", "", [text])).toBe(
+      "These games suit 2 years old, and they are short.",
+    );
+  });
+
+  it("제목은 더 높은 단계의 제목까지 거슬러 싣는다", () => {
+    const blocks = extractBlocks(
+      "<h2>Avoid these</h2><h3>At home</h3><ul><li>Force another bite.</li></ul>",
+    );
+    expect(quoteContext(blocks, "Force another bite.").heading).toBe("Avoid these / At home");
   });
 });
 

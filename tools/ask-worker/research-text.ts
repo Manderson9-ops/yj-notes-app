@@ -468,7 +468,7 @@ export function matchQuote(candidate: string, paragraphs: readonly string[]): st
 export const CONTEXT_MAX = 300;
 
 export interface QuoteContext {
-  /** 바로 위 제목(없으면 빈 글). 목록 안의 글이면 「제목 / 목록 바로 앞 문단」. */
+  /** 위 제목들을 큰 것부터(없으면 빈 글): 「h2 / h3」. 목록 안의 글이면 끝에 「/ 목록 바로 앞 문단」. */
   heading: string;
   prev: string;
   paragraph: string;
@@ -485,20 +485,116 @@ export function quoteContext(blocks: readonly Block[], quote: string): QuoteCont
   let start = at;
   while (blocks[at]?.tag === "li" && start > 0 && blocks[start - 1]?.tag === "li") start--;
   const lead = blocks[at]?.tag === "li" ? start - 1 : -1;
-  let head = -1;
-  for (let i = lead >= 0 ? lead : at - 1; i >= 0; i--)
-    if (HEADING.test(blocks[i]?.tag ?? "")) {
-      head = i;
-      break;
-    }
-  const heading = [cut(head), lead === head ? "" : cut(lead)].filter(Boolean).join(" / ");
+  // 가장 가까운 제목에서 위로 거슬러, 더 높은 단계의 제목을 차례로 모은다(작은 제목이 「하지 말 것」을 가리지 않게)
+  const heads: number[] = [];
+  let level = 7;
+  for (let i = lead >= 0 ? lead : at - 1; i >= 0 && level > 1; i--) {
+    const tag = blocks[i]?.tag ?? "";
+    if (!HEADING.test(tag) || Number(tag.slice(1)) >= level) continue;
+    level = Number(tag.slice(1));
+    heads.unshift(i);
+  }
+  const heading = [...heads, ...(lead >= 0 && !heads.includes(lead) ? [lead] : [])]
+    .map(cut)
+    .filter(Boolean)
+    .join(" / ");
   return { heading, prev: cut(at - 1), paragraph: cut(at), next: cut(at + 1) };
 }
 
 export const AGE_PHRASE_MAX = 120;
+/** 나이 구절이 든 문장(여럿이면 이어 붙인 것)의 한도. 넘으면 잘라 싣지 않고 모름으로 본다. */
+export const AGE_SENTENCE_MAX = 900;
+
+const CLOSERS = /[.!?。]+["')\]]*(?=\s|$)/g;
+const MORE_ABBREVIATION = /\b(?:ca|no|yrs?|mos?|incl|esp|max|min)\.["')\]]*\s["'([]*$/i;
+
+/** 문장이 끝나는 자리들(끝 포함). 줄임말 같으면 나누지 않는다: 덜 나누면 더 많이 막는다. */
+function sentenceCuts(text: string): number[] {
+  const cuts = [0];
+  for (const m of text.matchAll(CLOSERS)) {
+    const stop = m.index + m[0].length;
+    const head = text.slice(Math.max(0, stop - AROUND), stop + 1);
+    if (ABBREVIATION.test(head) || MORE_ABBREVIATION.test(head) || DOTTED_OR_INITIAL.test(head))
+      continue;
+    if (/^\s*[\p{Ll}\p{Nd}]/u.test(text.slice(stop, stop + AROUND))) continue;
+    cuts.push(stop);
+  }
+  cuts.push(text.length);
+  return cuts;
+}
+
+// 구절 밖의 절에 있으면 범위를 바꿀 수 있는 말. 넓게 잡는다(막는 쪽으로 틀리는 것은 괜찮다).
+const AGE_QUALIFIER =
+  /\b(?:less|under|below|younger|older|up|until|till|before|after|over|above|beyond|than|from|least|most|birth|born|not|no|never|except|excluding|unless|prior|onwards?|upwards?|minimum|maximum|max|min|newborns?|infants?)\b|n't\b|[<>≤≥+~]|미만|이하|이상|초과|이전|이후|전(?!문|체|반)|후(?!기)|까지|부터|보다|아닌|아니|않|제외|말고|넘|지나|지난|아래|어리|어린(?!이)|못|안\s*(?:된|돼|되)/;
+/** 다른 나이 식: 숫자, 단위·이음말이 붙은 영어 수, 우리말 나이. */
+const OTHER_AGE =
+  /\p{Nd}|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eighteen)\b[\s-]*(?:years?|months?|weeks?|yrs?|to|through|and|or)\b|(?:첫|한|두|세|네|다섯)\s*(?:돌|살)/u;
+/** 앞 절이 이렇게 끝나거나 뒤 절이 이렇게 시작하면 세미콜론·줄 너머의 조건이다(`2 years; or younger`). */
+const DANGLING_BEFORE =
+  /(?:\b(?:than|under|below|least|most|to|from|before|until|till|over|above|not|no|of|up|and|or|except|excluding|birth)|\p{Nd})\s*$/u;
+const DANGLING_AFTER =
+  /^\s*(?:(?:(?:and|or|but)\s+)?(?:not\b|younger|under|less|below|older|over|up\b|more|above|beyond|before|after|until)|\p{Nd}|이하|미만|이상|초과|전(?!문|체|반)|이전|이후|까지|부터|위(?!한|해))/u;
+/** 절 나누기. 쉼표로는 나누지 않는다: `under, say, 2 years` 처럼 조건이 쉼표 너머에 남는다. */
+const CLAUSE_CUT = /[;\n]/;
+
+interface AgeSpot {
+  /** 원문 구간 */
+  span: string;
+  /** 그 자리가 든 문장 */
+  sentence: string;
+  /** 같은 절에 범위를 바꾸는 말이나 다른 나이 식이 없는가 */
+  clean: boolean;
+}
+
+/** 제목·문단에서 구절이 나오는 모든 자리(대소문자 무시). 글자·숫자로 이어지는 자리는 구절이 아니다. */
+function ageSpots(phrase: string, title: string, paragraphs: readonly string[]): AgeSpot[] {
+  const needle = lowerAscii(fold(phrase.trim()).text);
+  if (needle === "" || needle.length > AGE_PHRASE_MAX) return [];
+  const joined = /[\p{L}\p{N}]/u;
+  const texts = [title, ...paragraphs];
+  const spots: AgeSpot[] = [];
+  texts.forEach((p, index) => {
+    const hay = fold(p);
+    const low = lowerAscii(hay.text);
+    let cuts: number[] | null = null;
+    for (let at = low.indexOf(needle); at >= 0; at = low.indexOf(needle, at + 1)) {
+      const end = at + needle.length;
+      if (joined.test(low.charAt(at - 1)) || joined.test(low.charAt(end))) continue;
+      cuts ??= sentenceCuts(hay.text);
+      const start = cuts.findLast((c) => c <= at) ?? 0;
+      const stop = cuts.find((c) => c >= end) ?? hay.text.length;
+      const before = low.slice(start, at).split(CLAUSE_CUT);
+      const after = low.slice(end, stop).split(CLAUSE_CUT);
+      const left = before.pop() ?? "";
+      const right = after.shift() ?? "";
+      // 문단이 나뉜 자리(PDF 의 줄)도 본다: 문단 처음이면 앞 문단의 끝, 끝이면 뒤 문단의 처음
+      const prev = before.at(-1) ?? (low.slice(0, at).trim() === "" ? texts[index - 1] : "") ?? "";
+      const next = after[0] ?? (low.slice(end).trim() === "" ? texts[index + 1] : "") ?? "";
+      const outside = `${left} | ${right}`;
+      const from = hay.map[at] ?? 0;
+      spots.push({
+        span: p.slice(from, (hay.map[end - 1] ?? from) + 1),
+        sentence: hay.text.slice(start, stop).trim(),
+        clean:
+          !AGE_QUALIFIER.test(outside) &&
+          !OTHER_AGE.test(outside) &&
+          !/^\s*위(?!한|해)/.test(right) &&
+          !DANGLING_BEFORE.test(lowerAscii(prev)) &&
+          !DANGLING_AFTER.test(lowerAscii(next)),
+      });
+    }
+  });
+  return spots;
+}
+
+/** 검토 입력에 실을, 구절이 든 문장 전체(자리가 여럿이면 「 / 」로 잇는다). */
+export function ageSentences(phrase: string, title: string, paragraphs: readonly string[]): string {
+  return [...new Set(ageSpots(phrase, title, paragraphs).map((s) => s.sentence))].join(" / ");
+}
 
 /**
- * 나이 구절이 제목이나 한 문단에 글자 그대로(모양만 맞추고) 있으면 원문 구간, 아니면 null.
+ * 나이 구절이 제목이나 문단에 글자 그대로(모양만 맞추고) 있고, **나온 모든 자리**의 같은 문장(세미콜론·줄로 나뉘면 그 절)에
+ * 범위를 바꾸는 말(under·less than·미만·까지 따위)이나 다른 나이 식이 없으면 원문 구간, 아니면 null.
  * 앞뒤가 글자·숫자로 이어지면 맞지 않은 것이다(`2 to 5` 는 `12 to 5` 안에 있어도 아니다).
  */
 export function matchAge(
@@ -506,19 +602,10 @@ export function matchAge(
   title: string,
   paragraphs: readonly string[],
 ): string | null {
-  const needle = fold(phrase.trim()).text;
-  if (needle === "" || needle.length > AGE_PHRASE_MAX) return null;
-  const joined = /[\p{L}\p{N}]/u;
-  for (const p of [title, ...paragraphs]) {
-    const hay = fold(p);
-    for (let at = hay.text.indexOf(needle); at >= 0; at = hay.text.indexOf(needle, at + 1)) {
-      const end = at + needle.length;
-      if (joined.test(hay.text.charAt(at - 1)) || joined.test(hay.text.charAt(end))) continue;
-      const from = hay.map[at] ?? 0;
-      return p.slice(from, (hay.map[end - 1] ?? from) + 1);
-    }
-  }
-  return null;
+  const spots = ageSpots(phrase, title, paragraphs);
+  if (spots.some((s) => !s.clean)) return null;
+  if (ageSentences(phrase, title, paragraphs).length > AGE_SENTENCE_MAX) return null;
+  return spots[0]?.span ?? null;
 }
 
 /** 개월 범위. max 가 null 이면 위가 열려 있다. */

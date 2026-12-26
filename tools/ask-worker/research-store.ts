@@ -62,6 +62,8 @@ const sourceSchema = z.object({
   gap: z.string().optional(),
   // 고쳐 쓰기(T-K5)가 켜져 있을 때만: 글이 말하는 대상 나이(개월, 위가 열렸으면 null)와 인용 앞뒤 글
   ageText: z.string().optional(),
+  /** 나이 구절이 든 문장 전체(검토가 본다). */
+  ageSentence: z.string().optional(),
   ageMin: z.number().optional(),
   ageMax: z.number().nullable().optional(),
   context: z
@@ -106,7 +108,9 @@ export function writeRecord(dir: string, r: ResearchRecord): void {
 
 /** 글을 쓰면 안 되는 출처는 인용·요약이 없는 것으로 읽는다(정리에 실패했거나 아직 안 돌았어도 묶음에 안 실린다). */
 const usable = (s: ResearchSource): ResearchSource =>
-  storedLinkOnly(s) ? { ...s, quotes: [], summary: null } : s;
+  storedLinkOnly(s)
+    ? { ...s, quotes: [], summary: null, context: undefined, ageSentence: undefined }
+    : s;
 
 /** 폴더가 없으면 빈 목록. 깨진 파일은 뺀다. */
 export function readRecords(dir: string): ResearchRecord[] {
@@ -577,8 +581,11 @@ export function scrubLinkRecords(dir: string): Scrubbed {
         (s) => storedLinkOnly(s) && (s.quotes.length > 0 || s.summary !== null),
       );
       if (stale.length === 0) continue;
-      for (const s of stale)
+      for (const s of stale) {
+        delete s.context;
+        delete s.ageSentence;
         Object.assign(s, { quotes: [], summary: null, summaryReview: "skipped", useClass: "다" });
+      }
       writeAtomic(path, record);
       out.changed += 1;
     } catch {

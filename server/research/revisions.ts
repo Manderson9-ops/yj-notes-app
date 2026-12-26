@@ -1,5 +1,6 @@
 // GET /api/ask/:id 의 `revisions`(찾은 자료로 고친 답, T-K5 · docs/05).
 import { parseCard } from "../ask/turns";
+import { discardedAmong } from "./discarded";
 import { REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { NHS_LICENSE } from "../../shared/research-hosts";
@@ -40,6 +41,24 @@ const stored = (v: unknown): v is Stored => {
   );
 };
 
+/** 앞 판(`done`)에서 넣은 출처의 ref·주소. */
+export async function earlierSources(
+  db: D1Database,
+  questionId: number,
+): Promise<{ ref: string; url: string }[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT sources FROM ask_revise WHERE question_id = ?1 AND status = 'done' ORDER BY version`,
+    )
+    .bind(questionId)
+    .all<{ sources: string }>();
+  return results.flatMap((r) =>
+    list(r.sources)
+      .filter(stored)
+      .map((s) => ({ ref: s.ref, url: s.url })),
+  );
+}
+
 export async function revisionsOf(db: D1Database, questionId: number): Promise<Revision[]> {
   const { results } = await db
     .prepare(
@@ -56,6 +75,19 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
         .all<{ url: string }>()
     ).results.map((r) => r.url),
   );
+  // 올라간 뒤 관리자가 버린 자료: 꼬리표를 바꾸고 링크·발췌를 숨긴다(이어받은 판도 같다)
+  const removed = await discardedAmong(
+    db,
+    results.flatMap((r) =>
+      list(r.sources)
+        .filter(stored)
+        .map((s) => s.url),
+    ),
+  );
+  const shown = (s: Stored) =>
+    removed.has(s.url)
+      ? { ref: s.ref, tag: REVISE_COPY.removed, url: null, quote: null }
+      : { ref: s.ref, tag: tag(s), url: s.url, quote: s.quote };
   const tag = (s: Stored) => {
     const host = hostOf(s.url);
     const org = host === "nhs.uk" || host.endsWith(".nhs.uk") ? NHS_LICENSE : s.org;
@@ -105,6 +137,6 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
       r.change === "action"
         ? list(r.changed).filter((x): x is string => typeof x === "string")
         : [],
-    sources: sourcesOf(r).map((s) => ({ ref: s.ref, tag: tag(s), url: s.url, quote: s.quote })),
+    sources: sourcesOf(r).map(shown),
   }));
 }
