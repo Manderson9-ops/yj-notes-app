@@ -29,7 +29,7 @@ export default function TodayCards() {
         <section className="card" aria-labelledby="home-today" data-fb="home.today">
           <h2 id="home-today">{LABELS.today}</h2>
           {answered || !item ? (
-            <p role="status">{COPY.answered}</p>
+            <p role="status">{data.answeredToday || !item ? COPY.answered : COPY.saving}</p>
           ) : (
             <>
               <p className="ms-text" id="home-today-text">

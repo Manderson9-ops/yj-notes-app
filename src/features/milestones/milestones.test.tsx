@@ -159,7 +159,7 @@ describe("이정표 답 저장", () => {
     stubFetch(() => json({ milestone: item("A"), answeredToday: false, onThisDay: null }));
     mount(<TodayCards />);
     await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
-    expect(screen.getByText("오늘은 답했어요")).toBeInTheDocument();
+    expect(screen.getByText("저장하고 있어요")).toBeInTheDocument();
     await waitFor(() => {
       expect(writes).toHaveLength(1);
     });

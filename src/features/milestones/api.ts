@@ -133,7 +133,9 @@ export function useSettleReactions(date: string, reactions: NoteReaction[]) {
 export const reactionKey = (date: string, recorder: Recorder) => `note:${date}:${recorder}`;
 
 /** 답이 오지 않는 저장을 실패로 알리는 때. 끊지 않으면 뒤에 누른 답도 나가지 못한다. */
-const limit = () => AbortSignal.timeout(20_000);
+const limit = () => AbortSignal.timeout(15_000);
+/** 실패한 저장이 정말 안 들어갔는지 서버에 묻는 때. 둘을 합쳐 20초 안에 알린다. */
+const recheck = () => AbortSignal.timeout(5_000);
 
 /** 키별 저장 줄과 마지막 차례. 캐시를 지워도 남아야 해서 캐시 밖에 둔다. */
 const queues = new WeakMap<QueryClient, Map<string, { seq: number; done: Promise<void> }>>();
@@ -190,7 +192,7 @@ async function sendCheck(
     // 답만 끊겼을 수 있다: 서버 값이 보낸 값과 같으면 저장된 것이다.
     const list = await api("GET", "/milestones", {
       schema: milestonesSchema,
-      signal: limit(),
+      signal: recheck(),
     }).catch(() => null);
     const item = list?.items.find((i) => i.id === id);
     if (item && (item.check?.answer ?? null) === answer) return applyCheck(qc, id, item.check);
@@ -237,7 +239,7 @@ export function useReactionSaver(date: string) {
         // 답만 끊겼을 수 있다(이정표 답과 같다).
         const now = await api("GET", `/notes/${date}`, {
           schema: noteDaySchema,
-          signal: limit(),
+          signal: recheck(),
         }).catch(() => null);
         const found = now?.reactions.find((r) => r.recorder === recorder);
         if (!now || !sameReaction(found, on, note)) throw e;
