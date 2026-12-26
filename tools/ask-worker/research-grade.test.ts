@@ -684,6 +684,43 @@ describe("B2 「다」 글은 어느 파일에도 남지 않는다", () => {
   });
 });
 
+describe("굵은 글씨 소제목의 대상(T-K5 3번 검사)", () => {
+  const QUOTE = "Offer one calm bedtime routine every evening.";
+  const sourceUnder = async (label: string) => {
+    const s = setup(
+      [
+        json({
+          relevant: true,
+          quotes: [QUOTE],
+          summary: "합성 요약이에요",
+          age: "ages 2 to 5 years",
+        }),
+        json({ pass: true }),
+      ],
+      {
+        [CDC_URL]: page(
+          "This page is for ages 2 to 5 years.",
+          `<p><strong>${label}</strong></p><p>${QUOTE}</p>`,
+        ),
+      },
+      { find: { revise: { brief: new Map() } } as unknown as NonNullable<ResearchDeps["find"]> },
+    );
+    const out = await run(s.deps, CDC_URL);
+    return out.record.sources[0];
+  };
+
+  it("나이 식이 없는 다른 나이대 소제목 아래면 나이를 저장하지 않는다", async () => {
+    const source = await sourceUnder("Teens");
+    expect(source?.quotes).toEqual([QUOTE]);
+    expect(source?.ageMin).toBeUndefined();
+    expect(source?.context?.[0]?.heading).toContain("Teens");
+  });
+
+  it("어린아이 소제목 아래면 나이를 저장한다", async () => {
+    expect((await sourceUnder("Toddlers"))?.ageMin).toBe(24);
+  });
+});
+
 describe("B9 30일 규칙: 링크만 찾은 기록", () => {
   const now = new Date("2030-01-02T00:00:00.000Z");
   const linkOnlyRecord = record("a", [

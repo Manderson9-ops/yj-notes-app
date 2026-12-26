@@ -8,7 +8,7 @@ import type { ClaudeRunner } from "./claude.ts";
 import { sameMethod } from "./family.ts";
 import type { KnowledgeRow } from "./find-plan.ts";
 import MED_WORDS from "./med-words.json" with { type: "json" };
-import { numbers, type QuoteContext } from "./research-text.ts";
+import { numbers, restrictedHeading, type QuoteContext } from "./research-text.ts";
 import { mergeRevision, openSlots, raisedLevel } from "./revise-merge.ts";
 import { attachSources, foundSource } from "./sources.ts";
 import {
@@ -264,6 +264,8 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
     if (source.use === "brief" && name !== "evidence") return false;
     const quoted = new Set(numbers(source.quotes.join(" ")));
     if (!numbers(u.text).every((n) => quoted.has(n))) return false;
+    // 다른 대상(임신부·특정 병)이나 하지 말라는 제목 아래의 인용은 새 할 일이 되지 않는다
+    if (name === "tryNow" && source.context.some((c) => restrictedHeading(c.heading))) return false;
     return !(name === "tryNow" && input.failed.some((f) => sameMethod(u.text, f)));
   });
 }
