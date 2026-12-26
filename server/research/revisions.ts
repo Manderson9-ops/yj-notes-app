@@ -41,18 +41,24 @@ const stored = (v: unknown): v is Stored => {
   );
 };
 
-/** 앞 판(`done`)에서 넣은 출처의 ref·주소. */
+/**
+ * 지금 답까지 고쳐 쓰기로만 이어진 판(`done`)에서 넣은 출처의 ref·주소.
+ * 가족이 다시 답변을 받으면 같은 글자의 ref 가 다른 주소를 가리킬 수 있어 거기서 끊는다.
+ */
 export async function earlierSources(
   db: D1Database,
   questionId: number,
 ): Promise<{ ref: string; url: string }[]> {
   const { results } = await db
     .prepare(
-      `SELECT sources FROM ask_revise WHERE question_id = ?1 AND status = 'done' ORDER BY version`,
+      `SELECT version, sources,
+         (SELECT COALESCE(MAX(h.version), 0) + 1 FROM ask_answer_history h WHERE h.question_id = ?1) AS current
+       FROM ask_revise WHERE question_id = ?1 AND status = 'done' AND version IS NOT NULL ORDER BY version DESC`,
     )
     .bind(questionId)
-    .all<{ sources: string }>();
-  return results.flatMap((r) =>
+    .all<{ version: number; sources: string; current: number }>();
+  const linked = results.filter((r, i) => r.version === r.current - i).reverse();
+  return linked.flatMap((r) =>
     list(r.sources)
       .filter(stored)
       .map((s) => ({ ref: s.ref, url: s.url })),
@@ -117,7 +123,11 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
     }),
   );
   const earlier = new Map<string, Stored>();
+  let last = 0;
   const sourcesOf = (r: Row): Stored[] => {
+    // 사이에 가족의 다시 답변이 끼면 이어받지 않는다(earlierSources 와 같은 규칙)
+    if (r.version !== last + 1) earlier.clear();
+    last = r.version;
     const own = list(r.sources).filter(stored);
     const used = usedRefs.get(r.version);
     const carried = [...earlier.values()].filter(

@@ -268,12 +268,12 @@
 
 | 메서드 | 경로 (Bearer) | 요청/응답 |
 |---|---|---|
-| POST | `/worker/ask/revise/claim` | 정리(닫기·시도 소진) 뒤 한 건을 집는다. 없으면 `204`. 있으면 `{id, attempts, questionId, turnId, baseVersion, question:{body, askedBy}, turnBody, answer, discarded, known}`(`discarded` = 관리자가 버린 주소: 워커가 쓰지 않는다. `known` = 앞 판 출처의 `{ref, url}`). 지금 답에 부모 위기 표시 칸이 있으면(`unclear` 만 있어도) 집지 않고 `closed` 로 닫는다. 본문이 들어 있어 `no-store`·로그 금지 |
+| POST | `/worker/ask/revise/claim` | 정리(닫기·시도 소진) 뒤 한 건을 집는다. 없으면 `204`. 있으면 `{id, attempts, questionId, turnId, baseVersion, question:{body, askedBy}, turnBody, answer, discarded, known}`(`discarded` = 관리자가 버린 주소: 워커가 쓰지 않는다. `known` = 지금 답까지 고쳐 쓰기로만 이어진 앞 판 출처의 `{ref, url}`). 지금 답에 부모 위기 표시 칸이 있으면(`unclear` 만 있어도) 집지 않고 `closed` 로 닫는다. 본문이 들어 있어 `no-store`·로그 금지 |
 | POST | `/worker/ask/revise/:id/progress` | `{attempts}` → `204`(리스 5분 연장) / `409` |
 | POST | `/worker/ask/revise/:id/finish` | `{attempts, result:"revised"\|"kept"\|"failed"\|"release", code, answer?, model?, workMs?, sources?, holds}` → `200 {status}`. `sources` = `[{ref, org, url, grade, use:"basis"\|"brief", quote}]`, `holds` = `[{url, code}]`. `409`: 시도·리스·질문 상태가 안 맞음(`closed`), 보낸 출처가 관리자가 버린 주소(`closed`, 행은 `kept`·`discarded`) 또는 지금 답의 판이 바뀜·활성 턴 처리 중(`stale`, 행은 `waiting` 으로 돌아가고 시도 하나를 돌려준다). `422`: 아래 서버 검사 위반(행은 `failed` 규칙) |
 
 - `revised` 의 서버 검사: 답 스키마·크기·금지어, `kind="behavior"`, `fromRecords` 가 지금 답과 같음, 단계가 지금 답 이상 9 이하, `basis`·근거 ref 가 지금 답의 값·「일반 권고」·`sources[].ref` 가운데 하나, `use="brief"`·「다」 등급·글을 저장하지 않는 호스트의 ref 는 할 일의 근거가 아님, 주소가 허용 호스트, 출처의 ref 가 앞 판 출처나 함께 보낸 출처와 같으면 주소도 같음. 상세의 `revisions[].sources[].url` 은 관리자가 버린 자료면 `null`(꼬리표 「관리자가 뺀 자료」, 발췌 `null`). 보류(`holds`)는 아직 정하지 않은(`unconfirmed`) 행에만 건다. 바뀜(`change`·`changed`)은 서버가 다시 계산한다. 가족의 카드 갱신 횟수는 올리지 않는다.
-- `GET /ask/:id` 에 `revisions:[{version, afterTurnId, lines, changed, sources:[{ref, tag, url, quote}]}]`(끝난 것만. `sources` 는 그 판에서 넣은 출처와, 앞 판의 출처 가운데 그 판의 답이 아직 할 일·근거에 쓰는 것). `find.status` 에 `revising` 을 더한다(고치는 중, 30분 안). `GET /ask` 목록의 `note` 는 미뤘다가 찾아 고친 건이면 「답을 고쳤어요」.
+- `GET /ask/:id` 에 `revisions:[{version, afterTurnId, lines, changed, sources:[{ref, tag, url, quote}]}]`(끝난 것만. `sources` 는 그 판에서 넣은 출처와, 앞 판의 출처 가운데 그 판의 답이 아직 할 일·근거에 쓰는 것. 사이에 가족의 다시 답변이 끼면 이어받지 않는다). `find.status` 에 `revising` 을 더한다(고치는 중, 30분 안. 정식 DB 를 못 읽어 쉬는 동안은 `found`). `GET /ask` 목록의 `note` 는 미뤘다가 찾아 고친 건이면 「답을 고쳤어요」.
 - `GET /research/found` 항목에 선택 칸 `hold`(서버가 만든 화면 문구). `POST /evidence-found/:id/decision` 은 같은 묶음에서 보류를 지운다.
 
 ## 관리

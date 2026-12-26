@@ -102,7 +102,8 @@ export async function findBlock(
   if (revise && status === "found") {
     const pending = revise.status === "waiting" || revise.status === "working";
     // 첫 답이 나오기 전에 만들어진 행은 첫 답이 게시된 때부터 센다
-    if (pending && revise.answered_at !== null) {
+    // 정식 DB 를 못 읽어 쉬는 건(knowledge)은 다시 집을 때마다 시각이 새로 적힌다: 「고치는 중」으로 묶어 두지 않는다
+    if (pending && revise.code !== "knowledge" && revise.answered_at !== null) {
       const since = Math.max(Date.parse(revise.updated_at), Date.parse(revise.answered_at));
       if (now - since <= REVISE_STALE_MS) status = "revising";
     }

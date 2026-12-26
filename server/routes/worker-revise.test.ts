@@ -362,6 +362,17 @@ describe("올리기 전이(A11)", () => {
     h.clock.t += 31 * 60_000;
     expect((await detail(id)).find?.status).toBe("found");
   });
+
+  it("정식 DB 를 못 읽어 쉬는 동안은 「고치는 중」으로 묶이지 않는다", async () => {
+    const id = await ready();
+    expect((await detail(id)).find?.status).toBe("revising");
+    for (let i = 0; i < 4; i++) {
+      await finish(await claim(), { result: "release", code: "knowledge", answer: undefined });
+      expect((await detail(id)).find?.status).toBe("found");
+      h.clock.t += 10 * 60_000;
+    }
+    expect((await finish(await claim())).status).toBe(200);
+  });
 });
 
 describe("서버 검사(A2·A10)", () => {
@@ -596,6 +607,29 @@ describe("ref 겹침과 올라간 뒤 버린 자료", () => {
       [PLAIN_REF, URL_A],
       [next, URL_B],
     ]);
+  });
+
+  it("고친 뒤 가족이 다시 답변을 받으면 앞 판 출처를 이어받지 않는다", async () => {
+    const id = await ready();
+    await finish(await claim(), {
+      answer: answer(["앞 판 할 일", PLAIN_REF]),
+      sources: [source(PLAIN_REF, URL_A)],
+    });
+    // 다시 답변: 2판이 이력으로 가고, 새 답의 근거 줄이 같은 글자의 ref 를 다른 자료로 쓴다
+    sql(
+      `INSERT INTO ask_answer_history (question_id, version, level, answer_json, review_score, model, total_ms, created_at)
+       SELECT question_id, 2, level, answer_json, review_score, model, total_ms, created_at FROM ask_answer`,
+    );
+    rereport(id);
+    const c = (await claim()) as Claim & { known: unknown };
+    expect(c.known).toEqual([]);
+    const next = `${PLAIN_REF} (2)`;
+    const res = await finish(c, {
+      answer: answer(["다른 자료의 할 일", PLAIN_REF], ["새 할 일", next]),
+      sources: [source(next, URL_B)],
+    });
+    expect(res.status).toBe(200);
+    expect((await detail(id)).revisions.at(-1)?.sources.map((s) => s.ref)).toEqual([next]);
   });
 
   it("올라간 뒤 버리면 꼬리표를 바꾸고 링크·발췌를 숨기며, 이어받은 판도 같다", async () => {

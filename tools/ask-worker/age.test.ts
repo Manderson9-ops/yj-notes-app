@@ -112,8 +112,36 @@ describe("matchAge 는 구절 밖의 조건을 본다(T-K5)", () => {
     ["만 2세", "만 2세까지의 아이에게 맞아요."],
     ["만 2세", "만 2세가 되기 전에 해 보세요."],
     ["2세", "2세보다 어린 아이용이에요."],
+    ["2 years", "Tips for babies during the first 2 years of life."],
+    ["2 years of age", "For children through 2 years of age."],
+    ["2 years of age", "Tips within 2 years of age."],
+    ["2 years of age", "Most do this by 2 years of age."],
+    ["age 2 years", "Most do this by age 2 years."],
+    ["2 years old", "Your child is almost 2 years old."],
+    ["2 years", "For children nearly 2 years."],
+    ["2 years old", "Children approaching 2 years old."],
+    ["2 years", "For toddlers to 2 years."],
+    ["2 years old", "As young as 2 years old."],
+    ["2 years", "Avoid this for children 2 years."],
+    ["2 years", "For children around 2 years."],
+    ["2 years", "Children 2 years (or thereabouts)."],
+    ["24개월", "24개월 이내 아기에게 맞아요."],
+    ["24개월", "24개월 무렵 아이에게 맞아요."],
+    ["만 2세", "늦어도 만 2세 아이에게 맞아요."],
   ])("「%s」 in 「%s」 → null", (phrase, text) => {
     expect(matchAge(phrase, "", [text])).toBeNull();
+  });
+
+  it.each([
+    ["ages 2 to 5 years", "Tips for parents of children ages 2 to 5 years."],
+    ["2 year olds", "Tips for parents of 2 year olds."],
+    ["for children aged 2 to 5 years", "This page is for children aged 2 to 5 years."],
+    ["2 years old", "Ideas for children who are 2 years old."],
+    ["만 2~5세", "이 안내는 만 2~5세 어린이를 위한 글이에요."],
+    ["24~36개월", "24~36개월 아이에게 맞는 놀이예요."],
+    ["만 3세", "대상: 만 3세"],
+  ])("「%s」 in 「%s」 → 그대로", (phrase, text) => {
+    expect(matchAge(phrase, "", [text])).toBe(phrase);
   });
 
   it("나온 자리 가운데 하나라도 조건이 붙으면 null(제목·다른 문단·문단이 끊긴 줄)", () => {

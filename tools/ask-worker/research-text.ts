@@ -501,6 +501,9 @@ export function quoteContext(blocks: readonly Block[], quote: string): QuoteCont
   return { heading, prev: cut(at - 1), paragraph: cut(at), next: cut(at + 1) };
 }
 
+/** 낱말 뒤의 조사. 「까지」「부터」는 넣지 않는다(뜻이 바뀐다). */
+const PARTICLE = /(?:에게|을|를|의|은|는|이|가|용)$/;
+
 export const AGE_PHRASE_MAX = 120;
 /** 나이 구절이 든 문장(여럿이면 이어 붙인 것)의 한도. 넘으면 잘라 싣지 않고 모름으로 본다. */
 export const AGE_SENTENCE_MAX = 900;
@@ -525,7 +528,7 @@ function sentenceCuts(text: string): number[] {
 
 // 구절 밖의 절에 있으면 범위를 바꿀 수 있는 말. 넓게 잡는다(막는 쪽으로 틀리는 것은 괜찮다).
 const AGE_QUALIFIER =
-  /\b(?:less|under|below|younger|older|up|until|till|before|after|over|above|beyond|than|from|least|most|birth|born|not|no|never|except|excluding|unless|prior|onwards?|upwards?|minimum|maximum|max|min|newborns?|infants?)\b|n't\b|[<>≤≥+~]|미만|이하|이상|초과|이전|이후|전(?!문|체|반)|후(?!기)|까지|부터|보다|아닌|아니|않|제외|말고|넘|지나|지난|아래|어리|어린(?!이)|못|안\s*(?:된|돼|되)/;
+  /\b(?:less|under|below|younger|older|up|until|till|before|after|over|above|beyond|than|from|least|most|birth|born|not|no|never|except|excluding|unless|prior|onwards?|upwards?|minimum|maximum|max|min|newborns?|infants?|avoid|stop|without|first|within|through|thru|almost|nearly)\b|n't\b|[<>≤≥+~]|미만|이하|이상|초과|이전|이후|전(?!문|체|반)|후(?!기)|까지|부터|보다|아닌|아니|않|제외|말고|넘|지나|지난|아래|어리|어린(?!이)|못|안\s*(?:된|돼|되)/;
 /** 다른 나이 식: 숫자, 단위·이음말이 붙은 영어 수, 우리말 나이. */
 const OTHER_AGE =
   /\p{Nd}|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eighteen)\b[\s-]*(?:years?|months?|weeks?|yrs?|to|through|and|or)\b|(?:첫|한|두|세|네|다섯)\s*(?:돌|살)/u;
@@ -534,6 +537,43 @@ const DANGLING_BEFORE =
   /(?:\b(?:than|under|below|least|most|to|from|before|until|till|over|above|not|no|of|up|and|or|except|excluding|birth)|\p{Nd})\s*$/u;
 const DANGLING_AFTER =
   /^\s*(?:(?:(?:and|or|but)\s+)?(?:not\b|younger|under|less|below|older|over|up\b|more|above|beyond|before|after|until)|\p{Nd}|이하|미만|이상|초과|전(?!문|체|반)|이전|이후|까지|부터|위(?!한|해))/u;
+/**
+ * 구절과 맞닿은 말은 허용 목록으로 본다: 막을 말을 다 적을 수는 없다(`through 2 years`·`by age 2 years`·`24개월 이내`).
+ * 앞은 나이를 가리키는 말을 건너뛴 다음 낱말, 뒤는 바로 다음 낱말이 여기에 없으면 모르는 것으로 본다.
+ */
+const NEAR_SKIP = new Set(["age", "ages", "aged", "만"]);
+const NEAR_BEFORE = new Set(
+  (
+    "for are is suit suits child children kid kids toddler toddlers preschooler preschoolers " +
+    "아이 아이들 어린이 유아 영유아 아동 대상 생후"
+  ).split(" "),
+);
+const NEAR_AFTER = new Set(
+  (
+    "old olds child children kid kids toddler toddlers preschooler preschoolers " +
+    "아이 아이들 어린이 유아 영유아 아동 대상 자녀"
+  ).split(" "),
+);
+
+function nearOk(needle: string, left: string, right: string): boolean {
+  const words = left.match(/[\p{L}\p{N}]+/gu) ?? [];
+  while (NEAR_SKIP.has(words.at(-1) ?? "")) words.pop();
+  const last = words.at(-1);
+  const leftOk =
+    last === undefined ||
+    needle.startsWith("for ") ||
+    NEAR_BEFORE.has(last) ||
+    /[은는]$/.test(last) ||
+    (last === "of" && /^(?:parents|children)$/.test(words.at(-2) ?? ""));
+  // 문장부호로 끊기면 그 뒤의 말은 위의 막을 말 목록이 본다
+  const next = /^\s*([\p{L}\p{N}]+)/u.exec(right)?.[1];
+  const rightOk =
+    next === undefined
+      ? /^\s*(?:[.,:;!?)"'」]|$)/.test(right)
+      : NEAR_AFTER.has(next) || NEAR_AFTER.has(next.replace(PARTICLE, ""));
+  return leftOk && rightOk;
+}
+
 /** 절 나누기. 쉼표로는 나누지 않는다: `under, say, 2 years` 처럼 조건이 쉼표 너머에 남는다. */
 const CLAUSE_CUT = /[;\n]/;
 
@@ -576,6 +616,7 @@ function ageSpots(phrase: string, title: string, paragraphs: readonly string[]):
         span: p.slice(from, (hay.map[end - 1] ?? from) + 1),
         sentence: hay.text.slice(start, stop).trim(),
         clean:
+          nearOk(needle, left, right) &&
           !AGE_QUALIFIER.test(outside) &&
           !OTHER_AGE.test(outside) &&
           !/^\s*위(?!한|해)/.test(right) &&
@@ -664,8 +705,6 @@ const AGE_FILLER = new Set(
     "preschoolers tips parents 만 아이 아이들 아동 어린이 영유아 유아 대상 위한"
   ).split(" "),
 );
-/** 낱말 뒤의 조사. 「까지」「부터」는 넣지 않는다(뜻이 바뀐다). */
-const PARTICLE = /(?:에게|을|를|의|은|는|이|가|용)$/;
 const AGE_PUNCT = /[^\p{L}\s.,:;!?()'"’·|-]/u;
 
 const onlyFiller = (rest: string): boolean =>
