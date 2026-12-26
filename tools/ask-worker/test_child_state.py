@@ -364,6 +364,15 @@ def test_a13_no_ask_without_state(kenv):
     assert "homeAsk" not in pack(kenv, expansion=DEV)
 
 
+def test_no_ask_back_beside_the_conditional_care_line(kenv):
+    write_state(kenv, [gone(r) for r in MS])
+    question = "요즘 퇴행 같아요 말이 또래만큼 느는지 궁금해요"
+    out = pack(kenv, question, expansion=DEV)
+    assert "skill_loss" in out["topics"]
+    assert child_state.CARE_MAYBE_LINE in "\n".join(a4(out))
+    assert "homeAsk" not in out
+
+
 def test_followups_never_ask_back(kenv):
     write_state(kenv, [gone(r) for r in MS])
     for turn in ("집에서는 해요", "집에서는 잘해요", "고마워요"):

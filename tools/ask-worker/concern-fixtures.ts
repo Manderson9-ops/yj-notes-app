@@ -21,6 +21,7 @@ const cases = (
 ): ConcernCase[] => turns.map((turn) => ({ turn, origin, kind, now }));
 
 const DEV = "말이 또래만큼 느는지 궁금해요";
+const MIXED = "밥을 안 먹고 말이 또래만큼 느는지 궁금해요";
 
 export const CONCERN_CASES: readonly ConcernCase[] = [
   ...cases("lost", true, [
@@ -128,6 +129,8 @@ export const CONCERN_CASES: readonly ConcernCase[] = [
     ["고마워요", "아직 안 해 봤어요 내일 해볼게요", "알려 준 놀이는 아직 못 했어요"],
     "아직 말을 못 해요",
   ),
+  ...cases("not_yet", true, ["집에서도 안 보여요"], MIXED),
+  ...cases("none", false, ["고마워요"], MIXED),
   ...cases("lost", false, ["고마워요"], "하던 말을 안 해요"),
   ...cases("lost", true, ["지금도 그 말을 안 해요"], "하던 말을 안 해요"),
 ];

@@ -684,7 +684,8 @@ def build_pack(
         child_state.care_words(age) if maybe else [],
         est_tokens,
     )
-    ask = child_state.home_ask(state_items, question, exp.get("asks"), concern)
+    # 조건부 안내가 실린 답에서는 되묻지 않는다(한 답에 상담 안내와 함께 나가지 않게)
+    ask = None if maybe else child_state.home_ask(state_items, question, exp.get("asks"), concern)
     dinner = cs.dinner_log_fact(guide)
 
     refs: list[str] = list(summary.get("refs", []))
