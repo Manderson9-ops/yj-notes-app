@@ -158,6 +158,8 @@ function enqueue(
   const latest = () => lines.get(key)?.seq === seq;
   put({ seq, ...value });
   const done = (lines.get(key)?.done ?? Promise.resolve()).then(async () => {
+    // 기다리는 사이 뒤에 누른 값이 있으면 보내지 않는다(마지막 값만 가면 된다).
+    if (!latest()) return;
     try {
       await run();
       if (latest()) put(undefined);

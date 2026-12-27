@@ -135,6 +135,22 @@ describe("이정표 답 저장", () => {
     );
   });
 
+  it("기다리는 사이 다시 바꾸면 가운데 값은 보내지 않는다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await waitFor(() => {
+      expect(writes).toHaveLength(1);
+    });
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    await userEvent.click(radio("A", "잘 모르겠어요"));
+    writes[0]?.respond(saved("seen"));
+    await waitFor(() => {
+      expect(writes).toHaveLength(2);
+    });
+    expect(writes[1]?.body.answer).toBe("unsure");
+  });
+
   it("기록자가 없으면 저장하지 않고 먼저 고르게 한다", async () => {
     localStorage.removeItem("yj.recorder");
     mount(<MilestonesPage />);
