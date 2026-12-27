@@ -21,6 +21,7 @@ import { handleUnauthorized, saveKey } from "../../lib/queryClient";
 import { cleanNote } from "../../../shared/note-text";
 import { RECORDERS, type Recorder } from "../../../shared/recorders";
 import { ANSWER_LABEL, COPY } from "./copy";
+import { LABELS } from "./labels";
 
 export const milestonesKey = ["milestones"] as const;
 export const homeTodayKey = ["home", "today"] as const;
@@ -165,7 +166,8 @@ function enqueue(
       // 뒤에 누른 값이 있으면 그 결과가 정한다. 항목이 없으면 그사이 로그아웃한 것이다.
       if (latest() && qc.getQueryData<SaveState>(saveKey)?.[key]) {
         const answer = value.draft?.answer;
-        const error = `${answer ? `「${ANSWER_LABEL[answer]}」 ` : ""}${COPY.saveFailed} ${errorLine(e) ?? ""}`;
+        const what = answer ? ANSWER_LABEL[answer] : answer === null && LABELS.clear;
+        const error = `${what ? `「${what}」 ` : ""}${COPY.saveFailed} ${errorLine(e) ?? ""}`;
         put({ seq, reaction: value.reaction, failed: value.draft?.answer, error });
       }
     }

@@ -9,6 +9,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteDaySchema } from "../../lib/notesSchemas";
 import { createQueryClient, handleLogout, handleUnauthorized } from "../../lib/queryClient";
+import { milestonesKey } from "./api";
 import MilestonesPage from "./MilestonesPage";
 import NoteFamily from "./NoteFamily";
 import SummaryPage from "./SummaryPage";
@@ -697,6 +698,30 @@ describe("화면을 떠난 뒤의 저장", () => {
     const { container } = on(qc, <SummaryPage />);
     await screen.findByText("합성 이정표 B");
     expect(container.querySelector(".ms-summary .ms-print-only")).toHaveTextContent(UNSAVED);
+  });
+
+  it("검진용 한 장의 「만든 날」은 지금이 아니라 목록을 읽은 날이다", async () => {
+    const qc = createQueryClient();
+    qc.setQueryData(milestonesKey, data, { updatedAt: Date.parse("2020-03-04T03:00:00.000Z") });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => undefined)),
+    );
+    on(qc, <SummaryPage />);
+    expect(await screen.findByText(/만든 날/)).toHaveTextContent("2020년 3월 4일");
+  });
+
+  it("답 지우기가 실패하면 지우기였다고 알린다", async () => {
+    const check = { answer: "seen", recorder: "엄마", updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...data, items: [item("A", { check })] }));
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(screen.getByRole("button", { name: "답 지우기" }));
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
+      "「답 지우기」 저장하지 못했어요.",
+    );
   });
 
   it("응답만 끊긴 메모는 서버처럼 다듬어 비교한다", async () => {
