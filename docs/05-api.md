@@ -59,15 +59,16 @@
 | 메서드 | 경로 | 내용 |
 |---|---|---|
 | GET | `/milestones` | `{ageMonths\|null, noteDate\|null, items:[{id, domain, ageMonth, text, source:{name,url\|null}, check:{answer,recorder,updatedAt}\|null, candidates:[날짜]}]}`. `ageMonths` 는 가장 최근 `note_day.age_months`, `noteDate` 는 그 날짜. `candidates` 는 알림장 관찰 날짜(최근 3개, `confidence='HIGH'`·`subject_near=1`, `note_day` 에 있는 날짜만) |
-| PUT | `/milestones/:id` | `{answer:"seen"\|"not_yet"\|"unsure"\|null, recorder, device?, pressedAt?}` → `{check}`(저장돼 있는 값). `null` 은 지움. 없는 번호 `404`, 잘못된 값 `422` |
+| PUT | `/milestones/:id` | `{answer:"seen"\|"not_yet"\|"unsure"\|null, recorder, device?, pressedAt?}` → `{check}`(저장돼 있는 값). `null` 은 지움. 없는 번호 `404`, 잘못된 값 `422`, 본문이 JSON 이 아니면 `400` |
 | GET | `/home/today` | `{milestone, answeredToday, onThisDay:{date,label,firstLine}\|null}` |
-| PUT | `/notes/:date/reaction` | `{recorder, note?, device?, pressedAt?}` → 저장돼 있는 반응(늦게 온 앞 누름인데 그사이 지워졌으면 `null`). `note` 를 생략하면 저장된 메모를 그대로 두고 `null` 은 지운다. 탭은 빈칸 하나로 바꾸고, 줄바꿈을 뺀 제어 문자와 폭 없는 공백(U+200B·U+FEFF)을 지운 뒤 앞뒤 공백을 자르고 센다. 보이는 글자가 없으면(U+3164·U+2800·U+00AD·U+2060·U+200D·U+180E 만 있는 것 포함) `null`(글 안의 이모지를 잇는 U+200D 는 남긴다), 200자 넘으면 `422`, 없는 날 `404` |
-| DELETE | `/notes/:date/reaction?recorder=&device=&pressedAt=` | `204`. 늦게 온 앞 취소라 반응이 남아 있으면 `200` 과 그 반응. `device`·`pressedAt` 은 선택 |
+| PUT | `/notes/:date/reaction` | `{recorder, note?, seen?, device?, pressedAt?}` → 저장돼 있는 반응(늦게 온 앞 누름인데 그사이 지워졌으면 `null`). `note` 를 생략하면 저장된 메모를 그대로 두고 `null` 은 지운다. 탭은 빈칸 하나로 바꾸고, 줄바꿈을 뺀 제어 문자와 폭 없는 공백(U+200B·U+FEFF)을 지운 뒤 앞뒤 공백을 자르고 센다. 보이는 글자가 없으면(U+3164·U+2800·U+00AD·U+2060·U+200D·U+180E 만 있는 것 포함) `null`(글 안의 이모지를 잇는 U+200D 는 남긴다), 200자 넘으면 `422`, 없는 날 `404`. 날짜 형식이 아니거나 본문이 JSON 이 아니면 `400` |
+| DELETE | `/notes/:date/reaction?recorder=&device=&pressedAt=&seen=` | `204`. 늦게 온 앞 취소이거나 못 본 메모가 있어 반응이 남아 있으면 `200` 과 그 반응. `device`·`pressedAt`·`seen` 은 선택. 날짜 형식이 틀리면 `400`, 잘못된 값 `422` |
 
 - `GET /notes/:date` 에 `milestones:[{id,text,ageMonth}]`(그 날 후보, 최대 5)와 `reactions:[{recorder,note,updatedAt}]` 가 더해진다. 화면 스키마는 없으면 빈 배열로 읽는다.
 - **오늘 하나**: 한국 날짜 기준. ① 지금 목록(월령 이하에서 가장 큰 목록 월령)의 답 없는 항목 ② 다음 목록의 답 없는 항목 ③ 두 목록의 「잘 모르겠어요」 가운데 비어 있지 않은 첫 묶음에서 날짜로 정한 번호 하나(같은 날 고정). 항목이 하나뿐인 월령은 목록으로 세지 않는다. 오늘 답한 것이 있으면 `answeredToday=true`, `milestone=null`. 월령을 모르면 `null`. 알림장 적재로 마지막 알림장의 월령이 경계를 넘거나, 가족이 전에 한 답을 지우거나 새로 답해 후보 수가 달라지면 같은 날에도 「오늘 하나」가 바뀔 수 있다.
 - **작년 오늘**: 1·2·3년 전 같은 날, 없으면 6개월 전 가운데 알림장이 있는 첫 날짜. 그 달에 없는 날(2월 29일·31일)은 건너뛴다.
-- **저장 순서**: `device`(이 기기에 저장한 임의 값, 영문·숫자·`-` 8~40자)와 `pressedAt`(누른 때, 같은 기기 안에서 늘 커지는 ms 정수)는 선택이다. 둘 다 있으면 (대상, 기기)의 가장 최근 누름을 `family_press` 에 적고 답 쓰기와 D1 batch 하나로 처리한다. 같거나 더 새 누름이 이미 있으면 쓰지 않고 `200` 으로 지금 값을 돌려준다. 적힌 누름이 1분 넘게 앞서 있으면 시계를 되돌린 것으로 보고 쓴다. 다른 기기끼리는 시각을 견주지 않는다. 둘 중 하나라도 없으면 그대로 쓰고, 모양이 틀리면 `422`.
+- **저장 순서**: `device`(이 기기에 저장한 임의 값, 영문·숫자·`-` 8~40자)와 `pressedAt`(누른 때, 같은 기기 안에서 늘 커지는 ms 정수)는 선택이다. 둘 다 있으면 (대상, 기기)의 가장 최근 누름을 `family_press` 에 적고 답 쓰기와 D1 batch 하나로 처리한다. 같거나 더 새 누름이 이미 있으면 쓰지 않고 `200` 으로 지금 값을 돌려준다. 화면의 `pressedAt` 은 기기 표시와 같은 곳(localStorage)에 두고 늘 커지게 해 시계를 되돌려도 줄지 않으므로, 적힌 누름보다 늦게 온 앞 저장은 얼마나 늦었든 버린다. 다른 기기끼리는 시각을 견주지 않는다. 둘 중 하나라도 없으면 그대로 쓰고, 모양이 틀리면 `422`.
+- **못 본 메모 지키기**: `seen` 은 화면이 본 반응의 `updatedAt`(본 반응이 없으면 빈 글, 40자 이하, 넘으면 `422`)이다. 화면은 메모를 보내는 PUT 과 DELETE 에만 싣는다. `seen` 이 왔고, 저장된 행에 메모가 있고, 그 `updated_at` 이 `seen` 과 다르면 쓰지 않고 `200` 으로 지금 반응을 준다(쓰기 문장 하나의 조건이라 batch 안에서 함께 판정한다). `seen` 이 없으면 따지지 않는다(옛 화면). 메모 글은 주소에 넣지 않는다.
 - 화면은 저장이 끝날 때마다 `/milestones` 와 `/home/today` 를 다시 읽는다(저장 전에 시작한 조회는 끊는다).
 - 출처 주소는 `shared/milestone-source.ts` 가 목록 월령으로 정한다.
 
