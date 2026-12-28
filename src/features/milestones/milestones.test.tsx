@@ -1620,7 +1620,8 @@ describe("심사 지적", () => {
     expect(screen.getByText("저장하고 있어요")).toBeInTheDocument();
     stubFetch(() => json({ ...today, milestone: null, answeredToday: true }));
     writes[0]?.respond(saved("seen"));
-    await screen.findByRole("link", { name: "답 고치기" });
+    // 「답 고치기」는 저장 중에도 보인다: 저장이 끝난 글을 기다린다.
+    await screen.findByText("「집에서 봤어요」로 적었어요");
     await act(() => Promise.resolve());
     act(() => {
       screen.getByRole("link", { name: "답 고치기" }).focus();
