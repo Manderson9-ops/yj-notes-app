@@ -2,7 +2,7 @@
 // T-U1 화면: 저장 실패 되돌리기, 연타 순서, 기록자 없음, 후보 없음, 옛 서버 응답. 합성 자료만.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
@@ -74,6 +74,14 @@ function mount(el: React.ReactElement) {
 const card = (id: string) => screen.getByRole("article", { name: `합성 이정표 ${id}` });
 const radio = (id: string, name: string) => within(card(id)).getByRole("radio", { name });
 
+/** 두 번 두드림으로 보지 않게 1초 넘게 지난 것으로 한다. */
+let skipped = 0;
+const realNow = performance.now.bind(performance);
+const later1s = () => {
+  skipped += 1_001;
+  vi.spyOn(performance, "now").mockImplementation(() => realNow() + skipped);
+};
+
 beforeEach(() => {
   // jsdom 에는 없다.
   Element.prototype.scrollIntoView = vi.fn();
@@ -100,6 +108,7 @@ describe("이정표 답 저장", () => {
     expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
       "저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
     );
+    later1s();
     expect(radio("A", "집에서 봤어요")).not.toBeChecked();
   });
 
@@ -144,6 +153,7 @@ describe("이정표 답 저장", () => {
     await userEvent.click(radio("A", "아직 못 봤어요"));
     writes[1]?.respond(json({}, 500));
     expect(await within(card("A")).findByRole("alert")).toHaveTextContent("「아직 못 봤어요」");
+    later1s();
     const check = { answer: "seen", recorder: "엄마", updatedAt: "2020-03-02T00:00:00.000Z" };
     stubFetch(() => json({ ...data, items: [item("A", { check }), item("B")] }));
     writes[0]?.respond(saved("seen"));
@@ -196,6 +206,7 @@ describe("이정표 답 저장", () => {
     });
     writes[0]?.respond(json({}, 500));
     expect(await screen.findByRole("alert")).toHaveTextContent("저장하지 못했어요.");
+    later1s();
     expect(screen.queryByText("오늘은 답했어요")).toBeNull();
   });
 });
@@ -486,6 +497,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     await sent(1);
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     first.unmount();
     on(qc, hearted);
     await userEvent.click(heart());
@@ -541,6 +553,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     await sent(n + 1);
     writes.at(-1)?.respond(json({}, 500));
     await within(card("A")).findByRole("alert");
+    later1s();
     view.unmount();
   };
 
@@ -562,6 +575,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     await sent(1);
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     first.unmount();
     const home = on(qc, <TodayCards />);
     await userEvent.click(await screen.findByRole("button", { name: "닫기" }));
@@ -591,6 +605,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     await sent(1);
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     await userEvent.click(screen.getByRole("radio", { name: "할머니" }));
     expect(await screen.findByText(UNSAVED, { exact: false })).toHaveTextContent("(엄마)");
     expect(screen.queryByRole("link", { name: "그 날 보기" })).toBeNull();
@@ -605,6 +620,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
       "「아직 못 봤어요」 저장하지 못했어요.",
     );
+    later1s();
   });
 
   it("답이 오지 않는 저장은 끊고 실패로 알린다", async () => {
@@ -628,6 +644,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     expect(await screen.findByText("저장하고 있어요")).toBeInTheDocument();
     stop.abort();
     expect(await within(card("A")).findByRole("alert")).toHaveTextContent("연결을 확인해 주세요");
+    later1s();
     timeout.mockRestore();
   });
 
@@ -687,6 +704,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     await sent(1);
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     first.unmount();
     const mine = { recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" };
     on(qc, <NoteFamily day={{ ...day, reactions: [{ ...mine, recorder: "엄마" }] }} />);
@@ -753,6 +771,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
       "「답 지우기」 저장하지 못했어요.",
     );
+    later1s();
   });
 
   it("응답만 끊긴 메모는 서버처럼 다듬어 비교한다", async () => {
@@ -799,6 +818,7 @@ describe("화면을 떠난 뒤의 저장", () => {
     await sent(1);
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     first.unmount();
     on(qc, <TodayCards />);
     expect(await screen.findByText(UNSAVED, { exact: false })).toHaveTextContent("(할머니)");
@@ -952,6 +972,7 @@ describe("저장 응답이 깨진 때", () => {
     expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
       "저장하지 못했어요. 연결을 확인해 주세요",
     );
+    later1s();
   });
 });
 
@@ -997,6 +1018,7 @@ describe("먼저 열어 둔 알림장 상세", () => {
     });
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     await userEvent.click(heart);
     await waitFor(() => {
       expect(writes).toHaveLength(2);
@@ -1114,6 +1136,7 @@ describe("못 본 메모 지키기(화면)", () => {
     current = { ...base, reactions: [theirs] };
     writes[0]?.respond(json(theirs));
     expect(await screen.findByRole("alert")).toHaveTextContent("지우지 않았어요");
+    later1s();
     expect(await memo()).toHaveValue("다른 기기 메모");
     expect(heart()).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText("저장하지 못한 답이 있어요", { exact: false })).toBeNull();
@@ -1132,6 +1155,7 @@ describe("못 본 메모 지키기(화면)", () => {
     current = { ...base, reactions: [theirs] };
     writes[0]?.respond(json(theirs));
     expect(await screen.findByRole("alert")).toHaveTextContent("그대로 두었어요");
+    later1s();
     expect(await memo()).toHaveValue("내 메모");
     await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
     await sent(2);
@@ -1165,6 +1189,7 @@ describe("못 본 메모 지키기(화면)", () => {
     current = { ...base, reactions: [theirs] };
     writes[0]?.respond(json(theirs));
     expect(await screen.findByRole("alert")).toHaveTextContent("지우지 않았어요");
+    later1s();
     current = { ...base, reactions: next };
     window.dispatchEvent(new Event("focus"));
     await waitFor(() => {
@@ -1457,6 +1482,7 @@ describe("심사 지적", () => {
         current = { ...base, reactions: [theirs] };
         writes[0]?.respond(json(theirs));
         await screen.findByRole("alert");
+        later1s();
         // 취소하다 거절된 뒤의 「메모 남기기」는 새 글을 써야 켜진다.
         if (cancel && second === "메모 남기기") await userEvent.type(box, " 덧붙임");
         await userEvent.click(screen.getByRole("button", { name: second }));
@@ -1485,6 +1511,7 @@ describe("심사 지적", () => {
     current = { ...base, reactions: [theirs] };
     writes[0]?.respond(json(theirs));
     await screen.findByRole("alert");
+    later1s();
     await userEvent.clear(box);
     await userEvent.click(heart());
     await sent(2);
@@ -1502,6 +1529,7 @@ describe("심사 지적", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "이 화면에 없던 메모가 있어 지우지 않았어요. 지우려면 한 번 더 눌러 주세요.",
     );
+    later1s();
   });
 
   it("쓰던 글이 저장된 메모와 다르면 바뀐다고(비었으면 지워진다고) 알린다", async () => {
@@ -1559,6 +1587,7 @@ describe("심사 지적", () => {
     await sent(1);
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     return qc;
   };
   const answered = {
@@ -1584,9 +1613,12 @@ describe("심사 지적", () => {
   it("로그아웃했으면 10초 뒤에 읽지 않는다", async () => {
     const qc = await failAnswer();
     handleLogout(qc);
-    const calls = vi.mocked(fetch).mock.calls.length;
+    // 다른 조회는 세지 않고 늦은 재확인(이정표 목록 읽기)만 본다.
+    const rechecks = () =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/milestones").length;
+    const before = rechecks();
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(vi.mocked(fetch).mock.calls).toHaveLength(calls);
+    expect(rechecks()).toBe(before);
     vi.useRealTimers();
   });
 
@@ -1599,6 +1631,7 @@ describe("심사 지적", () => {
     await sent(1);
     writes[0]?.respond(json({}, 500));
     await screen.findByRole("alert");
+    later1s();
     current = { ...base, reactions: [{ ...theirs, note: "내 메모", updatedAt: at }] };
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     await waitFor(() => {
@@ -1653,5 +1686,162 @@ describe("심사 지적", () => {
     await userEvent.click(screen.getByRole("button", { name: "이동" }));
     await screen.findByText("합성 이정표 A");
     expect(scroll).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+  });
+});
+
+describe("재판정 지적", () => {
+  const at = "2020-03-02T00:00:00.000Z";
+  const base = noteDaySchema.parse({
+    date: "2020-03-02",
+    class: "합성반",
+    ageMonths: 1,
+    items: [],
+    prev: null,
+    next: null,
+  });
+  const memo = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "짧은 메모" });
+  const heart = () => screen.getByRole("button", { name: "마음 남기기" });
+  const who = (name: string) => screen.getByRole("radio", { name });
+  const sent = async (n: number) => {
+    await waitFor(() => {
+      expect(writes).toHaveLength(n);
+    });
+  };
+  const settled = async () => {
+    await waitFor(() => {
+      expect(screen.queryByText("저장하고 있어요")).toBeNull();
+    });
+  };
+  let current: typeof base = base;
+  const open = (reactions: typeof base.reactions = []) => {
+    current = { ...base, reactions };
+    stubFetch(() => json(current));
+    function Page() {
+      const q = useQuery({
+        queryKey: ["notes", "day", base.date],
+        queryFn: () => Promise.resolve(current),
+      });
+      return q.data ? <NoteFamily day={q.data} /> : null;
+    }
+    mount(<Page />);
+  };
+  const mine = { recorder: "엄마" as const, note: "내 메모", updatedAt: at };
+
+  it("하트의 두 번째 두드림은 응답이 먼저 와도 받지 않고, 1초 뒤에는 받는다", async () => {
+    open();
+    await screen.findByRole("textbox", { name: "짧은 메모" });
+    await userEvent.type(memo(), "내 메모");
+    await userEvent.click(heart());
+    await sent(1);
+    current = { ...base, reactions: [mine] };
+    writes[0]?.respond(json(mine));
+    await settled();
+    expect(heart()).toBeEnabled();
+    await userEvent.click(heart());
+    expect(writes).toHaveLength(1);
+    later1s();
+    await userEvent.click(heart());
+    await sent(2);
+  });
+
+  it("늦게 온 거절 알림도 보인 때부터 1초 동안 누름을 받지 않는다", async () => {
+    open();
+    await screen.findByRole("textbox", { name: "짧은 메모" });
+    await userEvent.type(memo(), "내 메모");
+    await userEvent.click(heart());
+    await sent(1);
+    later1s();
+    later1s();
+    const theirs = { ...mine, note: "다른 메모" };
+    current = { ...base, reactions: [theirs] };
+    writes[0]?.respond(json(theirs));
+    await screen.findByRole("alert");
+    await userEvent.click(heart());
+    await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+    expect(writes).toHaveLength(1);
+  });
+
+  it.each(["내 메모", "다른 기기 메모"])(
+    "취소로 지운 「%s」는 칸에 남아 다시 남길 수 있다",
+    async (note) => {
+      open([{ ...mine, note }]);
+      await screen.findByRole("textbox", { name: "짧은 메모" });
+      await userEvent.click(heart());
+      await sent(1);
+      current = base;
+      writes[0]?.respond(new Response(null, { status: 204 }));
+      await settled();
+      await waitFor(() => {
+        expect(screen.getByText("아직 남긴 사람이 없어요.")).toBeInTheDocument();
+      });
+      expect(memo()).toHaveValue(note);
+      await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+      await sent(2);
+      expect(writes[1]?.body.note).toBe(note);
+    },
+  );
+
+  it("쓰던 글은 빈 사람의 칸으로 옮기고, 메모가 있는 사람에게는 옮기지 않는다", async () => {
+    open([{ recorder: "할머니", note: "할머니 메모", updatedAt: at }]);
+    await screen.findByRole("textbox", { name: "짧은 메모" });
+    await userEvent.type(memo(), "쓰던 글");
+    await userEvent.click(who("할머니"));
+    expect(memo()).toHaveValue("할머니 메모");
+    await userEvent.click(who("엄마"));
+    expect(memo()).toHaveValue("쓰던 글");
+    await userEvent.click(who("아빠"));
+    expect(memo()).toHaveValue("쓰던 글");
+    await userEvent.click(who("엄마"));
+    expect(memo()).toHaveValue("쓰던 글");
+  });
+
+  it("이미 고른 답을 다시 누르면 보내지 않고, 실패한 뒤에는 다시 보낸다", async () => {
+    const check = { answer: "seen", recorder: "아빠", updatedAt: at };
+    stubFetch(() => json({ ...data, items: [item("A", { check })] }));
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    expect(writes).toHaveLength(0);
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await within(card("A")).findByRole("alert");
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    await sent(2);
+  });
+
+  it("「답 지우기」를 누르면 초점이 그 항목 카드로 간다", async () => {
+    const check = { answer: "seen", recorder: "아빠", updatedAt: at };
+    stubFetch(() => json({ ...data, items: [item("A", { check })] }));
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    screen.getByRole("button", { name: "답 지우기" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await sent(1);
+    expect(card("A")).toHaveFocus();
+  });
+
+  it("홈을 다시 읽으면 늦게 들어간 답의 실패 알림을 거둔다", async () => {
+    const today = { milestone: item("A"), answeredToday: false, onThisDay: null };
+    stubFetch((url) => json(url.includes("/home/today") ? today : data));
+    mount(<TodayCards />);
+    await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    const check = { answer: "seen", recorder: "엄마", updatedAt: at };
+    stubFetch((url) =>
+      json(
+        url.includes("/home/today")
+          ? { ...today, milestone: null, answeredToday: true }
+          : { ...data, items: [item("A", { check })] },
+      ),
+    );
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => {
+      expect(screen.queryByText("저장하지 못한 답이 있어요", { exact: false })).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 });

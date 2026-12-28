@@ -200,6 +200,7 @@ test("알림장 후보 칩은 그 이정표로 가고, 반응은 남기고 취�
   await expect(page.getByRole("listitem").filter({ hasText: "합성 메모" })).toContainText("엄마");
   await page.reload();
   await expect(heart).toHaveAttribute("aria-pressed", "true");
+  await rest(page);
   await heart.click();
   await expect(heart).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
@@ -274,6 +275,8 @@ test("홈 답을 두 번 두드려도 두 번째 누름이 다른 화면으로 �
 });
 
 const scrollY = (page: Page) => page.evaluate<number>("window.scrollY");
+/** 두 번 두드림으로 보지 않을 만큼 기다린다. */
+const rest = (page: Page) => page.waitForTimeout(1_100);
 const toBottom = (page: Page) =>
   page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)");
 
@@ -345,6 +348,7 @@ test("마음을 취소해도 쓰던 메모는 남는다", async ({ page }) => {
   await expect(page.getByRole("listitem").filter({ hasText: "엄마" })).toBeVisible();
   const memo = page.getByRole("textbox", { name: "짧은 메모" });
   await memo.fill("합성 메모");
+  await rest(page);
   await heart.click();
   await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
   await expect(memo).toHaveValue("합성 메모");
@@ -556,6 +560,7 @@ test("못 본 메모가 있으면 취소하지 않고 알리며, 한 번 더 누
   await heart.click();
   await expect(page.getByRole("alert")).toContainText("지우지 않았어요");
   await expect(page.getByRole("textbox", { name: "짧은 메모" })).toHaveValue("합성 다른 기기 메모");
+  await rest(page);
   await heart.click();
   await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
   await other.close();
@@ -602,6 +607,7 @@ for (const first of ["메모 남기기", "마음 남기기", "취소"]) {
       await expect(page.getByRole("alert")).toContainText("이 화면에 없던 메모가 있어");
       await expect(mine).toContainText("합성 다른 기기 메모");
       if (cancel && second === "메모 남기기") await memo.fill("합성 내 메모");
+      await rest(page);
       await page.getByRole("button", { name: second }).click();
       if (cancel && second === "마음 남기기")
         await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
@@ -640,6 +646,88 @@ test("「답 지우기」를 빠르게 두 번 눌러도 아래 링크가 눌리
   await expect(page).toHaveURL(/\/milestones$/);
   // 1초 뒤에는 잡아 둔 높이를 푼다.
   await expect(last).not.toHaveAttribute("style", /min-height/);
+});
+
+// 같은 자리를 빠르게 두 번 두드린다: 응답(왕복 rtt)이 두 번째 누름(gap)보다 먼저 온다.
+for (const rtt of [60, 150]) {
+  for (const gap of [200, 300]) {
+    for (const what of ["내 메모", "남기기 거절", "취소 거절"] as const) {
+      test(`하트 두 번 두드림(왕복 ${String(rtt)}ms, 간격 ${String(gap)}ms): ${what}`, async ({
+        page,
+        browser,
+      }) => {
+        await prefs(page);
+        await login(page);
+        await page.goto("/notes/2020-03-05");
+        const heart = page.getByRole("button", { name: "마음 남기기" });
+        const memo = page.getByRole("textbox", { name: "짧은 메모" });
+        const saved = async () => {
+          const res = await page.request.get("/api/notes/2020-03-05");
+          return ((await res.json()) as { reactions: { note: string | null }[] }).reactions.map(
+            (r) => r.note,
+          );
+        };
+        await expect(memo).toBeVisible();
+        if (what === "취소 거절") {
+          await heart.click();
+          await expect(page.getByRole("listitem").filter({ hasText: "엄마" })).toBeVisible();
+          await rest(page);
+        }
+        let holding = what !== "내 메모";
+        if (holding) {
+          // 이 화면이 다시 읽지 않은 사이에 다른 기기가 메모를 남긴다.
+          await page.route("**/api/notes/2020-03-05", (route) =>
+            holding ? undefined : route.continue(),
+          );
+          const other = await browser.newContext();
+          await other.addCookies(await page.context().cookies());
+          const there = await other.newPage();
+          await there.goto("/notes/2020-03-05");
+          await there.getByRole("radio", { name: "엄마" }).click();
+          await there.getByRole("textbox", { name: "짧은 메모" }).fill("합성 다른 기기 메모");
+          await there.getByRole("button", { name: "메모 남기기" }).click();
+          await expect(
+            there.getByRole("listitem").filter({ hasText: "합성 다른 기기" }),
+          ).toBeVisible();
+          await other.close();
+        }
+        await page.route("**/api/notes/2020-03-05/reaction**", async (route) => {
+          await new Promise((r) => setTimeout(r, rtt));
+          await route.continue();
+        });
+        if (what !== "취소 거절") await memo.fill("합성 내 메모");
+        await heart.scrollIntoViewIfNeeded();
+        const box = await heart.boundingBox();
+        const x = (box?.x ?? 0) + (box?.width ?? 0) / 2;
+        const y = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+        await page.touchscreen.tap(x, y);
+        holding = false;
+        await page.waitForTimeout(gap);
+        await page.touchscreen.tap(x, y);
+        await page.waitForTimeout(rtt + 500);
+        expect(await saved()).toEqual([
+          what === "내 메모" ? "합성 내 메모" : "합성 다른 기기 메모",
+        ]);
+      });
+    }
+  }
+}
+
+test("물어보기에서 보낸 뒤 뒤로 가면 보낸 초안이 다시 채워지지 않는다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones");
+  await page.getByRole("link", { name: "물어보기" }).first().click();
+  const body = page.getByRole("textbox").first();
+  await expect(body).toHaveValue(/항목은/);
+  await page.getByRole("button", { name: "보내기", exact: true }).click();
+  await expect(page).toHaveURL(/\/ask\/\d+$/);
+  // 상세 화면이 그려진 뒤에 돌아간다(받아 오는 동안에는 앞 화면이 그대로 있다).
+  await expect(page.getByRole("heading", { name: "최근 질문" })).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "최근 질문" })).toBeVisible();
+  await expect(page).toHaveURL(/\/ask$/);
+  await expect(body).toHaveValue("");
 });
 
 test("어두운 화면에서 인쇄해도 종이 바탕이 희다", async ({ page }) => {

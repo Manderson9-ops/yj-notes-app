@@ -69,6 +69,8 @@ export default function AskPage() {
       {
         onSuccess: (res) => {
           setDefaultRecorder(recorder);
+          // 뒤로 가기로 돌아와도 보낸 초안이 다시 채워지지 않게 이동 기록의 값을 비운다.
+          if (draftOf(location.state) !== "") void navigate(".", { replace: true, state: null });
           void navigate(`/ask/${String(res.id)}`);
         },
       },

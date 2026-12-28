@@ -70,6 +70,14 @@ export default function MilestonesPage() {
       pickRef.current?.querySelector("button")?.focus();
       return;
     }
+    // 이미 고른 답을 다시 누르면 보내지 않는다(답한 사람·날짜가 까닭 없이 바뀌지 않게). 실패한 뒤에는 다시 보낸다.
+    const entry = state[id];
+    const shown = entry?.draft
+      ? entry.draft.answer
+      : data?.items.find((i) => i.id === id)?.check?.answer;
+    if (value !== null && value === shown && entry?.error === undefined) return;
+    // 「답 지우기」 단추는 사라지므로 초점을 그 항목 카드에 둔다(문서 처음으로 가지 않게).
+    if (value === null) document.getElementById(id)?.focus({ preventScroll: true });
     save(id, value, recorder);
   };
 

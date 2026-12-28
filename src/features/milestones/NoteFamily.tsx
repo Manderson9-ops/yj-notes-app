@@ -1,5 +1,5 @@
 // 알림장 상세 아래: 이 날 글에서 고른 이정표 후보와 가족 반응(앱 안에만 남는다).
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Recorder } from "../../../shared/recorders";
@@ -33,6 +33,9 @@ function clip(el: HTMLTextAreaElement) {
 }
 
 type Drafts = Partial<Record<Recorder, string>>;
+
+/** 두 번 두드림의 뒤 누름을 받지 않는 시간 */
+const DEAF_MS = 1_000;
 
 /**
  * 기록자별로 쓰던 메모. 화면을 옮겨도 남게 조회 캐시(메모리)에 두고 로그아웃·401 에서 함께 지워진다.
@@ -101,10 +104,37 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
     return value;
   };
   // 늦게 들어간 저장 등으로 저장된 글과 같아진 초안은 놓는다(그 뒤의 메모를 가리지 않게).
+  // 취소로 지워 칸에 남긴 글은 화면의 반응이 아직 안 바뀐 사이에 놓지 않는다.
+  const restored = useRef<string>(undefined);
   const stale = recorder !== null && sent === undefined && !!mine?.note && typed === mine.note;
   useEffect(() => {
-    if (stale) setTexts((t) => ({ ...t, [recorder]: undefined }));
+    if (stale && typed !== restored.current) setTexts((t) => ({ ...t, [recorder]: undefined }));
   });
+  // 두 번 두드림이 방금 남긴 것을 취소하거나 알림을 읽기 전에 덮지 않게, 누른 뒤와 응답이 보인 뒤 잠깐은 받지 않는다.
+  // 단추를 끄지는 않는다(화면 낭독기·키보드의 초점이 남게).
+  const deaf = useRef<{ key: string | undefined; until: number }>({ key: undefined, until: 0 });
+  const waiting = useRef<string>(undefined);
+  const hold = () => {
+    deaf.current = { key, until: performance.now() + DEAF_MS };
+  };
+  const tooSoon = () => deaf.current.key === key && performance.now() < deaf.current.until;
+  useLayoutEffect(() => {
+    if (pending) waiting.current = key;
+    else if (waiting.current !== undefined && waiting.current === key) {
+      waiting.current = undefined;
+      hold();
+    }
+  });
+  const pick = (next: Recorder) => {
+    // 쓰던 글은 새 사람의 칸과 저장된 메모가 비어 있으면 그 사람에게 옮긴다.
+    if (recorder && next !== recorder && !pending && typed?.trim()) {
+      const theirs = state[reactionKey(date, next)]?.reaction;
+      const empty =
+        !texts[next] && !theirs?.note && !reactions.find((r) => r.recorder === next)?.note;
+      if (empty) setTexts((t) => ({ ...t, [recorder]: undefined, [next]: typed }));
+    }
+    choose(next);
+  };
   const change = (on: boolean, note: string | null | undefined) => {
     // 같은 사람의 연타는 한 번만 보낸다(다른 사람의 누름은 막지 않는다).
     if (!recorder || pending) return;
@@ -112,6 +142,14 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
     // 메모를 보내지 않는 누름(빈 칸의 하트)은 잡아 둔 빈 글을 놓아 서버 값을 따르게 한다.
     if (touched) setTexts((t) => ({ ...t, [recorder]: note === undefined ? undefined : text }));
     save(recorder, on, note, mine?.updatedAt ?? "", () => {
+      // 취소로 지워진 글은 칸에 남겨 다시 남길 수 있게 한다.
+      if (!on) {
+        if (note) {
+          restored.current = note;
+          setTexts((t) => (t[recorder] === undefined ? { ...t, [recorder]: note } : t));
+        }
+        return;
+      }
       // 저장하는 동안 더 쓴 메모는 남긴다.
       if (note === undefined) return;
       setTexts((t) => (t[recorder]?.trim() === (note ?? "") ? { ...t, [recorder]: undefined } : t));
@@ -126,7 +164,7 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
       <p className="meta">
         {COPY.inApp1} {COPY.inApp2}
       </p>
-      <RecorderChips value={recorder} onChange={choose} fb="note.react.who" />
+      <RecorderChips value={recorder} onChange={pick} fb="note.react.who" />
       {recorder === null && <p className="meta">{COPY.pickReactor}</p>}
       <div className="row-center">
         <button
@@ -136,6 +174,8 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           disabled={recorder === null}
           data-fb="note.react.heart"
           onClick={() => {
+            if (tooSoon()) return;
+            hold();
             // 남기려다 거절된 알림이 보이는 동안의 누름은 취소가 아니라 바꾸기다.
             if (kept?.on) {
               change(true, text.trim() || (kept.erase ? null : undefined));
@@ -150,7 +190,11 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           <span>{COPY.heart}</span>
         </button>
       </div>
-      {mine?.note && <p className="meta">{COPY.cancelDrops}</p>}
+      {mine?.note && (
+        <p className="meta">
+          {COPY.cancelDrops} {COPY.cancelKeeps}
+        </p>
+      )}
       <textarea
         className="field ms-memo"
         aria-label={COPY.memoLabel}
@@ -180,6 +224,8 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           disabled={recorder === null || pending || text.trim() === (mine?.note ?? "")}
           data-fb="note.react.save"
           onClick={() => {
+            // 거절 알림이 막 나온 때의 두 번째 누름은 읽기 전에 덮지 않게 받지 않는다.
+            if (kept && tooSoon()) return;
             change(true, text.trim() || null);
           }}
         >

@@ -56,11 +56,7 @@ export function useMilestones() {
     queryKey: milestonesKey,
     queryFn: async () => {
       const list = await api("GET", "/milestones", { schema: milestonesSchema });
-      // 못 저장한 답이 서버에 이미 있으면 알림을 거둔다. 번호가 없을 때는 둔다(밤 적재 중에는 목록이 잠깐 빈다).
-      dropFailed(qc, (id, { failed }) => {
-        const item = list.items.find((i) => i.id === id);
-        return failed !== undefined && !!item && (item.check?.answer ?? null) === failed;
-      });
+      dropLanded(qc, list);
       return list;
     },
     refetchOnWindowFocus: "always",
@@ -69,9 +65,19 @@ export function useMilestones() {
 }
 
 export function useHomeToday() {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: homeTodayKey,
-    queryFn: () => api("GET", "/home/today", { schema: homeTodaySchema }),
+    queryFn: async () => {
+      const today = await api("GET", "/home/today", { schema: homeTodaySchema });
+      // 못 저장했다고 남은 답이 있으면 이정표 값과 맞춰 본다(「오늘은 답했어요」와 함께 남지 않게).
+      const state = qc.getQueryData<SaveState>(saveKey) ?? {};
+      if (Object.values(state).some((s) => s?.failed !== undefined && s.error !== undefined)) {
+        const list = await readChecks().catch(() => null);
+        if (list) dropLanded(qc, list);
+      }
+      return today;
+    },
     refetchOnWindowFocus: "always",
     refetchInterval: reloadPoll,
   });
@@ -136,6 +142,14 @@ function dropFailed(qc: QueryClient, done: (key: string, entry: Saving) => boole
         Object.entries(old).filter(([k, s]) => !(s?.error !== undefined && done(k, s))),
       ),
   );
+}
+
+/** 못 저장한 답이 서버에 이미 있으면 알림을 거둔다. 번호가 없을 때는 둔다(밤 적재 중에는 목록이 잠깐 빈다). */
+function dropLanded(qc: QueryClient, list: Milestones) {
+  dropFailed(qc, (id, { failed }) => {
+    const item = list.items.find((i) => i.id === id);
+    return failed !== undefined && !!item && (item.check?.answer ?? null) === failed;
+  });
 }
 
 /** 저장 실패 알림을 닫는다 */
@@ -378,7 +392,9 @@ export function useReactionSaver(date: string) {
     };
     const landed = async () => {
       const found = (await readDay()).reactions.find((r) => r.recorder === recorder);
-      return sameReaction(found, on, note);
+      const ok = sameReaction(found, on, note);
+      if (ok) saved();
+      return ok;
     };
     const value = { reaction: { on, note } };
     enqueue(qc, reactionKey(date, recorder), value, sent, settle, refresh, landed);
