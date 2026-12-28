@@ -48,9 +48,16 @@ export default function TodayCards() {
                     type="button"
                     className="chip"
                     data-fb="home.today.answer"
-                    onClick={() => {
-                      if (recorder) save(item.id, a, recorder);
-                      else pickRef.current?.querySelector("button")?.focus();
+                    onClick={(e) => {
+                      if (!recorder) {
+                        pickRef.current?.querySelector("button")?.focus();
+                        return;
+                      }
+                      // 카드가 줄면 두 번째 누름이 아래 링크를 연다: 높이를 잡아 둔다.
+                      const card = e.currentTarget.closest("section");
+                      if (card)
+                        card.style.minHeight = `${String(card.getBoundingClientRect().height)}px`;
+                      save(item.id, a, recorder);
                     }}
                   >
                     {ANSWER_LABEL[a]}

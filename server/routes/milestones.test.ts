@@ -301,3 +301,121 @@ describe("알림장 후보와 가족 반응", () => {
     expect((await call("DELETE", "/api/notes/2030-03-01/reaction")).status).toBe(422);
   });
 });
+
+describe("같은 기기의 늦게 온 앞 누름", () => {
+  const AT = 1_900_000_000_000;
+  const press = (pressedAt: number, device = "device-mom-1") => ({ device, pressedAt });
+  const check = (answer: string | null, extra: object = {}, recorder = "엄마") =>
+    call("PUT", "/api/milestones/A", { answer, recorder, ...extra });
+  const stored = () => rows("SELECT answer, recorder FROM milestone_check");
+  const path = "/api/notes/2030-03-01/reaction";
+  const react = (extra: object) => call("PUT", path, { recorder: "엄마", ...extra });
+  const unreact = (p: { device: string; pressedAt: number }) =>
+    call(
+      "DELETE",
+      `${path}?recorder=${encodeURIComponent("엄마")}&device=${p.device}&pressedAt=${String(p.pressedAt)}`,
+    );
+  const notes = () => rows("SELECT note FROM note_reaction");
+
+  beforeEach(() => {
+    milestone("A", 24);
+    note("2030-03-01", 24);
+  });
+
+  it("늦게 온 앞 누름은 쓰지 않고 지금 값을 200 으로 돌려준다(같은 누름을 다시 보내도 같다)", async () => {
+    await check("not_yet", press(AT + 10));
+    const late = await check("seen", press(AT));
+    expect(late.status).toBe(200);
+    expect(await late.json()).toMatchObject({ check: { answer: "not_yet" } });
+    expect(await (await check("not_yet", press(AT + 10))).json()).toMatchObject({
+      check: { answer: "not_yet" },
+    });
+    expect(stored()).toEqual([{ answer: "not_yet", recorder: "엄마" }]);
+  });
+
+  it("지운 뒤 늦게 온 앞 답은 되살아나지 않는다", async () => {
+    await check(null, press(AT + 10));
+    expect(await (await check("seen", press(AT))).json()).toEqual({ check: null });
+    expect(stored()).toEqual([]);
+
+    expect((await unreact(press(AT + 10))).status).toBe(204);
+    const late = await react({ note: "앞 메모", ...press(AT) });
+    expect(late.status).toBe(200);
+    expect(await late.json()).toBeNull();
+    expect(notes()).toEqual([]);
+  });
+
+  it("다른 가족이 답한 뒤 늦게 온 앞 답은 덮지 않는다(같은 누름의 재전송도)", async () => {
+    await check("seen", press(AT));
+    await check("unsure", press(5, "device-dad-1"), "아빠");
+    await check("seen", press(AT));
+    await check("not_yet", press(AT - 1));
+    expect(stored()).toEqual([{ answer: "unsure", recorder: "아빠" }]);
+  });
+
+  it("반응의 늦게 온 앞 저장·취소는 버린다", async () => {
+    await react({ note: "새 메모", ...press(AT + 10) });
+    expect(await (await react({ note: "앞 메모", ...press(AT) })).json()).toMatchObject({
+      note: "새 메모",
+    });
+    const late = await unreact(press(AT));
+    expect(late.status).toBe(200);
+    expect(await late.json()).toMatchObject({ note: "새 메모" });
+    expect(notes()).toEqual([{ note: "새 메모" }]);
+  });
+
+  it("기기 시계를 1분 넘게 뒤로 돌려도 새 답은 남는다", async () => {
+    await check("seen", press(AT));
+    await check("unsure", press(AT - 60_000));
+    expect(stored()[0]?.answer).toBe("seen");
+    await check("not_yet", press(AT - 60_001));
+    expect(stored()[0]?.answer).toBe("not_yet");
+    await check("unsure", press(AT - 60_000));
+    expect(stored()[0]?.answer).toBe("unsure");
+  });
+
+  it("값이 없는 요청은 지금처럼 쓰고, 하루 지난 순서 기록은 쓸 때 지운다", async () => {
+    await check("seen", press(AT));
+    await check("not_yet");
+    expect(stored()[0]?.answer).toBe("not_yet");
+    expect(rows("SELECT target, device, pressed_at FROM family_press")).toEqual([
+      { target: "m:A", device: "device-mom-1", pressed_at: AT },
+    ]);
+    await at("2030-03-11T12:00:01");
+    await react({});
+    expect(rows("SELECT * FROM family_press")).toEqual([]);
+  });
+
+  it("모양이 다른 기기 표시·누른 때는 422", async () => {
+    for (const bad of [
+      { device: "short", pressedAt: AT },
+      { device: "x".repeat(41), pressedAt: AT },
+      { device: "bad device!", pressedAt: AT },
+      { device: "device-mom-1", pressedAt: -1 },
+      { device: "device-mom-1", pressedAt: 1.5 },
+      { device: "device-mom-1", pressedAt: "1" },
+    ]) {
+      expect((await check("seen", bad)).status).toBe(422);
+      expect((await react(bad)).status).toBe(422);
+    }
+    expect((await unreact({ device: "device-mom-1", pressedAt: -1 })).status).toBe(422);
+    expect(stored()).toEqual([]);
+    expect(notes()).toEqual([]);
+  });
+});
+
+describe("반응 메모 생략", () => {
+  it("note 를 생략하면 저장된 메모를 두고, null 이면 지운다(응답은 저장된 값)", async () => {
+    note("2030-03-01", 24);
+    const react = async (body: object) =>
+      (await call("PUT", "/api/notes/2030-03-01/reaction", { recorder: "엄마", ...body })).json<{
+        note: string | null;
+      }>();
+    expect((await react({})).note).toBeNull();
+    await react({ note: "남긴 메모" });
+    expect((await react({})).note).toBe("남긴 메모");
+    expect(rows("SELECT note FROM note_reaction")).toEqual([{ note: "남긴 메모" }]);
+    expect((await react({ note: null })).note).toBeNull();
+    expect(rows("SELECT note FROM note_reaction")).toEqual([{ note: null }]);
+  });
+});

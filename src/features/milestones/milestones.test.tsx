@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteDaySchema } from "../../lib/notesSchemas";
 import { createQueryClient, handleLogout, handleUnauthorized } from "../../lib/queryClient";
 import { milestonesKey } from "./api";
+import NoteDetailPage from "../../pages/NoteDetailPage";
 import MilestonesPage from "./MilestonesPage";
 import NoteFamily from "./NoteFamily";
 import SummaryPage from "./SummaryPage";
@@ -34,7 +35,13 @@ const json = (body: unknown, status = 200) =>
 
 interface Sent {
   url: string;
-  body: { answer?: string | null; recorder?: string; note?: string | null };
+  body: {
+    answer?: string | null;
+    recorder?: string;
+    note?: string | null;
+    device?: string;
+    pressedAt?: number;
+  };
   respond: (res: Response) => void;
 }
 let writes: Sent[];
@@ -76,6 +83,7 @@ beforeEach(() => {
   stubFetch(() => json(data));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -213,7 +221,8 @@ describe("알림장 상세 아래", () => {
     await waitFor(() => {
       expect(writes).toHaveLength(1);
     });
-    expect(writes[0]?.body).toEqual({ recorder: "엄마", note: null });
+    expect(writes[0]?.body).toMatchObject({ recorder: "엄마" });
+    expect(writes[0]?.body).not.toHaveProperty("note");
     expect(heart).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -823,6 +832,14 @@ describe("메모 글자 수와 닫히는 화면의 저장", () => {
     expect(memo().selectionStart).toBe(1);
   });
 
+  it("메모가 200자에 닿으면 칸 옆에 한 줄로 알린다", () => {
+    mount(<NoteFamily day={day} />);
+    fireEvent.change(memo(), { target: { value: "가".repeat(199) } });
+    expect(screen.queryByText("200자까지만 적혀요.")).toBeNull();
+    fireEvent.change(memo(), { target: { value: "가".repeat(230) } });
+    expect(screen.getByText("200자까지만 적혀요.")).toBeInTheDocument();
+  });
+
   it("조합 중에는 메모를 자르지 않고 조합이 끝나면 자른다", () => {
     mount(<NoteFamily day={day} />);
     const full = "가".repeat(200);
@@ -871,17 +888,68 @@ describe("메모 글자 수와 닫히는 화면의 저장", () => {
   };
   const answers = () => writes.map((w) => w.body.answer);
 
-  it("기다리던 마지막 값은 화면이 닫힐 때 바로 보내고, 차례가 끝나면 더 보내지 않는다", async () => {
+  const pause = () => new Promise((r) => setTimeout(r, 30));
+
+  it("기다리던 마지막 값은 화면이 닫힐 때 바로 보내고, 되살아난 화면은 다시 보내지 않는다", async () => {
     await queueTwo();
+    hide();
     hide();
     expect(answers()).toEqual(["seen", "not_yet"]);
     expect(inits()[1]?.keepalive).toBe(true);
-    // 되살아난 화면은 줄을 이어 같은 값을 한 번 더 보낸다.
+    // 차례가 와도 이미 보낸 요청의 결과를 쓴다(그사이 다른 가족이 바꾼 답을 덮지 않는다).
     writes[0]?.respond(saved("seen"));
-    await sent(3);
-    expect(answers()).toEqual(["seen", "not_yet", "not_yet"]);
+    await pause();
+    expect(writes).toHaveLength(2);
+    expect(within(card("A")).getByText("저장하고 있어요")).toBeInTheDocument();
+    writes[1]?.respond(saved("not_yet"));
+    await waitFor(() => {
+      expect(screen.queryByText("저장하고 있어요")).toBeNull();
+    });
     hide();
-    expect(writes).toHaveLength(3);
+    expect(writes).toHaveLength(2);
+  });
+
+  it("닫힐 때 보낸 요청이 실패했으면 다시 보내지 않고 알린다", async () => {
+    await queueTwo();
+    hide();
+    writes[1]?.respond(json({}, 500));
+    writes[0]?.respond(saved("seen"));
+    expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
+      "「아직 못 봤어요」 저장하지 못했어요.",
+    );
+    expect(writes).toHaveLength(2);
+  });
+
+  it("누를 때마다 같은 기기 표시와 늘 커지는 누른 때를 보낸다(닫힐 때 보낸 것도)", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000);
+    await queueTwo();
+    hide();
+    const [a, b] = writes.map((w) => w.body);
+    expect(a?.device).toMatch(/^[A-Za-z0-9-]{8,40}$/);
+    expect(b?.device).toBe(a?.device);
+    expect(b?.pressedAt).toBeGreaterThan(a?.pressedAt ?? Infinity);
+  });
+
+  it("저장소를 못 써도 기기 표시와 누른 때를 보낸다", async () => {
+    const stored = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("막힘");
+    });
+    mount(<NoteFamily day={{ ...day, reactions: [] }} />);
+    await userEvent.click(screen.getByRole("button", { name: "마음 남기기" }));
+    await sent(1);
+    expect(writes[0]?.body.device).toMatch(/^[A-Za-z0-9-]{8,40}$/);
+    expect(writes[0]?.body.pressedAt).toBeGreaterThan(0);
+    stored.mockRestore();
+  });
+
+  it("반응 취소도 기기 표시와 누른 때를 주소에 싣는다", async () => {
+    const mine = { recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" };
+    mount(<NoteFamily day={{ ...day, reactions: [mine] }} />);
+    await userEvent.click(screen.getByRole("button", { name: "마음 남기기" }));
+    await sent(1);
+    const q = new URL(writes[0]?.url ?? "", "http://x").searchParams;
+    expect(q.get("device")).toMatch(/^[A-Za-z0-9-]{8,40}$/);
+    expect(Number(q.get("pressedAt"))).toBeGreaterThan(0);
   });
 
   it.each([
@@ -892,5 +960,130 @@ describe("메모 글자 수와 닫히는 화면의 저장", () => {
     leave(qc);
     hide();
     expect(writes).toHaveLength(1);
+  });
+});
+
+describe("저장 응답이 깨진 때", () => {
+  it("이유 한 줄을 준다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await waitFor(() => {
+      expect(writes).toHaveLength(1);
+    });
+    writes[0]?.respond(new Response("{", { status: 200 }));
+    expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
+      "저장하지 못했어요. 연결을 확인해 주세요",
+    );
+  });
+});
+
+describe("먼저 열어 둔 알림장 상세", () => {
+  const at = "2020-03-02T00:00:00.000Z";
+  const day = {
+    date: "2020-03-02",
+    class: "합성반",
+    ageMonths: 1,
+    items: [],
+    prev: null,
+    next: null,
+    reactions: [] as object[],
+  };
+  const elsewhere = {
+    ...day,
+    reactions: [{ recorder: "엄마", note: "다른 기기 메모", updatedAt: at }],
+  };
+  const open = () =>
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/notes/2020-03-02"]}>
+          <Routes>
+            <Route path="/notes/:date" element={<NoteDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  const memo = () => screen.findByRole("textbox", { name: "짧은 메모" });
+  const look = () => window.dispatchEvent(new Event("visibilitychange"));
+  beforeEach(() => {
+    window.scrollTo = vi.fn();
+    stubFetch(() => json(day));
+  });
+
+  it("메모 칸을 건드리지 않은 하트는 note 를 보내지 않는다(실패 뒤 다시 눌러도)", async () => {
+    open();
+    await memo();
+    const heart = screen.getByRole("button", { name: "마음 남기기" });
+    await userEvent.click(heart);
+    await waitFor(() => {
+      expect(writes).toHaveLength(1);
+    });
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    await userEvent.click(heart);
+    await waitFor(() => {
+      expect(writes).toHaveLength(2);
+    });
+    for (const w of writes) expect(w.body).not.toHaveProperty("note");
+  });
+
+  it("저장하는 동안 메모를 지운 것은 저장 뒤에도 남는다", async () => {
+    stubFetch(() => json(elsewhere));
+    open();
+    const box = await memo();
+    await userEvent.click(screen.getByRole("radio", { name: "할머니" }));
+    await userEvent.click(screen.getByRole("button", { name: "마음 남기기" }));
+    await userEvent.type(box, "가");
+    await userEvent.clear(box);
+    await waitFor(() => {
+      expect(writes).toHaveLength(1);
+    });
+    writes[0]?.respond(json({ recorder: "할머니", note: "서버 메모", updatedAt: at }));
+    await waitFor(() => {
+      expect(screen.queryByText("저장하고 있어요")).toBeNull();
+    });
+    expect(box).toHaveValue("");
+  });
+
+  it("썼다 지운 빈 칸의 하트는 note 를 보내지 않고, 저장 뒤 서버의 메모를 보인다", async () => {
+    open();
+    const box = await memo();
+    await userEvent.type(box, "가");
+    await userEvent.clear(box);
+    await userEvent.click(screen.getByRole("button", { name: "마음 남기기" }));
+    await waitFor(() => {
+      expect(writes).toHaveLength(1);
+    });
+    expect(writes[0]?.body).not.toHaveProperty("note");
+    stubFetch(() => json(elsewhere));
+    writes[0]?.respond(json(elsewhere.reactions[0]));
+    await waitFor(() => {
+      expect(box).toHaveValue("다른 기기 메모");
+    });
+  });
+
+  it("다시 보면 다른 기기의 메모를 새로 읽는다", async () => {
+    open();
+    const box = await memo();
+    stubFetch(() => json(elsewhere));
+    look();
+    await waitFor(() => {
+      expect(box).toHaveValue("다른 기기 메모");
+    });
+  });
+
+  it("다시 읽기가 실패해도 보던 화면과 쓰던 메모가 남는다", async () => {
+    open();
+    const box = await memo();
+    await userEvent.type(box, "쓰던 메모");
+    const failed = vi.fn(() => json({}, 500));
+    stubFetch(failed);
+    look();
+    await waitFor(() => {
+      expect(failed).toHaveBeenCalled();
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(box).toBeInTheDocument();
+    expect(box).toHaveValue("쓰던 메모");
   });
 });

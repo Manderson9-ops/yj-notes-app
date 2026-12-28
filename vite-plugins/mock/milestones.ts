@@ -16,6 +16,8 @@ import { MOCK_DAYS, firstLineOf } from "./notesData.ts";
 interface Store {
   checks: Map<string, Check>;
   reactions: Map<string, NoteReaction[]>;
+  /** (대상 기기) → 가장 최근 누른 때 */
+  presses: Map<string, number>;
 }
 
 const COOKIE = "yj_mock_ms";
@@ -53,6 +55,7 @@ function seed(): Store {
       ["MS-30-3", mk("not_yet", "아빠")],
     ]),
     reactions: new Map(),
+    presses: new Map(),
   };
 }
 
@@ -83,6 +86,17 @@ export const candidatesOfDay = (date: string): NoteMilestone[] =>
 export const reactionsOfDay = (store: Store, date: string): NoteReaction[] =>
   store.reactions.get(date) ?? [];
 
+/** 서버처럼 같은 기기의 같거나 더 새 누름이 있으면 거짓(1분 넘게 앞선 기록은 보지 않는다). */
+function inOrder(store: Store, target: string, device: unknown, pressedAt: unknown): boolean {
+  if (typeof device !== "string" || !pressedAt) return true;
+  const key = `${target} ${device}`;
+  const at = Number(pressedAt);
+  const seen = store.presses.get(key);
+  if (seen !== undefined && seen >= at && seen <= at + 60_000) return false;
+  store.presses.set(key, at);
+  return true;
+}
+
 const isRecorder = (v: unknown): v is string =>
   typeof v === "string" && (RECORDERS as readonly string[]).includes(v);
 
@@ -92,11 +106,22 @@ export async function handleReaction(req: IncomingMessage, date: string, ctx: Mo
   const headers = setCookie ? { "Set-Cookie": setCookie } : undefined;
   const put = req.method === "PUT";
   const body = put
-    ? ((await ctx.readJson()) as { recorder?: unknown; note?: unknown } | undefined)
-    : { recorder: ctx.query.get("recorder") };
+    ? ((await ctx.readJson()) as
+        { recorder?: unknown; note?: unknown; device?: unknown; pressedAt?: unknown } | undefined)
+    : {
+        recorder: ctx.query.get("recorder"),
+        device: ctx.query.get("device"),
+        pressedAt: ctx.query.get("pressedAt"),
+      };
   const recorder = body?.recorder;
   if (!isRecorder(recorder)) {
     ctx.send(422, { error: "validation_error", message: "입력을 확인해 주세요." }, headers);
+    return;
+  }
+  const mine = reactionsOfDay(store, date).find((r) => r.recorder === recorder);
+  if (!inOrder(store, `n:${date}:${recorder}`, body?.device, body?.pressedAt)) {
+    if (!put && !mine) ctx.send(204, undefined, headers);
+    else ctx.send(200, mine ?? null, headers);
     return;
   }
   const others = reactionsOfDay(store, date).filter((r) => r.recorder !== recorder);
@@ -105,8 +130,10 @@ export async function handleReaction(req: IncomingMessage, date: string, ctx: Mo
     ctx.send(204, undefined, headers);
     return;
   }
-  const note = body && "note" in body && typeof body.note === "string" ? cleanNote(body.note) : "";
-  const saved = { recorder, note: note === "" ? null : note, updatedAt: new Date().toISOString() };
+  let note = mine?.note ?? null;
+  if (body && "note" in body && body.note !== undefined)
+    note = typeof body.note === "string" ? cleanNote(body.note) || null : null;
+  const saved = { recorder, note, updatedAt: new Date().toISOString() };
   store.reactions.set(date, [...others, saved]);
   ctx.send(200, saved, headers);
 }
@@ -130,13 +157,16 @@ export const milestonesMock: MockModule = {
       ctx.send(404, { error: "not_found", message: "찾을 수 없어요." }, headers);
       return;
     }
-    const b = (await ctx.readJson()) as { answer?: Answer | null; recorder?: unknown } | undefined;
+    const b = (await ctx.readJson()) as
+      | { answer?: Answer | null; recorder?: unknown; device?: unknown; pressedAt?: unknown }
+      | undefined;
     if (!b || !isRecorder(b.recorder) || b.answer === undefined) {
       ctx.send(422, { error: "validation_error", message: "입력을 확인해 주세요." }, headers);
       return;
     }
     let check: Check | null = null;
-    if (b.answer === null) store.checks.delete(id);
+    if (!inOrder(store, `m:${id}`, b.device, b.pressedAt)) check = store.checks.get(id) ?? null;
+    else if (b.answer === null) store.checks.delete(id);
     else {
       check = { answer: b.answer, recorder: b.recorder, updatedAt: NOW };
       store.checks.set(id, check);

@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { cleanNote } from "../../shared/note-text";
 import { RECORDERS } from "../../shared/recorders";
-import { CANDIDATE_WHERE } from "../lib/family";
+import { CANDIDATE_WHERE, pressShape, writeInOrder } from "../lib/family";
 import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { buildHit } from "../../src/lib/noteHit";
@@ -238,8 +238,24 @@ const ReactionBody = z.object({
     .transform(cleanNote)
     // 글자 수는 DB 의 length() 처럼 코드 포인트로 센다(이모지 1자).
     .refine((s) => Array.from(s).length <= REACTION_NOTE_MAX)
-    .nullable(),
+    .nullable()
+    // 생략하면 저장된 메모를 그대로 둔다(null 은 지움).
+    .optional(),
+  ...pressShape,
 });
+/** 주소의 값은 글이라 숫자로 바꿔 같은 모양으로 본다. */
+const DeleteQuery = z.object({
+  recorder: recorderSchema,
+  device: pressShape.device,
+  pressedAt: z.coerce.number().pipe(pressShape.pressedAt.unwrap()).optional(),
+});
+
+const reactionRow = (db: D1Database, date: string, recorder: string) =>
+  db
+    .prepare(
+      "SELECT recorder, note, updated_at AS updatedAt FROM note_reaction WHERE date = ? AND recorder = ?",
+    )
+    .bind(date, recorder);
 
 noteRoutes.put("/api/notes/:date/reaction", async (c) => {
   const date = c.req.param("date");
@@ -255,28 +271,50 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
   const db = c.env.DB;
   const day = await db.prepare("SELECT date FROM note_day WHERE date = ?").bind(date).first();
   if (!day) return errorResponse(404, "not_found", "그날 알림장이 없어요.");
-  const reaction: NoteReaction = {
-    recorder: parsed.data.recorder,
-    note: parsed.data.note === "" ? null : parsed.data.note,
-    updatedAt: new Date(c.get("deps").now()).toISOString(),
-  };
-  await db
-    .prepare(
-      `INSERT INTO note_reaction (date, recorder, note, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (date, recorder) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
-    )
-    .bind(date, reaction.recorder, reaction.note, reaction.updatedAt)
-    .run();
+  const { recorder, note, ...press } = parsed.data;
+  const now = c.get("deps").now();
+  const reaction = await writeInOrder<NoteReaction>(
+    db,
+    now,
+    `n:${date}:${recorder}`,
+    press,
+    (unseen, args) =>
+      db
+        .prepare(
+          `INSERT INTO note_reaction (date, recorder, note, updated_at) SELECT ?, ?, ?, ? WHERE ${unseen}
+           ON CONFLICT (date, recorder) DO UPDATE SET
+             ${note === undefined ? "" : "note = excluded.note, "}updated_at = excluded.updated_at`,
+        )
+        .bind(
+          date,
+          recorder,
+          note === "" ? null : (note ?? null),
+          new Date(now).toISOString(),
+          ...args,
+        ),
+    reactionRow(db, date, recorder),
+  );
   return jsonResponse(200, reaction);
 });
 
 noteRoutes.delete("/api/notes/:date/reaction", async (c) => {
   const date = c.req.param("date");
   if (!DATE_RE.test(date)) return errorResponse(400, "bad_request", "날짜 형식이 올바르지 않아요.");
-  const recorder = recorderSchema.safeParse(c.req.query("recorder"));
-  if (!recorder.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
-  await c.env.DB.prepare("DELETE FROM note_reaction WHERE date = ? AND recorder = ?")
-    .bind(date, recorder.data)
-    .run();
-  return new Response(null, { status: 204 });
+  const parsed = DeleteQuery.safeParse(c.req.query());
+  if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
+  const db = c.env.DB;
+  const { recorder, ...press } = parsed.data;
+  const left = await writeInOrder<NoteReaction>(
+    db,
+    c.get("deps").now(),
+    `n:${date}:${recorder}`,
+    press,
+    (unseen, args) =>
+      db
+        .prepare(`DELETE FROM note_reaction WHERE date = ? AND recorder = ? AND ${unseen}`)
+        .bind(date, recorder, ...args),
+    reactionRow(db, date, recorder),
+  );
+  // 늦게 온 앞 취소면 남아 있는 반응을 알려 준다.
+  return left ? jsonResponse(200, left) : new Response(null, { status: 204 });
 });

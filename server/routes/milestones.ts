@@ -9,11 +9,18 @@ import {
   loadMilestones,
   onThisDayCandidates,
   pickToday,
+  pressShape,
   seoulDayStart,
   todayInSeoul,
+  writeInOrder,
 } from "../lib/family";
 import { previewOfDay } from "../../src/lib/notePreview";
-import { answerSchema, type HomeToday, type Milestones } from "../../src/lib/milestoneSchemas";
+import {
+  answerSchema,
+  type Check,
+  type HomeToday,
+  type Milestones,
+} from "../../src/lib/milestoneSchemas";
 
 export const milestoneRoutes = new Hono<AppEnv>();
 
@@ -28,7 +35,11 @@ milestoneRoutes.get("/api/milestones", async (c) => {
   return jsonResponse(200, body);
 });
 
-const PutBody = z.object({ answer: answerSchema.nullable(), recorder: z.enum(RECORDERS) });
+const PutBody = z.object({
+  answer: answerSchema.nullable(),
+  recorder: z.enum(RECORDERS),
+  ...pressShape,
+});
 
 milestoneRoutes.put("/api/milestones/:id", async (c) => {
   let raw: unknown;
@@ -47,21 +58,33 @@ milestoneRoutes.put("/api/milestones/:id", async (c) => {
     .first();
   if (!found) return errorResponse(404, "not_found", "찾을 수 없어요.");
 
-  const { answer, recorder } = parsed.data;
-  if (answer === null) {
-    await db.prepare("DELETE FROM milestone_check WHERE evidence_id = ?").bind(id).run();
-    return jsonResponse(200, { check: null });
-  }
-  const updatedAt = new Date(c.get("deps").now()).toISOString();
-  await db
-    .prepare(
-      `INSERT INTO milestone_check (evidence_id, answer, recorder, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (evidence_id) DO UPDATE SET
-         answer = excluded.answer, recorder = excluded.recorder, updated_at = excluded.updated_at`,
-    )
-    .bind(id, answer, recorder, updatedAt)
-    .run();
-  return jsonResponse(200, { check: { answer, recorder, updatedAt } });
+  const { answer, recorder, ...press } = parsed.data;
+  const now = c.get("deps").now();
+  const check = await writeInOrder<Check>(
+    db,
+    now,
+    `m:${id}`,
+    press,
+    (unseen, args) =>
+      answer === null
+        ? db
+            .prepare(`DELETE FROM milestone_check WHERE evidence_id = ? AND ${unseen}`)
+            .bind(id, ...args)
+        : db
+            .prepare(
+              `INSERT INTO milestone_check (evidence_id, answer, recorder, updated_at)
+               SELECT ?, ?, ?, ? WHERE ${unseen}
+               ON CONFLICT (evidence_id) DO UPDATE SET
+                 answer = excluded.answer, recorder = excluded.recorder, updated_at = excluded.updated_at`,
+            )
+            .bind(id, answer, recorder, new Date(now).toISOString(), ...args),
+    db
+      .prepare(
+        "SELECT answer, recorder, updated_at AS updatedAt FROM milestone_check WHERE evidence_id = ?",
+      )
+      .bind(id),
+  );
+  return jsonResponse(200, { check });
 });
 
 milestoneRoutes.get("/api/home/today", async (c) => {

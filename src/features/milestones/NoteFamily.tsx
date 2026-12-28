@@ -38,17 +38,23 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   const mine = reactions.find((r) => r.recorder === recorder);
   const pressed = pending ? sent.on : !!mine;
   // 보내는 중이거나 실패한 메모는 화면을 다시 열어도 칸에 있다.
-  const text = (recorder && texts[recorder]) ?? (sent?.on ? (sent.note ?? "") : (mine?.note ?? ""));
+  const unsaved = sent?.on ? sent.note : undefined;
+  const typed = recorder === null ? undefined : texts[recorder];
+  const text = typed ?? (unsaved === undefined ? (mine?.note ?? "") : (unsaved ?? ""));
+  // 건드리지 않은 칸의 글은 보내지 않는다(다른 기기에서 남긴 메모를 지우지 않게).
+  const touched = typed !== undefined || unsaved !== undefined;
   const type = (value: string) => {
     if (recorder) setTexts((t) => ({ ...t, [recorder]: value }));
   };
-  const change = (on: boolean, note: string | null) => {
+  const change = (on: boolean, note: string | null | undefined) => {
     // 같은 사람의 연타는 한 번만 보낸다(다른 사람의 누름은 막지 않는다).
     if (!recorder || pending) return;
     // 칸에 보이던 글(다시 연 화면의 못 저장한 메모까지)을 쓰던 메모로 잡아 둔다.
-    setTexts((t) => ({ ...t, [recorder]: text }));
+    // 메모를 보내지 않는 누름(빈 칸의 하트)은 잡아 둔 빈 글을 놓아 서버 값을 따르게 한다.
+    if (touched) setTexts((t) => ({ ...t, [recorder]: note === undefined ? undefined : text }));
     save(recorder, on, note, () => {
       // 저장하는 동안 더 쓴 메모는 남긴다.
+      if (note === undefined) return;
       setTexts((t) => (t[recorder]?.trim() === (note ?? "") ? { ...t, [recorder]: undefined } : t));
     });
   };
@@ -72,7 +78,8 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           data-fb="note.react.heart"
           onClick={() => {
             // 취소할 때는 저장돼 있던 메모를 넘긴다: 그와 다른(쓰던) 글은 칸에 남는다.
-            change(!pressed, pressed ? (mine?.note ?? null) : text.trim() || null);
+            // 켤 때는 쓴 글이 있을 때만 메모를 보낸다(빈 칸은 저장된 메모를 그대로 둔다).
+            change(!pressed, pressed ? (mine?.note ?? null) : text.trim() || undefined);
           }}
         >
           <HeartIcon />
@@ -96,6 +103,11 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           type(clip(e.currentTarget));
         }}
       />
+      {Array.from(text).length >= REACTION_NOTE_MAX && (
+        <p className="meta" role="status">
+          {COPY.memoMax}
+        </p>
+      )}
       <div className="row-center">
         <button
           type="button"

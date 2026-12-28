@@ -201,6 +201,54 @@ test("알림장 후보 칩은 그 이정표로 가고, 반응은 남기고 취�
   await expect(page.locator("#MS-30-4")).toBeInViewport();
 });
 
+test("먼저 열어 둔 상세의 하트는 다른 기기에서 남긴 메모를 지우지 않는다", async ({
+  page,
+  browser,
+}) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/notes/2020-03-05");
+  const heart = page.getByRole("button", { name: "마음 남기기" });
+  await expect(heart).toHaveAttribute("aria-pressed", "false");
+
+  // 같은 기록자의 다른 기기: 같은 목업 서버 저장소(쿠키)를 본다.
+  const other = await browser.newContext();
+  await other.addCookies(await page.context().cookies());
+  await other.addInitScript(() => {
+    localStorage.setItem("yj.recorder", "엄마");
+  });
+  const second = await other.newPage();
+  await second.goto("/notes/2020-03-05");
+  await second.getByRole("textbox", { name: "짧은 메모" }).fill("합성 다른 기기 메모");
+  await second.getByRole("button", { name: "메모 남기기" }).click();
+  const mine = second.getByRole("listitem").filter({ hasText: "합성 다른 기기 메모" });
+  await expect(mine).toBeVisible();
+
+  const put = page.waitForResponse((r) => r.request().method() === "PUT");
+  await heart.click();
+  await put;
+  await second.reload();
+  await expect(mine).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "짧은 메모" })).toHaveValue("합성 다른 기기 메모");
+  await other.close();
+});
+
+test("홈 답을 두 번 두드려도 두 번째 누름이 다른 화면으로 가지 않는다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  const card = page.getByRole("region", { name: "오늘 하나만" });
+  const link = card.getByRole("link", { name: "이정표 모두 보기" });
+  await settle(page);
+  for (const name of ["집에서 봤어요", "아직 못 봤어요", "잘 모르겠어요"])
+    await expect(card.getByRole("button", { name })).toBeVisible();
+  await link.scrollIntoViewIfNeeded();
+  const before = await link.boundingBox();
+  await card.getByRole("button", { name: "아직 못 봤어요" }).click();
+  await expect(card.getByText("오늘은 답했어요")).toBeVisible();
+  // 카드가 줄지 않아 아래 링크들이 누른 자리로 올라오지 않는다.
+  expect(await link.boundingBox()).toEqual(before);
+});
+
 const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test("홈에서 답하고 저장 전에 옮겨 가도 목록이 나온다", async ({ page }) => {

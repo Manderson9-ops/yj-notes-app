@@ -25,6 +25,23 @@ import { sessionQueryKey } from "../../lib/session";
 import { ANSWER_LABEL, COPY } from "./copy";
 import { LABELS } from "./labels";
 
+// 서버가 같은 기기의 늦게 온 앞 저장을 버리도록 기기 표시(임의 값)와 늘 커지는 누른 때를 싣는다.
+const pageDevice = Math.random().toString(36).slice(2).padEnd(8, "0");
+let pressedAt = 0;
+function press() {
+  let device = pageDevice;
+  pressedAt = Math.max(Date.now(), pressedAt + 1);
+  try {
+    device = localStorage.getItem("yj.device") ?? device;
+    localStorage.setItem("yj.device", device);
+    pressedAt = Math.max(pressedAt, (Number(localStorage.getItem("yj.pressed")) || 0) + 1);
+    localStorage.setItem("yj.pressed", String(pressedAt));
+  } catch {
+    // 저장을 못 쓰면 화면마다의 값을 쓴다.
+  }
+  return { device, pressedAt };
+}
+
 export const milestonesKey = ["milestones"] as const;
 export const homeTodayKey = ["home", "today"] as const;
 
@@ -77,7 +94,7 @@ export interface Saving {
   /** 아직 서버 답을 못 받은 이정표 답(바로 보여 준다) */
   draft?: { answer: Answer | null } | undefined;
   /** 보낸 가족 반응. 실패해도 남겨 쓰던 메모를 칸에 되돌린다 */
-  reaction?: { on: boolean; note: string | null } | undefined;
+  reaction?: { on: boolean; note?: string | null | undefined } | undefined;
   /** 저장하지 못한 이정표 답 */
   failed?: Answer | null | undefined;
   error?: string | undefined;
@@ -115,9 +132,9 @@ export function useDismiss() {
   };
 }
 
-/** 서버의 반응이 보낸 것과 같은가(메모는 서버와 같게 다듬어 견준다) */
-const sameReaction = (found: NoteReaction | undefined, on: boolean, note: string | null) =>
-  !!found === on && (!on || (found?.note ?? "") === cleanNote(note ?? ""));
+/** 서버의 반응이 보낸 것과 같은가(메모는 서버와 같게 다듬어 견주고, 안 보낸 메모는 보지 않는다) */
+const sameReaction = (found: NoteReaction | undefined, on: boolean, note?: string | null) =>
+  !!found === on && (!on || note === undefined || (found?.note ?? "") === cleanNote(note ?? ""));
 
 /** 다시 읽은 반응이 못 저장한 것과 같으면 알림을 거둔다 */
 export function useSettleReactions(date: string, reactions: NoteReaction[]) {
@@ -144,12 +161,12 @@ const recheck = () => AbortSignal.timeout(5_000);
 const queues = new WeakMap<QueryClient, Map<string, { seq: number; done: Promise<void> }>>();
 let lastSeq = 0;
 
-function enqueue(
+function enqueue<T>(
   qc: QueryClient,
   key: string,
   value: Pick<Saving, "draft" | "reaction">,
-  send: () => Promise<unknown>,
-  run: () => Promise<void>,
+  send: () => Promise<T>,
+  run: (send: () => Promise<T>) => Promise<void>,
 ) {
   const put = (entry: Saving | undefined) => {
     qc.setQueryDefaults(saveKey, { gcTime: Infinity });
@@ -161,10 +178,12 @@ function enqueue(
   const latest = () => lines.get(key)?.seq === seq;
   put({ seq, ...value });
   // 앞 저장을 기다리는 값은 화면이 닫히면 사라지므로 바로 보낸다. 로그아웃·401 뒤에는 보내지 않는다.
+  // 그렇게 보낸 요청은 차례가 와도 다시 보내지 않는다(그사이 다른 가족이 바꾼 답을 덮는다).
+  let early: Promise<T> | undefined;
   const flush = () => {
     const out = qc.getQueryData<Session>(sessionQueryKey)?.authenticated === false;
     if (!out && latest() && qc.getQueryData<SaveState>(saveKey)?.[key])
-      void send().catch(() => undefined);
+      (early ??= send()).catch(() => undefined);
   };
   const prev = lines.get(key)?.done;
   if (prev) window.addEventListener("pagehide", flush);
@@ -173,7 +192,7 @@ function enqueue(
     // 기다리는 사이 뒤에 누른 값이 있으면 보내지 않는다(마지막 값만 가면 된다).
     if (!latest()) return;
     try {
-      await run();
+      await run(() => early ?? send());
       if (latest()) put(undefined);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) handleUnauthorized(qc);
@@ -181,7 +200,8 @@ function enqueue(
       if (latest() && qc.getQueryData<SaveState>(saveKey)?.[key]) {
         const answer = value.draft?.answer;
         const what = answer ? ANSWER_LABEL[answer] : answer === null && LABELS.clear;
-        const error = `${what ? `「${what}」 ` : ""}${COPY.saveFailed} ${errorLine(e) ?? ""}`;
+        // 응답 본문이 깨지면 이유가 비므로 연결 안내를 준다.
+        const error = `${what ? `「${what}」 ` : ""}${COPY.saveFailed} ${(errorLine(e) ?? "") || "연결을 확인해 주세요"}`;
         put({ seq, reaction: value.reaction, failed: value.draft?.answer, error });
       }
     }
@@ -220,14 +240,15 @@ export function useCheckSaver() {
   const state = useSaveState();
   const save = useCallback(
     (id: string, answer: Answer | null, recorder: Recorder) => {
+      const body = { answer, recorder, ...press() };
       const send = () =>
         api("PUT", `/milestones/${encodeURIComponent(id)}`, {
-          body: { answer, recorder },
+          body,
           signal: limit(),
           keepalive: true,
           schema: checkResultSchema,
         });
-      enqueue(qc, id, { draft: { answer } }, send, () => sendCheck(qc, id, answer, send));
+      enqueue(qc, id, { draft: { answer } }, send, (once) => sendCheck(qc, id, answer, once));
     },
     [qc],
   );
@@ -237,25 +258,34 @@ export function useCheckSaver() {
 export function useReactionSaver(date: string) {
   const qc = useQueryClient();
   const state = useSaveState();
-  /** `saved`: 서버에 들어간 뒤 할 일 */
-  const save = (recorder: Recorder, on: boolean, note: string | null, saved: () => void) => {
+  /** `note` 를 생략하면 저장된 메모를 그대로 둔다. `saved`: 서버에 들어간 뒤 할 일 */
+  const save = (
+    recorder: Recorder,
+    on: boolean,
+    note: string | null | undefined,
+    saved: () => void,
+  ) => {
     const path = `/notes/${date}/reaction`;
+    const at = press();
+    // 늦게 온 앞 누름이면 서버가 지금 저장된 반응(없으면 null)을 준다.
+    const schema = noteReactionSchema.nullable();
     const send = () =>
       on
         ? api("PUT", path, {
-            body: { recorder, note },
+            body: { recorder, note, ...at },
             signal: limit(),
             keepalive: true,
-            schema: noteReactionSchema,
+            schema,
           })
-        : api("DELETE", `${path}?recorder=${encodeURIComponent(recorder)}`, {
-            signal: limit(),
-            keepalive: true,
-          });
-    enqueue(qc, reactionKey(date, recorder), { reaction: { on, note } }, send, async () => {
+        : api(
+            "DELETE",
+            `${path}?recorder=${encodeURIComponent(recorder)}&device=${at.device}&pressedAt=${String(at.pressedAt)}`,
+            { signal: limit(), keepalive: true, schema },
+          );
+    enqueue(qc, reactionKey(date, recorder), { reaction: { on, note } }, send, async (once) => {
       let reaction: NoteReaction | null = null;
       try {
-        reaction = (await send()) ?? null;
+        reaction = (await once()) ?? null;
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) throw e;
         // 답만 끊겼을 수 있다(이정표 답과 같다).

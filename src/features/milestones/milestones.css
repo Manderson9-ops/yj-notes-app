@@ -50,6 +50,17 @@
   margin-top: 0;
 }
 
+/* 답한 뒤 높이를 잡아 둔 카드는 링크도 아래 그 자리에 둔다. */
+.ms-today section[style] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.ms-today section[style] > a {
+  margin-top: auto;
+}
+
 .ms-day {
   display: flex;
   flex-direction: column;

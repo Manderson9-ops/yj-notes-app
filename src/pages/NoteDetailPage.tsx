@@ -127,7 +127,8 @@ export default function NoteDetailPage() {
       </Screen>
     );
   }
-  if (query.isError) {
+  // 다시 읽기만 실패하면 보던 글과 쓰던 메모를 그대로 둔다.
+  if (!query.data) {
     return (
       <Screen fb="note">
         {back}

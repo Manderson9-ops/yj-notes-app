@@ -65,6 +65,7 @@ export const COPY = {
   found: "낱말이 비슷해서 고른 후보예요.",
   heart: "마음 남기기",
   memoLabel: "짧은 메모",
+  memoMax: "200자까지만 적혀요.",
   inApp1: "앱 안에만 남아요.",
   inApp2: "키즈노트에는 보내지 않아요.",
   cancelDrops: "마음을 취소하면 메모도 지워져요.",
