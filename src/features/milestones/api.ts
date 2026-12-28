@@ -20,6 +20,8 @@ import {
 import { handleUnauthorized, saveKey } from "../../lib/queryClient";
 import { cleanNote } from "../../../shared/note-text";
 import { RECORDERS, type Recorder } from "../../../shared/recorders";
+import type { Session } from "../../lib/schemas";
+import { sessionQueryKey } from "../../lib/session";
 import { ANSWER_LABEL, COPY } from "./copy";
 import { LABELS } from "./labels";
 
@@ -146,6 +148,7 @@ function enqueue(
   qc: QueryClient,
   key: string,
   value: Pick<Saving, "draft" | "reaction">,
+  send: () => Promise<unknown>,
   run: () => Promise<void>,
 ) {
   const put = (entry: Saving | undefined) => {
@@ -157,7 +160,16 @@ function enqueue(
   const seq = ++lastSeq;
   const latest = () => lines.get(key)?.seq === seq;
   put({ seq, ...value });
-  const done = (lines.get(key)?.done ?? Promise.resolve()).then(async () => {
+  // 앞 저장을 기다리는 값은 화면이 닫히면 사라지므로 바로 보낸다. 로그아웃·401 뒤에는 보내지 않는다.
+  const flush = () => {
+    const out = qc.getQueryData<Session>(sessionQueryKey)?.authenticated === false;
+    if (!out && latest() && qc.getQueryData<SaveState>(saveKey)?.[key])
+      void send().catch(() => undefined);
+  };
+  const prev = lines.get(key)?.done;
+  if (prev) window.addEventListener("pagehide", flush);
+  const done = (prev ?? Promise.resolve()).then(async () => {
+    window.removeEventListener("pagehide", flush);
     // 기다리는 사이 뒤에 누른 값이 있으면 보내지 않는다(마지막 값만 가면 된다).
     if (!latest()) return;
     try {
@@ -181,14 +193,10 @@ async function sendCheck(
   qc: QueryClient,
   id: string,
   answer: Answer | null,
-  recorder: Recorder,
+  send: () => Promise<{ check: Check | null }>,
 ): Promise<void> {
   try {
-    const res = await api("PUT", `/milestones/${encodeURIComponent(id)}`, {
-      body: { answer, recorder },
-      signal: limit(),
-      schema: checkResultSchema,
-    });
+    const res = await send();
     await applyCheck(qc, id, res.check);
   } catch (e) {
     const status = e instanceof ApiError ? e.status : undefined;
@@ -212,7 +220,14 @@ export function useCheckSaver() {
   const state = useSaveState();
   const save = useCallback(
     (id: string, answer: Answer | null, recorder: Recorder) => {
-      enqueue(qc, id, { draft: { answer } }, () => sendCheck(qc, id, answer, recorder));
+      const send = () =>
+        api("PUT", `/milestones/${encodeURIComponent(id)}`, {
+          body: { answer, recorder },
+          signal: limit(),
+          keepalive: true,
+          schema: checkResultSchema,
+        });
+      enqueue(qc, id, { draft: { answer } }, send, () => sendCheck(qc, id, answer, send));
     },
     [qc],
   );
@@ -224,20 +239,23 @@ export function useReactionSaver(date: string) {
   const state = useSaveState();
   /** `saved`: 서버에 들어간 뒤 할 일 */
   const save = (recorder: Recorder, on: boolean, note: string | null, saved: () => void) => {
-    enqueue(qc, reactionKey(date, recorder), { reaction: { on, note } }, async () => {
-      const path = `/notes/${date}/reaction`;
-      let reaction: NoteReaction | null = null;
-      try {
-        if (on) {
-          reaction = await api("PUT", path, {
+    const path = `/notes/${date}/reaction`;
+    const send = () =>
+      on
+        ? api("PUT", path, {
             body: { recorder, note },
             signal: limit(),
+            keepalive: true,
             schema: noteReactionSchema,
-          });
-        } else
-          await api("DELETE", `${path}?recorder=${encodeURIComponent(recorder)}`, {
+          })
+        : api("DELETE", `${path}?recorder=${encodeURIComponent(recorder)}`, {
             signal: limit(),
+            keepalive: true,
           });
+    enqueue(qc, reactionKey(date, recorder), { reaction: { on, note } }, send, async () => {
+      let reaction: NoteReaction | null = null;
+      try {
+        reaction = (await send()) ?? null;
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) throw e;
         // 답만 끊겼을 수 있다(이정표 답과 같다).

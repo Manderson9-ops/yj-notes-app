@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -787,5 +787,110 @@ describe("화면을 떠난 뒤의 저장", () => {
     first.unmount();
     on(qc, <TodayCards />);
     expect(await screen.findByText(UNSAVED, { exact: false })).toHaveTextContent("(할머니)");
+  });
+});
+
+describe("메모 글자 수와 닫히는 화면의 저장", () => {
+  const day = noteDaySchema.parse({
+    date: "2020-03-02",
+    class: "합성반",
+    ageMonths: 1,
+    items: [],
+    prev: null,
+    next: null,
+  });
+  const memo = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "짧은 메모" });
+  const sent = async (n: number) => {
+    await waitFor(() => {
+      expect(writes).toHaveLength(n);
+    });
+  };
+  const inits = () =>
+    vi.mocked(fetch).mock.calls.flatMap(([, i]) => (i?.method === "GET" ? [] : [i]));
+  const hide = () => fireEvent(window, new Event("pagehide"));
+
+  it("메모는 서버처럼 코드 포인트로 200자까지 받고, 넘친 만큼은 넣은 자리에서 자른다", async () => {
+    mount(<NoteFamily day={day} />);
+    await userEvent.click(memo());
+    await userEvent.paste("😀".repeat(150));
+    expect(memo().value).toBe("😀".repeat(150));
+    await userEvent.paste("😀".repeat(60));
+    expect(memo().value).toBe("😀".repeat(200));
+    fireEvent.change(memo(), { target: { value: "가".repeat(199) + "끝" } });
+    memo().setSelectionRange(1, 1);
+    await userEvent.paste("😀");
+    expect(memo().value).toBe("가".repeat(199) + "끝");
+    expect(memo().selectionStart).toBe(1);
+  });
+
+  it("조합 중에는 메모를 자르지 않고 조합이 끝나면 자른다", () => {
+    mount(<NoteFamily day={day} />);
+    const full = "가".repeat(200);
+    fireEvent.compositionStart(memo());
+    fireEvent.input(memo(), { target: { value: `${full}ㅎ` }, isComposing: true });
+    expect(memo().value).toBe(`${full}ㅎ`);
+    fireEvent.compositionEnd(memo());
+    expect(memo().value).toBe(full);
+  });
+
+  it("이정표 답과 반응의 저장·취소는 화면이 닫혀도 가도록 보낸다", async () => {
+    const view = mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    view.unmount();
+    const mine = { recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" } as const;
+    mount(<NoteFamily day={{ ...day, reactions: [mine] }} />);
+    await userEvent.click(screen.getByRole("button", { name: "마음 남기기" }));
+    await sent(2);
+    const next = mount(<NoteFamily day={{ ...day, date: "2020-03-03" }} />);
+    await userEvent.click(within(next.container).getByRole("button", { name: "마음 남기기" }));
+    await sent(3);
+    expect(inits().map((i) => [i?.method, i?.keepalive])).toEqual([
+      ["PUT", true],
+      ["DELETE", true],
+      ["PUT", true],
+    ]);
+  });
+
+  const on = (client: ReturnType<typeof createQueryClient>, el: React.ReactElement) =>
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{el}</MemoryRouter>
+      </QueryClientProvider>,
+    );
+  /** A 의 첫 답을 보내는 중에 두 번째 답을 줄에 세운다. */
+  const queueTwo = async () => {
+    const qc = createQueryClient();
+    on(qc, <MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    return qc;
+  };
+  const answers = () => writes.map((w) => w.body.answer);
+
+  it("기다리던 마지막 값은 화면이 닫힐 때 바로 보내고, 차례가 끝나면 더 보내지 않는다", async () => {
+    await queueTwo();
+    hide();
+    expect(answers()).toEqual(["seen", "not_yet"]);
+    expect(inits()[1]?.keepalive).toBe(true);
+    // 되살아난 화면은 줄을 이어 같은 값을 한 번 더 보낸다.
+    writes[0]?.respond(saved("seen"));
+    await sent(3);
+    expect(answers()).toEqual(["seen", "not_yet", "not_yet"]);
+    hide();
+    expect(writes).toHaveLength(3);
+  });
+
+  it.each([
+    ["로그아웃", handleLogout],
+    ["401", handleUnauthorized],
+  ])("%s 뒤에는 화면이 닫혀도 기다리던 값을 보내지 않는다", async (_, leave) => {
+    const qc = await queueTwo();
+    leave(qc);
+    hide();
+    expect(writes).toHaveLength(1);
   });
 });

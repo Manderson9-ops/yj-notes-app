@@ -11,6 +11,18 @@ import { RecorderChips, useRecorder } from "./RecorderPick";
 import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
 
+/** 서버처럼 코드 포인트로 센다. 넘친 만큼은 방금 넣은 자리(커서 앞)에서 뺀다. */
+function clip(el: HTMLTextAreaElement) {
+  const { value, selectionEnd: at } = el;
+  const over = Array.from(value).length - REACTION_NOTE_MAX;
+  if (over > 0) {
+    const head = Array.from(value.slice(0, at)).slice(0, -over).join("");
+    el.value = head + value.slice(at);
+    el.setSelectionRange(head.length, head.length);
+  }
+  return el.value;
+}
+
 function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[] }) {
   const { recorder, choose } = useRecorder();
   const { state, save } = useReactionSaver(date);
@@ -27,6 +39,9 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   const pressed = pending ? sent.on : !!mine;
   // 보내는 중이거나 실패한 메모는 화면을 다시 열어도 칸에 있다.
   const text = (recorder && texts[recorder]) ?? (sent?.on ? (sent.note ?? "") : (mine?.note ?? ""));
+  const type = (value: string) => {
+    if (recorder) setTexts((t) => ({ ...t, [recorder]: value }));
+  };
   const change = (on: boolean, note: string | null) => {
     // 같은 사람의 연타는 한 번만 보낸다(다른 사람의 누름은 막지 않는다).
     if (!recorder || pending) return;
@@ -70,12 +85,15 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
         aria-label={COPY.memoLabel}
         placeholder={COPY.memoLabel}
         rows={2}
-        maxLength={REACTION_NOTE_MAX}
         value={text}
         disabled={recorder === null}
         data-fb="note.react.memo"
         onChange={(e) => {
-          if (recorder) setTexts((t) => ({ ...t, [recorder]: e.target.value }));
+          // 한글 조합 중에 자르면 글자가 깨진다: 조합이 끝날 때 자른다.
+          type((e.nativeEvent as InputEvent).isComposing ? e.target.value : clip(e.target));
+        }}
+        onCompositionEnd={(e) => {
+          type(clip(e.currentTarget));
         }}
       />
       <div className="row-center">
