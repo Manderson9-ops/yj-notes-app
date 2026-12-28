@@ -43,9 +43,12 @@ function useDrafts(date: string) {
   const read = () => qc.getQueryData<Drafts>(["note-draft", date]);
   const [texts, setLocal] = useState<Drafts>(() => read() ?? {});
   // 화면을 다시 연 사이에 끝난 저장이 캐시의 글을 바꾸면 따라간다.
+  // 이 초안의 변화에만 반응한다: 다른 조회의 알림은 남의 렌더 중에도 온다.
   useEffect(
     () =>
-      qc.getQueryCache().subscribe(() => {
+      qc.getQueryCache().subscribe((event) => {
+        const [name, of] = event.query.queryKey as readonly unknown[];
+        if (event.type !== "updated" || name !== "note-draft" || of !== date) return;
         const now = qc.getQueryData<Drafts>(["note-draft", date]);
         if (now) setLocal(now);
       }),
@@ -85,8 +88,23 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
     if (recorder) setTexts((t) => ({ ...t, [recorder]: same ? undefined : value }));
   };
   // 거절 알림은 알렸던 메모가 그대로 보일 때만 맞는 말이다.
-  const kept =
-    mine?.note && saving?.kept?.updatedAt === mine.updatedAt ? saving.kept.line : undefined;
+  const kept = mine?.note && saving?.kept?.updatedAt === mine.updatedAt ? saving.kept : undefined;
+  // 쓰던 글이 저장된 메모와 다르면 남기기 전에 알린다.
+  const differs = touched && !pending && !!mine?.note && text.trim() !== mine.note;
+  /** 글자 수를 넘겨 자른 글(이모지 묶음이 통째로 빠지면 200자보다 짧다) */
+  const [cut, setCut] = useState<string>();
+  const clipped = (el: HTMLTextAreaElement) => {
+    const before = el.value;
+    const value = clip(el);
+    if (value !== before) setCut(value);
+    else setCut(undefined);
+    return value;
+  };
+  // 늦게 들어간 저장 등으로 저장된 글과 같아진 초안은 놓는다(그 뒤의 메모를 가리지 않게).
+  const stale = recorder !== null && sent === undefined && !!mine?.note && typed === mine.note;
+  useEffect(() => {
+    if (stale) setTexts((t) => ({ ...t, [recorder]: undefined }));
+  });
   const change = (on: boolean, note: string | null | undefined) => {
     // 같은 사람의 연타는 한 번만 보낸다(다른 사람의 누름은 막지 않는다).
     if (!recorder || pending) return;
@@ -118,6 +136,11 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           disabled={recorder === null}
           data-fb="note.react.heart"
           onClick={() => {
+            // 남기려다 거절된 알림이 보이는 동안의 누름은 취소가 아니라 바꾸기다.
+            if (kept?.on) {
+              change(true, text.trim() || (kept.erase ? null : undefined));
+              return;
+            }
             // 취소할 때는 저장돼 있던 메모를 넘긴다: 그와 다른(쓰던) 글은 칸에 남는다.
             // 켤 때는 쓴 글이 있을 때만 메모를 보낸다(빈 칸은 저장된 메모를 그대로 둔다).
             change(!pressed, pressed ? (mine?.note ?? null) : text.trim() || undefined);
@@ -138,17 +161,18 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
         data-fb="note.react.memo"
         onChange={(e) => {
           // 한글 조합 중에 자르면 글자가 깨진다: 조합이 끝날 때 자른다.
-          type((e.nativeEvent as InputEvent).isComposing ? e.target.value : clip(e.target));
+          type((e.nativeEvent as InputEvent).isComposing ? e.target.value : clipped(e.target));
         }}
         onCompositionEnd={(e) => {
-          type(clip(e.currentTarget));
+          type(clipped(e.currentTarget));
         }}
       />
-      {Array.from(text).length >= REACTION_NOTE_MAX && (
+      {(Array.from(text).length >= REACTION_NOTE_MAX || text === cut) && (
         <p className="meta" role="status">
           {COPY.memoMax}
         </p>
       )}
+      {differs && <p className="meta">{text.trim() ? COPY.willReplace : COPY.willErase}</p>}
       <div className="row-center">
         <button
           type="button"
@@ -170,7 +194,7 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
       )}
       {(error ?? kept) && (
         <p className="ms-error" role="alert">
-          {error ?? kept}
+          {error ?? kept?.line}
         </p>
       )}
       {reactions.length === 0 ? (

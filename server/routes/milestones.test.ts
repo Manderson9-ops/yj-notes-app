@@ -445,6 +445,13 @@ describe("못 본 메모 지키기(seen)", () => {
     expect(notes()).toEqual([]);
   });
 
+  it("메모 없는 하트는 있는 반응의 때를 바꾸지 않아 다른 화면의 저장이 거절되지 않는다", async () => {
+    const first = await react({ note: "있던 메모" });
+    h.clock.t += 1000;
+    expect((await react({})).updatedAt).toBe(first.updatedAt);
+    expect((await react({ note: "새 메모", seen: first.updatedAt })).note).toBe("새 메모");
+  });
+
   it("seen 이 없으면(옛 화면) 지금처럼 쓰고 지운다", async () => {
     await react({ note: "있던 메모" });
     expect((await react({ note: "덮는 메모" })).note).toBe("덮는 메모");

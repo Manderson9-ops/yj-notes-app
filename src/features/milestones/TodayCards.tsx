@@ -28,6 +28,29 @@ export default function TodayCards() {
   useEffect(() => {
     mineRef.current?.focus({ preventScroll: true });
   }, [mine]);
+  const saving = mine !== null && state[mine.id]?.draft !== undefined;
+  const answeredRef = useRef<HTMLParagraphElement>(null);
+  const refocus = useRef(false);
+  // 창으로 돌아오면 「방금 고른 답」을 거둔다: 그사이 다른 가족이 바꿨을 수 있다.
+  useEffect(() => {
+    if (!mine || saving) return;
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      refocus.current = !!cardRef.current?.contains(document.activeElement);
+      setMine(null);
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [mine, saving]);
+  useEffect(() => {
+    if (mine || !refocus.current) return;
+    refocus.current = false;
+    answeredRef.current?.focus({ preventScroll: true });
+  }, [mine]);
   const data = q.data;
   // 켜 둔 채 다음 날이 되어 다시 읽으면 어제 답은 거두고 오늘 것을 보인다.
   // 저장에 실패하면 단추를 되돌린다.
@@ -37,10 +60,15 @@ export default function TodayCards() {
     (state[mine.id]?.draft || (data?.answeredToday && seoulDateOf(q.dataUpdatedAt) === mine.day))
       ? mine
       : null;
+  // 잡아 둔 높이는 답 단추가 다시 나올 때 푼다(「오늘은 답했어요」로 바뀔 때는 링크가 올라오지 않게 둔다).
+  const asking =
+    !done &&
+    !!data?.milestone &&
+    !data.answeredToday &&
+    state[data.milestone.id]?.draft?.answer == null;
   useLayoutEffect(() => {
-    // 잡아 둔 높이는 그 답을 보이는 동안만 둔다.
-    if (!done && cardRef.current) cardRef.current.style.minHeight = "";
-  }, [done]);
+    if (asking && cardRef.current) cardRef.current.style.minHeight = "";
+  }, [asking]);
   if (!data) return <UnsavedNotice />;
   const item = data.milestone;
   // 지우는 중(answer: null)은 답한 것이 아니다.
@@ -63,7 +91,9 @@ export default function TodayCards() {
               </p>
             </div>
           ) : answered || !item ? (
-            <p role="status">{data.answeredToday || !item ? COPY.answered : COPY.saving}</p>
+            <p ref={answeredRef} tabIndex={-1} role="status">
+              {data.answeredToday || !item ? COPY.answered : COPY.saving}
+            </p>
           ) : (
             <>
               <p className="ms-text" id="home-today-text">

@@ -1,6 +1,12 @@
 // S44 발달 이정표: 나이별 공식 목록에 가족이 본 대로 답한다. 점수·진행률·판정 문구 없음(docs/01 P1).
 import { useEffect, useRef } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  NavigationType,
+  useLocation,
+  useNavigationType,
+  useSearchParams,
+} from "react-router-dom";
 import { CDC_ACT_EARLY_URL } from "../../../shared/milestone-source";
 import { ChipRadioGroup } from "../../components/ChipRadioGroup";
 import { Notice } from "../../components/Notice";
@@ -37,6 +43,8 @@ export default function MilestonesPage() {
   const { state, save } = useCheckSaver();
   const pickRef = useRef<HTMLDivElement>(null);
   const jumped = useRef("");
+  const topped = useRef("");
+  const back = useNavigationType() === NavigationType.Pop;
   const data = q.data;
   const age = data ? selectedAge(data, params.get("age"), hashId) : null;
 
@@ -44,11 +52,18 @@ export default function MilestonesPage() {
   useEffect(() => {
     if (!data || jump === "" || jumped.current === jump) return;
     const el = document.getElementById(hashId);
-    if (!el) return;
+    if (!el) {
+      // 목록에 없는 번호면 앞 화면의 자리에 남지 않게 맨 위에서 연다(뒤로 가기는 그대로).
+      if (!back && topped.current !== jump && !data.items.some((i) => i.id === hashId)) {
+        topped.current = jump;
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+      return;
+    }
     jumped.current = jump;
     el.scrollIntoView({ block: "start" });
     el.focus({ preventScroll: true });
-  }, [data, hashId, jump, age]);
+  }, [data, hashId, jump, age, back]);
 
   const answer = (id: string, value: Answer | null) => {
     if (recorder === null) {

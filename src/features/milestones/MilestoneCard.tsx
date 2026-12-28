@@ -1,4 +1,5 @@
 // 이정표 한 항목: 글·출처·알림장 후보·가족의 답. 상태는 부모가 준다(미리보기에서도 쓴다).
+import { useRef } from "react";
 import { Link } from "react-router-dom";
 import { ChipRadioGroup } from "../../components/ChipRadioGroup";
 import { formatShortKo, formatYmdKo, seoulDateOf } from "../../lib/dateFormat";
@@ -27,6 +28,7 @@ export function MilestoneCard({
 }) {
   const answer = draft ? draft.answer : (item.check?.answer ?? null);
   const textId = `ms-text-${item.id}`;
+  const hold = useRef<number>(undefined);
   return (
     <article
       className="card ms-item"
@@ -77,7 +79,14 @@ export function MilestoneCard({
               type="button"
               className="btn"
               data-fb="milestones.clear"
-              onClick={() => {
+              onClick={(e) => {
+                // 줄이 사라져 카드가 줄면 두 번째 누름이 아래 링크를 연다: 1초 동안 높이를 지킨다.
+                const card = e.currentTarget.closest("article");
+                if (card) {
+                  card.style.minHeight = `${String(card.getBoundingClientRect().height)}px`;
+                  window.clearTimeout(hold.current);
+                  hold.current = window.setTimeout(() => (card.style.minHeight = ""), 1_000);
+                }
                 onAnswer(null);
               }}
             >

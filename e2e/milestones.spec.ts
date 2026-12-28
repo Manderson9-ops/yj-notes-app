@@ -359,7 +359,7 @@ for (const large of [false, true]) {
         test("axe 0, 터치 48px, 가로 넘침 없음", async ({ page }, info) => {
           await prefs(page, theme, large, false);
           await login(page);
-          const check = async (name: string) => {
+          const check = async (name: string, shot = true) => {
             await settle(page);
             await noHorizontalOverflow(page);
             for (const loc of await page.locator("main :is(.chip, .btn, .ms-chip, a.card)").all()) {
@@ -368,7 +368,7 @@ for (const large of [false, true]) {
             }
             await tallViewport(page);
             expect(await seriousViolations(page), name).toEqual([]);
-            if (info.project.name === "mobile-chromium" && !large && scheme === "light")
+            if (shot && info.project.name === "mobile-chromium" && !large && scheme === "light")
               await stableShot(page, `${name}-${theme}-${scheme}`, true);
             await page.setViewportSize({ width: 360, height: 740 });
           };
@@ -386,6 +386,23 @@ for (const large of [false, true]) {
           await page.getByRole("button", { name: "마음 남기기" }).click();
           await expect(page.getByRole("listitem").filter({ hasText: "할머니" })).toBeVisible();
           await check("note-family");
+
+          // 답한 상태: 홈의 「답 고치기」, 이정표의 「답 지우기」·지켜봐요, 채워진 요약.
+          await page.evaluate('localStorage.setItem("yj.recorder", "엄마")');
+          await page.goto("/");
+          const today = page.getByRole("region", { name: "오늘 하나만" });
+          await today.getByRole("button", { name: "아직 못 봤어요" }).click();
+          await expect(today.getByRole("link", { name: "답 고치기" })).toBeVisible();
+          await check("home-answered", false);
+          await page.goto("/milestones");
+          await expect(page.getByRole("button", { name: "답 지우기" }).first()).toBeVisible();
+          await expect(page.getByRole("link", { name: "물어보기" }).first()).toBeVisible();
+          await check("milestones-answered", false);
+          await page.goto("/milestones/summary");
+          await expect(
+            page.getByRole("listitem").filter({ hasText: "합성 이정표" }),
+          ).not.toHaveCount(0);
+          await check("milestones-summary-filled", false);
         });
       });
     }
@@ -542,6 +559,87 @@ test("못 본 메모가 있으면 취소하지 않고 알리며, 한 번 더 누
   await heart.click();
   await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
   await other.close();
+});
+
+for (const first of ["메모 남기기", "마음 남기기", "취소"]) {
+  for (const second of ["마음 남기기", "메모 남기기"]) {
+    const what = first === "취소" ? "취소" : `${first}로 남기기`;
+    test(`${what}가 거절된 뒤 「${second}」를 누른다`, async ({ page, browser }) => {
+      const cancel = first === "취소";
+      await prefs(page);
+      await login(page);
+      await page.goto("/notes/2020-03-05");
+      const heart = page.getByRole("button", { name: "마음 남기기" });
+      const memo = page.getByRole("textbox", { name: "짧은 메모" });
+      const mine = page.getByRole("listitem").filter({ hasText: "엄마" });
+      if (cancel) {
+        await heart.click();
+        await expect(mine).toBeVisible();
+      }
+      await expect(memo).toBeVisible();
+
+      // 누르기 전에 이 화면이 다시 읽지 않게 잡아 둔다(창 포커스로 먼저 읽으면 거절이 아니라 본 메모다).
+      let holding = true;
+      await page.route("**/api/notes/2020-03-05", (route) =>
+        holding ? undefined : route.continue(),
+      );
+      // 같은 서버를 보는 다른 기기가 그사이 메모를 남긴다.
+      const other = await browser.newContext();
+      await other.addCookies(await page.context().cookies());
+      await other.addInitScript(() => {
+        localStorage.setItem("yj.recorder", "엄마");
+      });
+      const there = await other.newPage();
+      await there.goto("/notes/2020-03-05");
+      await there.getByRole("textbox", { name: "짧은 메모" }).fill("합성 다른 기기 메모");
+      await there.getByRole("button", { name: "메모 남기기" }).click();
+      await expect(there.getByRole("listitem").filter({ hasText: "합성 다른 기기" })).toBeVisible();
+      await other.close();
+
+      if (!cancel) await memo.fill("합성 내 메모");
+      await (cancel ? heart : page.getByRole("button", { name: first })).click();
+      holding = false;
+      await expect(page.getByRole("alert")).toContainText("이 화면에 없던 메모가 있어");
+      await expect(mine).toContainText("합성 다른 기기 메모");
+      if (cancel && second === "메모 남기기") await memo.fill("합성 내 메모");
+      await page.getByRole("button", { name: second }).click();
+      if (cancel && second === "마음 남기기")
+        await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
+      else await expect(mine).toContainText("합성 내 메모");
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      // 새로 고쳐도 서버에 같은 것이 남아 있다.
+      await page.reload();
+      if (cancel && second === "마음 남기기")
+        await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
+      else await expect(mine).toContainText("합성 내 메모");
+    });
+  }
+}
+
+test("「답 지우기」를 빠르게 두 번 눌러도 아래 링크가 눌리지 않는다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones");
+  const last = page.getByRole("article").last();
+  await last.getByRole("radio", { name: "집에서 봤어요" }).click();
+  await expect(last.getByTestId("ms-who")).toBeVisible();
+  const clear = last.getByRole("button", { name: "답 지우기" });
+  // 아래에 더 넘길 것이 있는 자리에서 누른다(맨 끝에서는 줄어든 만큼 화면이 따라 올라간다).
+  await page.evaluate(
+    "scrollTo(0, [...document.querySelectorAll('[data-fb=\"milestones.clear\"]')].at(-1).getBoundingClientRect().top + scrollY - 300)",
+  );
+  const link = page.getByRole("link", { name: "검진 때 가져갈 한 장" });
+  const before = await link.boundingBox();
+  const box = await clear.boundingBox();
+  const x = (box?.x ?? 0) + (box?.width ?? 0) / 2;
+  const y = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+  await page.mouse.click(x, y);
+  await expect(clear).toHaveCount(0);
+  expect(await link.boundingBox()).toEqual(before);
+  await page.mouse.click(x, y);
+  await expect(page).toHaveURL(/\/milestones$/);
+  // 1초 뒤에는 잡아 둔 높이를 푼다.
+  await expect(last).not.toHaveAttribute("style", /min-height/);
 });
 
 test("어두운 화면에서 인쇄해도 종이 바탕이 희다", async ({ page }) => {

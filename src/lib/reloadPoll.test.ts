@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const load = async (pressedAgo: number | null) => {
   vi.resetModules();
   localStorage.clear();
-  if (pressedAgo !== null) localStorage.setItem("yj.pressed", String(Date.now() - pressedAgo));
+  if (pressedAgo !== null) localStorage.setItem("yj.pressed-at", String(Date.now() - pressedAgo));
   return (await import("./reloadPoll")).reloadPoll;
 };
 
@@ -27,9 +27,16 @@ describe("reloadPoll", () => {
     expect(poll()).toBe(false);
   });
 
+  it("순서용 값이 앞선 때에 머물러 있어도 실제 누른 시각으로 돈다", async () => {
+    vi.resetModules();
+    localStorage.setItem("yj.pressed", String(Date.now() + 86_400_000));
+    localStorage.setItem("yj.pressed-at", String(Date.now()));
+    expect((await import("./reloadPoll")).reloadPoll()).toBe(3_000);
+  });
+
   it("연 뒤에 누른 것 때문에는 돌지 않는다", async () => {
     const poll = await load(null);
-    localStorage.setItem("yj.pressed", String(Date.now()));
+    localStorage.setItem("yj.pressed-at", String(Date.now()));
     expect(poll()).toBe(false);
   });
 });

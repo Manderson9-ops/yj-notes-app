@@ -25,14 +25,19 @@ import { ANSWER_LABEL, COPY } from "./copy";
 import { LABELS } from "./labels";
 
 // 서버가 같은 기기의 늦게 온 앞 저장을 버리도록 기기 표시(임의 값)와 늘 커지는 누른 때를 싣는다.
+const DEVICE_RE = /^[A-Za-z0-9-]{8,40}$/;
 const pageDevice = Math.random().toString(36).slice(2).padEnd(8, "0");
 let pressedAt = 0;
 function press() {
   let device = pageDevice;
   pressedAt = Math.max(Date.now(), pressedAt + 1);
   try {
-    device = localStorage.getItem("yj.device") ?? device;
+    const stored = localStorage.getItem("yj.device") ?? "";
+    // 서버 규칙에 맞지 않는 값은 저장이 거절되므로 새로 만든다.
+    if (DEVICE_RE.test(stored)) device = stored;
     localStorage.setItem("yj.device", device);
+    // 새로 고친 화면의 다시 읽기(reloadPoll)는 순서용 값이 아니라 실제 누른 시각을 본다.
+    localStorage.setItem("yj.pressed-at", String(Date.now()));
     pressedAt = Math.max(pressedAt, (Number(localStorage.getItem("yj.pressed")) || 0) + 1);
     localStorage.setItem("yj.pressed", String(pressedAt));
   } catch {
@@ -89,6 +94,15 @@ async function applyCheck(qc: QueryClient, id: string, check: Check | null) {
   void qc.invalidateQueries({ queryKey: homeTodayKey });
 }
 
+interface Kept {
+  line: string;
+  updatedAt: string;
+  /** 남기려다 거절됐다(다음 하트 누름도 남기기다) */
+  on: boolean;
+  /** 메모를 비우려던 것이다 */
+  erase: boolean;
+}
+
 export interface Saving {
   /** 누른 차례(앱에서 하나로 센다) */
   seq: number;
@@ -96,8 +110,8 @@ export interface Saving {
   draft?: { answer: Answer | null } | undefined;
   /** 보낸 가족 반응. 실패해도 남겨 쓰던 메모를 칸에 되돌린다 */
   reaction?: { on: boolean; note?: string | null | undefined } | undefined;
-  /** 다른 기기의 메모를 지키려고 쓰지 않았다는 알림(그 날 화면에서만 보인다) */
-  kept?: { line: string; updatedAt: string } | undefined;
+  /** 화면에 없던 메모를 지키려고 쓰지 않았다는 알림(그 날 화면에서만 보인다) */
+  kept?: Kept | undefined;
   /** 저장하지 못한 이정표 답 */
   failed?: Answer | null | undefined;
   error?: string | undefined;
@@ -155,10 +169,15 @@ export function useSettleReactions(date: string, reactions: NoteReaction[]) {
 /** 가족 반응의 저장 키(이정표 답의 키는 번호 그대로다) */
 export const reactionKey = (date: string, recorder: Recorder) => `note:${date}:${recorder}`;
 
+// 없는 브라우저에서는 끊지 않고 보낸다.
+const after = (ms: number): { signal?: AbortSignal } =>
+  "timeout" in AbortSignal ? { signal: AbortSignal.timeout(ms) } : {};
 /** 답이 오지 않는 저장을 실패로 알리는 때. */
-const limit = () => AbortSignal.timeout(15_000);
+const limit = () => after(15_000);
 /** 실패한 저장이 정말 안 들어갔는지 서버에 묻는 때. 둘을 합쳐 20초 안에 알린다. */
-const recheck = () => AbortSignal.timeout(5_000);
+const recheck = () => after(5_000);
+/** 실패로 알린 뒤 늦게 들어갔는지 한 번 더 보는 때. */
+const LATE_MS = 10_000;
 
 /** 키별 마지막 차례. 캐시를 지워도 남아야 해서 캐시 밖에 둔다. */
 const lines = new WeakMap<QueryClient, Map<string, number>>();
@@ -175,6 +194,8 @@ function enqueue<T>(
   sent: Promise<T>,
   settle: (sent: Promise<T>, latest: () => boolean) => Promise<Saving["kept"]>,
   refresh: () => void,
+  /** 서버를 읽어 보낸 값이 들어가 있는가 */
+  landed: () => Promise<boolean>,
 ) {
   const put = (entry: Saving | undefined) => {
     qc.setQueryDefaults(saveKey, { gcTime: Infinity });
@@ -210,6 +231,18 @@ function enqueue<T>(
         // 응답 본문이 깨지면 이유가 비므로 연결 안내를 준다.
         const error = `${what ? `「${what}」 ` : ""}${COPY.saveFailed} ${(errorLine(e) ?? "") || "연결을 확인해 주세요"}`;
         put({ seq, reaction: value.reaction, failed: value.draft?.answer, error });
+        // 늦게 들어간 저장이면 알림을 거둔다. 로그아웃했거나 다시 눌렀으면 읽지 않는다.
+        const same = () => qc.getQueryData<SaveState>(saveKey)?.[key]?.seq === seq;
+        setTimeout(() => {
+          if (!same()) return;
+          void landed()
+            .catch(() => false)
+            .then((ok) => {
+              if (!same()) return;
+              if (ok) dropFailed(qc, (k) => k === key);
+              refresh();
+            });
+        }, LATE_MS);
       }
     }
   })();
@@ -219,6 +252,8 @@ function refreshChecks(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: milestonesKey });
   void qc.invalidateQueries({ queryKey: homeTodayKey });
 }
+
+const readChecks = () => api("GET", "/milestones", { schema: milestonesSchema, ...recheck() });
 
 async function sendCheck(
   qc: QueryClient,
@@ -234,10 +269,7 @@ async function sendCheck(
     const status = e instanceof ApiError ? e.status : undefined;
     if (status === 401) throw e;
     // 답만 끊겼을 수 있다: 서버 값이 보낸 값과 같으면 저장된 것이다.
-    const list = await api("GET", "/milestones", {
-      schema: milestonesSchema,
-      signal: recheck(),
-    }).catch(() => null);
+    const list = await readChecks().catch(() => null);
     const item = list?.items.find((i) => i.id === id);
     if (item && (item.check?.answer ?? null) === answer) {
       if (latest()) await applyCheck(qc, id, item.check);
@@ -256,7 +288,7 @@ export function useCheckSaver() {
     (id: string, answer: Answer | null, recorder: Recorder) => {
       const sent = api("PUT", `/milestones/${encodeURIComponent(id)}`, {
         body: { answer, recorder, ...press() },
-        signal: limit(),
+        ...limit(),
         keepalive: true,
         schema: checkResultSchema,
       });
@@ -268,6 +300,10 @@ export function useCheckSaver() {
         (s, latest) => sendCheck(qc, id, answer, s, latest),
         () => {
           refreshChecks(qc);
+        },
+        async () => {
+          const item = (await readChecks()).items.find((i) => i.id === id);
+          return !!item && (item.check?.answer ?? null) === answer;
         },
       );
     },
@@ -294,7 +330,7 @@ export function useReactionSaver(date: string) {
     const at = press();
     // 늦게 온 앞 누름이거나 못 본 메모가 있으면 서버가 지금 저장된 반응(없으면 null)을 준다.
     const schema = noteReactionSchema.nullable();
-    const options = { signal: limit(), keepalive: true, schema };
+    const options = { ...limit(), keepalive: true, schema };
     // 메모 글은 주소에 넣지 않는다.
     const sent = on
       ? api("PUT", path, {
@@ -310,6 +346,7 @@ export function useReactionSaver(date: string) {
     const refresh = () => {
       void qc.invalidateQueries({ queryKey: key });
     };
+    const readDay = () => api("GET", `/notes/${date}`, { schema: noteDaySchema, ...recheck() });
     const settle = async (s: typeof sent, latest: () => boolean) => {
       let reaction: NoteReaction | null = null;
       try {
@@ -317,10 +354,7 @@ export function useReactionSaver(date: string) {
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) throw e;
         // 답만 끊겼을 수 있다(이정표 답과 같다).
-        const now = await api("GET", `/notes/${date}`, {
-          schema: noteDaySchema,
-          signal: recheck(),
-        }).catch(() => null);
+        const now = await readDay().catch(() => null);
         const found = now?.reactions.find((r) => r.recorder === recorder);
         if (!now || !sameReaction(found, on, note)) throw e;
         reaction = found ?? null;
@@ -337,11 +371,17 @@ export function useReactionSaver(date: string) {
       else if (reaction?.note) {
         const what = on ? COPY.keptNote : COPY.keptDelete;
         const again = on ? COPY.keptNoteAgain : COPY.keptDeleteAgain;
-        return { line: `${COPY.kept} ${what} ${again}`, updatedAt: reaction.updatedAt };
+        const line = `${COPY.kept} ${what} ${again}`;
+        return { line, updatedAt: reaction.updatedAt, on, erase: note === null };
       }
       return undefined;
     };
-    enqueue(qc, reactionKey(date, recorder), { reaction: { on, note } }, sent, settle, refresh);
+    const landed = async () => {
+      const found = (await readDay()).reactions.find((r) => r.recorder === recorder);
+      return sameReaction(found, on, note);
+    };
+    const value = { reaction: { on, note } };
+    enqueue(qc, reactionKey(date, recorder), value, sent, settle, refresh, landed);
   };
   return { state, save };
 }

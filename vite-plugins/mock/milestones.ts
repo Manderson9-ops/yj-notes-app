@@ -142,7 +142,12 @@ export async function handleReaction(req: IncomingMessage, date: string, ctx: Mo
     return;
   }
   const sent = reactionBodySchema.parse(raw).note;
-  const note = sent === undefined ? (mine?.note ?? null) : sent === "" ? null : sent;
+  // 메모 없는 하트는 있는 반응을 그대로 둔다.
+  if (sent === undefined && mine) {
+    ctx.send(200, mine, headers);
+    return;
+  }
+  const note = sent === "" ? null : (sent ?? null);
   // 같은 밀리초에 두 번 써도 seen 이 가려지게 앞 값과 다른 때를 쓴다.
   const at = Math.max(Date.now(), mine ? Date.parse(mine.updatedAt) + 1 : 0);
   const saved = { recorder, note, updatedAt: new Date(at).toISOString() };

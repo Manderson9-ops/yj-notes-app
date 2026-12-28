@@ -262,8 +262,12 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
           `INSERT INTO note_reaction (date, recorder, note, updated_at) SELECT ?, ?, ?, ? WHERE ${unseen}
            AND NOT EXISTS (SELECT 1 FROM note_reaction
              WHERE date = ? AND recorder = ? AND note IS NOT NULL AND updated_at <> ?)
-           ON CONFLICT (date, recorder) DO UPDATE SET
-             ${note === undefined ? "" : "note = excluded.note, "}updated_at = excluded.updated_at`,
+           ON CONFLICT (date, recorder) DO ${
+             // 메모 없는 하트는 있는 반응을 건드리지 않는다(updated_at 이 바뀌면 다른 기기가 헛거절을 받는다).
+             note === undefined
+               ? "NOTHING"
+               : "UPDATE SET note = excluded.note, updated_at = excluded.updated_at"
+           }`,
         )
         .bind(
           date,

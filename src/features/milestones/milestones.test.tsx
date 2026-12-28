@@ -3,9 +3,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteDaySchema } from "../../lib/notesSchemas";
 import { createQueryClient, handleLogout, handleUnauthorized } from "../../lib/queryClient";
@@ -1375,5 +1375,282 @@ describe("사용 흐름", () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2020-03-05T03:00:00.000Z"));
     fireEvent(window, new Event("beforeprint"));
     expect(screen.getByText(/만든 날/)).toHaveTextContent("2020년 3월 5일");
+  });
+});
+
+describe("심사 지적", () => {
+  const at = "2020-03-02T00:00:00.000Z";
+  const later = "2020-03-02T01:00:00.000Z";
+  const base = noteDaySchema.parse({
+    date: "2020-03-02",
+    class: "합성반",
+    ageMonths: 1,
+    items: [],
+    prev: null,
+    next: null,
+  });
+  const theirs = { recorder: "엄마" as const, note: "다른 기기 메모", updatedAt: later };
+  const today = { milestone: item("A"), answeredToday: false, onThisDay: null };
+  let current: typeof base = base;
+  const memo = () => screen.findByRole("textbox", { name: "짧은 메모" });
+  const heart = () => screen.getByRole("button", { name: "마음 남기기" });
+  const keep = () => screen.getByRole("button", { name: "메모 남기기" });
+  const sent = async (n: number) => {
+    await waitFor(() => {
+      expect(writes).toHaveLength(n);
+    });
+  };
+  function Go({ to }: { to: string }) {
+    const navigate = useNavigate();
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          void navigate(to);
+        }}
+      >
+        이동
+      </button>
+    );
+  }
+  const app = (start: string, go = "/") => {
+    const qc = createQueryClient();
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[start]}>
+          <Go to={go} />
+          <Routes>
+            <Route path="/" element={<TodayCards />} />
+            <Route path="/notes/:date" element={<NoteDetailPage />} />
+            <Route path="/milestones" element={<MilestonesPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return { qc, view };
+  };
+  const openNote = (reactions: object[] = []) => {
+    current = { ...base, reactions: reactions as typeof base.reactions };
+    stubFetch((url) => json(url.includes("/home/today") ? today : current));
+    return app("/notes/2020-03-02");
+  };
+  const refocus = () => window.dispatchEvent(new Event("focus"));
+  beforeEach(() => {
+    window.scrollTo = vi.fn();
+    current = base;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(["메모 남기기", "마음 남기기", "취소"])(
+    "%s가 거절된 뒤의 두 번째 누름은 하트도 「메모 남기기」도 뜻대로 간다",
+    async (first) => {
+      for (const second of ["마음 남기기", "메모 남기기"]) {
+        writes = [];
+        const cancel = first === "취소";
+        const { view } = openNote(cancel ? [{ ...theirs, note: null, updatedAt: at }] : []);
+        const box = await memo();
+        if (!cancel) await userEvent.type(box, "내 메모");
+        await userEvent.click(screen.getByRole("button", { name: cancel ? "마음 남기기" : first }));
+        await sent(1);
+        current = { ...base, reactions: [theirs] };
+        writes[0]?.respond(json(theirs));
+        await screen.findByRole("alert");
+        // 취소하다 거절된 뒤의 「메모 남기기」는 새 글을 써야 켜진다.
+        if (cancel && second === "메모 남기기") await userEvent.type(box, " 덧붙임");
+        await userEvent.click(screen.getByRole("button", { name: second }));
+        await sent(2);
+        if (cancel && second === "마음 남기기") {
+          const q = new URL(writes[1]?.url ?? "", "http://x").searchParams;
+          expect(q.get("seen")).toBe(later);
+        } else {
+          expect(writes[1]?.body).toMatchObject({
+            note: cancel ? "다른 기기 메모 덧붙임" : "내 메모",
+            seen: later,
+          });
+        }
+        view.unmount();
+      }
+    },
+    15_000,
+  );
+
+  it("남기기가 거절된 뒤 칸을 비우고 하트를 눌러도 저장된 메모를 지우지 않는다", async () => {
+    openNote();
+    const box = await memo();
+    await userEvent.type(box, "내 메모");
+    await userEvent.click(keep());
+    await sent(1);
+    current = { ...base, reactions: [theirs] };
+    writes[0]?.respond(json(theirs));
+    await screen.findByRole("alert");
+    await userEvent.clear(box);
+    await userEvent.click(heart());
+    await sent(2);
+    expect(writes[1]?.body.recorder).toBe("엄마");
+    expect(writes[1]?.body).not.toHaveProperty("note");
+  });
+
+  it("거절 알림은 「다른 기기」라고 단정하지 않는다", async () => {
+    openNote([{ ...theirs, note: null, updatedAt: at }]);
+    await memo();
+    await userEvent.click(heart());
+    await sent(1);
+    current = { ...base, reactions: [theirs] };
+    writes[0]?.respond(json(theirs));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "이 화면에 없던 메모가 있어 지우지 않았어요. 지우려면 한 번 더 눌러 주세요.",
+    );
+  });
+
+  it("쓰던 글이 저장된 메모와 다르면 바뀐다고(비었으면 지워진다고) 알린다", async () => {
+    openNote();
+    const box = await memo();
+    await userEvent.type(box, "내 메모");
+    expect(screen.queryByText(/남기면 저장된 메모가/)).toBeNull();
+    current = { ...base, reactions: [theirs] };
+    refocus();
+    expect(await screen.findByText("남기면 저장된 메모가 이 글로 바뀌어요.")).toBeInTheDocument();
+    await userEvent.clear(box);
+    expect(screen.getByText("남기면 저장된 메모가 지워져요.")).toBeInTheDocument();
+  });
+
+  it("쓰던 메모를 두고 홈으로 가도 React 경고가 없다", async () => {
+    const errors = vi.spyOn(console, "error");
+    openNote();
+    await userEvent.type(await memo(), "쓰던 메모");
+    await userEvent.click(screen.getByRole("button", { name: "이동" }));
+    await screen.findByText("합성 이정표 A");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("이모지 묶음이 통째로 빠져 200자가 안 돼도 한도를 알린다", async () => {
+    openNote();
+    fireEvent.change(await memo(), { target: { value: `${"가".repeat(198)}👨‍👩‍👧` } });
+    expect(screen.getByText("200자까지만 적혀요.")).toBeInTheDocument();
+    fireEvent.change(await memo(), { target: { value: "가" } });
+    expect(screen.queryByText("200자까지만 적혀요.")).toBeNull();
+  });
+
+  it("AbortSignal.timeout 이 없어도 저장이 나가고, 규칙에 안 맞는 기기 표시는 새로 만든다", async () => {
+    const original = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
+    Reflect.deleteProperty(AbortSignal, "timeout");
+    localStorage.setItem("yj.device", "x y");
+    try {
+      openNote();
+      await memo();
+      await userEvent.click(heart());
+      await sent(1);
+      expect(writes[0]?.body.device).toMatch(/^[A-Za-z0-9-]{8,40}$/);
+      expect(localStorage.getItem("yj.device")).toBe(writes[0]?.body.device);
+      expect(Number(localStorage.getItem("yj.pressed-at"))).toBeGreaterThan(0);
+    } finally {
+      if (original) Object.defineProperty(AbortSignal, "timeout", original);
+    }
+  });
+
+  const failAnswer = async () => {
+    stubFetch((url) => json(url.includes("/home/today") ? today : data));
+    const { qc } = app("/");
+    const button = await screen.findByRole("button", { name: "집에서 봤어요" });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(button);
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    return qc;
+  };
+  const answered = {
+    ...data,
+    items: [item("A", { check: { answer: "seen", recorder: "엄마", updatedAt: at } }), item("B")],
+  };
+
+  it("실패로 알린 저장이 늦게 들어가면 10초 뒤 알림을 거둔다", async () => {
+    await failAnswer();
+    stubFetch((url) =>
+      json(
+        url.includes("/home/today") ? { ...today, milestone: null, answeredToday: true } : answered,
+      ),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+    expect(screen.getByText("「집에서 봤어요」로 적었어요")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("로그아웃했으면 10초 뒤에 읽지 않는다", async () => {
+    const qc = await failAnswer();
+    handleLogout(qc);
+    const calls = vi.mocked(fetch).mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(calls);
+    vi.useRealTimers();
+  });
+
+  it("늦게 들어간 메모도 알림을 거두고, 같아진 초안은 다음 메모를 가리지 않는다", async () => {
+    openNote();
+    const box = await memo();
+    await userEvent.type(box, "내 메모");
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(keep());
+    await sent(1);
+    writes[0]?.respond(json({}, 500));
+    await screen.findByRole("alert");
+    current = { ...base, reactions: [{ ...theirs, note: "내 메모", updatedAt: at }] };
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+    current = { ...base, reactions: [theirs] };
+    refocus();
+    await waitFor(() => {
+      expect(box).toHaveValue("다른 기기 메모");
+    });
+    vi.useRealTimers();
+  });
+
+  it("홈의 방금 답은 창으로 돌아오면 거두고, 저장 중이면 둔다", async () => {
+    stubFetch((url) => json(url.includes("/home/today") ? today : data));
+    app("/");
+    await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
+    refocus();
+    expect(screen.getByText("저장하고 있어요")).toBeInTheDocument();
+    stubFetch(() => json({ ...today, milestone: null, answeredToday: true }));
+    writes[0]?.respond(saved("seen"));
+    await screen.findByRole("link", { name: "답 고치기" });
+    await act(() => Promise.resolve());
+    act(() => {
+      screen.getByRole("link", { name: "답 고치기" }).focus();
+      refocus();
+    });
+    expect(screen.getByText("오늘은 답했어요")).toHaveFocus();
+    expect(screen.queryByRole("link", { name: "답 고치기" })).toBeNull();
+  });
+
+  it("「답 지우기」 뒤 1초 동안 카드 높이를 지킨다", async () => {
+    stubFetch(() => json(answered));
+    app("/milestones");
+    const clear = await screen.findByRole("button", { name: "답 지우기" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(clear);
+    expect(card("A").style.minHeight).toBe("0px");
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(card("A").style.minHeight).toBe("");
+    vi.useRealTimers();
+  });
+
+  it("목록에 없는 # 번호는 맨 위에서 연다", async () => {
+    stubFetch(() => json(data));
+    const scroll = vi.fn();
+    window.scrollTo = scroll;
+    app("/", "/milestones#none");
+    await userEvent.click(screen.getByRole("button", { name: "이동" }));
+    await screen.findByText("합성 이정표 A");
+    expect(scroll).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
   });
 });
