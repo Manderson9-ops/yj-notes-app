@@ -265,6 +265,11 @@ export const FEEDBACK_ANCHORS = {
   "home.today": { label: "오늘 하나만 카드", src: "src/features/milestones/TodayCards.tsx" },
   "home.today.answer": { label: "오늘 답 단추", src: "src/features/milestones/TodayCards.tsx" },
   "home.today.who": { label: "오늘 기록자 칩", src: "src/features/milestones/TodayCards.tsx" },
+  "home.today.who.change": {
+    label: "오늘 기록자 바꾸기",
+    src: "src/features/milestones/TodayCards.tsx",
+  },
+  "home.today.edit": { label: "답 고치기", src: "src/features/milestones/TodayCards.tsx" },
   "home.today.all": { label: "이정표 모두 보기", src: "src/features/milestones/TodayCards.tsx" },
   "home.onthisday": { label: "작년 오늘 카드", src: "src/features/milestones/TodayCards.tsx" },
   "library.milestones": { label: "발달 이정표 카드", src: "src/features/library/LibraryPage.tsx" },
@@ -273,6 +278,10 @@ export const FEEDBACK_ANCHORS = {
     src: "src/features/milestones/MilestonesPage.tsx",
   },
   "milestones.who": { label: "기록자 칩", src: "src/features/milestones/MilestonesPage.tsx" },
+  "milestones.who.change": {
+    label: "기록자 바꾸기",
+    src: "src/features/milestones/MilestonesPage.tsx",
+  },
   "milestones.age": { label: "나이 칩", src: "src/features/milestones/MilestonesPage.tsx" },
   "milestones.empty": {
     label: "이정표 빈 화면",

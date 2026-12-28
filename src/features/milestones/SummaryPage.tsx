@@ -1,5 +1,6 @@
 // S45 검진 때 가져갈 한 장: 고른 목록의 글만 네 묶음으로(개수·판정 없음). 「물어볼 것」은 저장·전송하지 않는다.
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router-dom";
 import { Screen } from "../../components/Screen";
 import { Skeleton } from "../../components/motion";
@@ -16,8 +17,22 @@ export default function SummaryPage() {
   const q = useMilestones();
   const [params] = useSearchParams();
   const [memo, setMemo] = useState("");
-  // 목록을 읽은 날. 자정을 넘겨 다시 보면 새로 읽어 날짜도 바뀐다.
-  const today = seoulDateOf(q.dataUpdatedAt);
+  // 목록을 읽은 날. 켜 둔 채 자정을 넘겨 인쇄하면(단추·브라우저 메뉴 모두) 인쇄하는 날로 바꾼다.
+  const [printedOn, setPrintedOn] = useState("");
+  useEffect(() => {
+    const stamp = () => {
+      // 인쇄 화면을 만들기 전에 그려 둔다.
+      flushSync(() => {
+        setPrintedOn(seoulDateOf(Date.now()));
+      });
+    };
+    window.addEventListener("beforeprint", stamp);
+    return () => {
+      window.removeEventListener("beforeprint", stamp);
+    };
+  }, []);
+  const readOn = seoulDateOf(q.dataUpdatedAt);
+  const today = printedOn > readOn ? printedOn : readOn;
   const state = useSaveState();
   const data = q.data;
   const age = data ? selectedAge(data, params.get("age")) : null;

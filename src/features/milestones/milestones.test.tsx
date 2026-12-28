@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteDaySchema } from "../../lib/notesSchemas";
 import { createQueryClient, handleLogout, handleUnauthorized } from "../../lib/queryClient";
@@ -103,18 +103,14 @@ describe("이정표 답 저장", () => {
     expect(radio("A", "집에서 봤어요")).not.toBeChecked();
   });
 
-  it("같은 항목을 빨리 바꾸면 차례로 보내 마지막 값이 남고, 다른 항목은 서로 덮지 않는다", async () => {
+  it("누르는 즉시 보내고 늘 커지는 누른 때를 싣는다. 늦게 온 앞 응답은 표시를 바꾸지 않는다", async () => {
     mount(<MilestonesPage />);
     await screen.findByText("합성 이정표 A");
     await userEvent.click(radio("A", "집에서 봤어요"));
     await userEvent.click(radio("A", "아직 못 봤어요"));
     await userEvent.click(radio("B", "잘 모르겠어요"));
-    // A 의 두 번째 저장은 첫 번째가 끝난 뒤에 나간다.
-    await waitFor(() => {
-      expect(writes).toHaveLength(2);
-    });
-    expect(writes.map((w) => w.body.answer)).toEqual(["seen", "unsure"]);
-    // 저장 뒤에는 목록을 다시 읽는다: 서버가 마지막 값을 준다.
+    expect(writes.map((w) => w.body.answer)).toEqual(["seen", "not_yet", "unsure"]);
+    expect(writes[1]?.body.pressedAt).toBeGreaterThan(writes[0]?.body.pressedAt ?? Infinity);
     const kept = (answer: string) => ({
       answer,
       recorder: "엄마",
@@ -126,37 +122,47 @@ describe("이정표 답 저장", () => {
         items: [item("A", { check: kept("not_yet") }), item("B", { check: kept("unsure") })],
       }),
     );
-    writes[0]?.respond(saved("seen"));
-    await waitFor(() => {
-      expect(writes).toHaveLength(3);
-    });
-    expect(writes[2]?.body.answer).toBe("not_yet");
-    expect(radio("A", "아직 못 봤어요")).toBeChecked();
-    writes[1]?.respond(saved("unsure"));
-    writes[2]?.respond(saved("not_yet"));
+    // 응답이 뒤바뀌어 온다.
+    writes[1]?.respond(saved("not_yet"));
+    writes[2]?.respond(saved("unsure"));
     expect(await within(card("A")).findByTestId("ms-who")).toHaveTextContent("엄마");
+    writes[0]?.respond(saved("seen"));
+    await new Promise((r) => setTimeout(r, 30));
     expect(radio("A", "아직 못 봤어요")).toBeChecked();
     expect(radio("B", "잘 모르겠어요")).toBeChecked();
+    expect(within(card("A")).queryByRole("alert")).toBeNull();
     expect(within(card("A")).getByRole("link", { name: "물어보기" })).toHaveAttribute(
       "href",
       "/ask",
     );
   });
 
-  it("기다리는 사이 다시 바꾸면 가운데 값은 보내지 않는다", async () => {
+  it("뒤 요청만 먼저 실패하고 앞 요청이 나중에 성공하면 앞 답과 뒤 답의 실패를 함께 보인다", async () => {
     mount(<MilestonesPage />);
     await screen.findByText("합성 이정표 A");
     await userEvent.click(radio("A", "집에서 봤어요"));
-    await waitFor(() => {
-      expect(writes).toHaveLength(1);
-    });
     await userEvent.click(radio("A", "아직 못 봤어요"));
-    await userEvent.click(radio("A", "잘 모르겠어요"));
+    writes[1]?.respond(json({}, 500));
+    expect(await within(card("A")).findByRole("alert")).toHaveTextContent("「아직 못 봤어요」");
+    const check = { answer: "seen", recorder: "엄마", updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...data, items: [item("A", { check }), item("B")] }));
     writes[0]?.respond(saved("seen"));
     await waitFor(() => {
-      expect(writes).toHaveLength(2);
+      expect(radio("A", "집에서 봤어요")).toBeChecked();
     });
-    expect(writes[1]?.body.answer).toBe("unsure");
+    expect(within(card("A")).getByRole("alert")).toHaveTextContent("「아직 못 봤어요」");
+  });
+
+  it("앞 요청이 실패해도 뒤 값의 표시는 그대로다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    writes[0]?.respond(json({}, 500));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(within(card("A")).queryByRole("alert")).toBeNull();
+    expect(radio("A", "아직 못 봤어요")).toBeChecked();
+    expect(within(card("A")).getByText("저장하고 있어요")).toBeInTheDocument();
   });
 
   it("기록자가 없으면 저장하지 않고 먼저 고르게 한다", async () => {
@@ -816,7 +822,6 @@ describe("메모 글자 수와 닫히는 화면의 저장", () => {
   };
   const inits = () =>
     vi.mocked(fetch).mock.calls.flatMap(([, i]) => (i?.method === "GET" ? [] : [i]));
-  const hide = () => fireEvent(window, new Event("pagehide"));
 
   it("메모는 서버처럼 코드 포인트로 200자까지 받고, 넘친 만큼은 넣은 자리에서 자른다", async () => {
     mount(<NoteFamily day={day} />);
@@ -876,54 +881,13 @@ describe("메모 글자 수와 닫히는 화면의 저장", () => {
         <MemoryRouter>{el}</MemoryRouter>
       </QueryClientProvider>,
     );
-  /** A 의 첫 답을 보내는 중에 두 번째 답을 줄에 세운다. */
-  const queueTwo = async () => {
-    const qc = createQueryClient();
-    on(qc, <MilestonesPage />);
+
+  it("누를 때마다 같은 기기 표시와 늘 커지는 누른 때를 보낸다(시계가 멈춰도)", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000);
+    on(createQueryClient(), <MilestonesPage />);
     await screen.findByText("합성 이정표 A");
     await userEvent.click(radio("A", "집에서 봤어요"));
-    await sent(1);
     await userEvent.click(radio("A", "아직 못 봤어요"));
-    return qc;
-  };
-  const answers = () => writes.map((w) => w.body.answer);
-
-  const pause = () => new Promise((r) => setTimeout(r, 30));
-
-  it("기다리던 마지막 값은 화면이 닫힐 때 바로 보내고, 되살아난 화면은 다시 보내지 않는다", async () => {
-    await queueTwo();
-    hide();
-    hide();
-    expect(answers()).toEqual(["seen", "not_yet"]);
-    expect(inits()[1]?.keepalive).toBe(true);
-    // 차례가 와도 이미 보낸 요청의 결과를 쓴다(그사이 다른 가족이 바꾼 답을 덮지 않는다).
-    writes[0]?.respond(saved("seen"));
-    await pause();
-    expect(writes).toHaveLength(2);
-    expect(within(card("A")).getByText("저장하고 있어요")).toBeInTheDocument();
-    writes[1]?.respond(saved("not_yet"));
-    await waitFor(() => {
-      expect(screen.queryByText("저장하고 있어요")).toBeNull();
-    });
-    hide();
-    expect(writes).toHaveLength(2);
-  });
-
-  it("닫힐 때 보낸 요청이 실패했으면 다시 보내지 않고 알린다", async () => {
-    await queueTwo();
-    hide();
-    writes[1]?.respond(json({}, 500));
-    writes[0]?.respond(saved("seen"));
-    expect(await within(card("A")).findByRole("alert")).toHaveTextContent(
-      "「아직 못 봤어요」 저장하지 못했어요.",
-    );
-    expect(writes).toHaveLength(2);
-  });
-
-  it("누를 때마다 같은 기기 표시와 늘 커지는 누른 때를 보낸다(닫힐 때 보낸 것도)", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000);
-    await queueTwo();
-    hide();
     const [a, b] = writes.map((w) => w.body);
     expect(a?.device).toMatch(/^[A-Za-z0-9-]{8,40}$/);
     expect(b?.device).toBe(a?.device);
@@ -942,24 +906,37 @@ describe("메모 글자 수와 닫히는 화면의 저장", () => {
     stored.mockRestore();
   });
 
-  it("반응 취소도 기기 표시와 누른 때를 주소에 싣는다", async () => {
-    const mine = { recorder: "엄마", note: null, updatedAt: "2020-03-02T00:00:00.000Z" };
+  it("반응 취소는 기기 표시·누른 때·본 때를 주소에 싣고 메모 글은 싣지 않는다", async () => {
+    const mine = { recorder: "엄마", note: "합성 메모", updatedAt: "2020-03-02T00:00:00.000Z" };
     mount(<NoteFamily day={{ ...day, reactions: [mine] }} />);
     await userEvent.click(screen.getByRole("button", { name: "마음 남기기" }));
     await sent(1);
-    const q = new URL(writes[0]?.url ?? "", "http://x").searchParams;
+    const url = writes[0]?.url ?? "";
+    const q = new URL(url, "http://x").searchParams;
     expect(q.get("device")).toMatch(/^[A-Za-z0-9-]{8,40}$/);
     expect(Number(q.get("pressedAt"))).toBeGreaterThan(0);
+    expect(q.get("seen")).toBe(mine.updatedAt);
+    expect(decodeURIComponent(url)).not.toContain("합성 메모");
   });
 
   it.each([
     ["로그아웃", handleLogout],
     ["401", handleUnauthorized],
-  ])("%s 뒤에는 화면이 닫혀도 기다리던 값을 보내지 않는다", async (_, leave) => {
-    const qc = await queueTwo();
+  ])("%s 뒤에 도착한 앞 응답들은 표시를 만들지 않는다", async (_, leave) => {
+    const qc = createQueryClient();
+    const view = on(qc, <MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await userEvent.click(radio("A", "아직 못 봤어요"));
+    view.unmount();
     leave(qc);
-    hide();
-    expect(writes).toHaveLength(1);
+    writes[0]?.respond(json({ error: "unauthorized", message: "x" }, 401));
+    writes[1]?.respond(saved("not_yet"));
+    await new Promise((r) => setTimeout(r, 30));
+    on(qc, <TodayCards />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText(/저장하지 못한|저장하고 있어요/)).toBeNull();
+    expect(writes).toHaveLength(2);
   });
 });
 
@@ -1085,5 +1062,232 @@ describe("먼저 열어 둔 알림장 상세", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(box).toBeInTheDocument();
     expect(box).toHaveValue("쓰던 메모");
+  });
+});
+
+describe("못 본 메모 지키기(화면)", () => {
+  const at = "2020-03-02T00:00:00.000Z";
+  const later = "2020-03-02T01:00:00.000Z";
+  const base = noteDaySchema.parse({
+    date: "2020-03-02",
+    class: "합성반",
+    ageMonths: 1,
+    items: [],
+    prev: null,
+    next: null,
+  });
+  const theirs = { recorder: "엄마", note: "다른 기기 메모", updatedAt: later };
+  let current = { ...base };
+  const open = (
+    reactions: (typeof theirs)[] | (Omit<typeof theirs, "note"> & { note: null })[],
+  ) => {
+    current = { ...base, reactions };
+    stubFetch(() => json(current));
+    const qc = createQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/notes/2020-03-02"]}>
+          <Routes>
+            <Route path="/notes/:date" element={<NoteDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    return { qc, tree, view: render(tree()) };
+  };
+  const memo = () => screen.findByRole("textbox", { name: "짧은 메모" });
+  const heart = () => screen.getByRole("button", { name: "마음 남기기" });
+  const sent = async (n: number) => {
+    await waitFor(() => {
+      expect(writes).toHaveLength(n);
+    });
+  };
+  beforeEach(() => {
+    window.scrollTo = vi.fn();
+  });
+
+  it("취소가 거절되면 지금 메모를 보이고 알리며, 한 번 더 누르면 본 상태로 지운다", async () => {
+    open([{ recorder: "엄마", note: null, updatedAt: at }]);
+    await memo();
+    await userEvent.click(heart());
+    await sent(1);
+    current = { ...base, reactions: [theirs] };
+    writes[0]?.respond(json(theirs));
+    expect(await screen.findByRole("alert")).toHaveTextContent("지우지 않았어요");
+    expect(await memo()).toHaveValue("다른 기기 메모");
+    expect(heart()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("저장하지 못한 답이 있어요", { exact: false })).toBeNull();
+    await userEvent.click(heart());
+    await sent(2);
+    expect(new URL(writes[1]?.url ?? "", "http://x").searchParams.get("seen")).toBe(later);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("메모가 거절되면 쓰던 글은 칸에 남고, 다시 누르면 새로 본 때를 싣는다", async () => {
+    open([]);
+    await userEvent.type(await memo(), "내 메모");
+    await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+    await sent(1);
+    expect(writes[0]?.body).toMatchObject({ note: "내 메모", seen: "" });
+    current = { ...base, reactions: [theirs] };
+    writes[0]?.respond(json(theirs));
+    expect(await screen.findByRole("alert")).toHaveTextContent("그대로 두었어요");
+    expect(await memo()).toHaveValue("내 메모");
+    await userEvent.click(screen.getByRole("button", { name: "메모 남기기" }));
+    await sent(2);
+    expect(writes[1]?.body).toMatchObject({ note: "내 메모", seen: later });
+  });
+
+  it("쓰던 메모는 화면을 다녀와도 남고, 저장소에는 두지 않으며, 로그아웃하면 지워진다", async () => {
+    const { qc, tree, view } = open([]);
+    await userEvent.type(await memo(), "쓰던 메모");
+    view.unmount();
+    const again = render(tree());
+    expect(await memo()).toHaveValue("쓰던 메모");
+    const stored = [localStorage, sessionStorage].flatMap((s) =>
+      Array.from({ length: s.length }, (_, i) => s.getItem(s.key(i) ?? "")),
+    );
+    expect(JSON.stringify(stored)).not.toContain("쓰던 메모");
+    again.unmount();
+    handleLogout(qc);
+    render(tree());
+    expect(await memo()).toHaveValue("");
+  });
+
+  it("창 포커스만 돌아와도 다시 읽는다", async () => {
+    open([]);
+    const box = await memo();
+    current = { ...base, reactions: [theirs] };
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => {
+      expect(box).toHaveValue("다른 기기 메모");
+    });
+  });
+
+  it("200자에서 자를 때 이모지 묶음을 쪼개지 않는다", async () => {
+    open([]);
+    const box = await memo();
+    fireEvent.change(box, { target: { value: `${"가".repeat(198)}👨‍👩‍👧` } });
+    expect(box).toHaveValue("가".repeat(198));
+  });
+});
+
+describe("사용 흐름", () => {
+  const today = { milestone: item("A"), answeredToday: false, onThisDay: null };
+
+  it("기록자가 정해져 있으면 답하기 전에 보이고, 「바꾸기」로 칩을 열어 바꾼다", async () => {
+    for (const [el, ready] of [
+      [<MilestonesPage key="m" />, "합성 이정표 A"],
+      [<TodayCards key="t" />, "합성 이정표 A"],
+    ] as const) {
+      localStorage.setItem("yj.recorder", "엄마");
+      stubFetch(todayOrList);
+      const view = mount(el);
+      await screen.findByText(ready);
+      expect(screen.getByText("답하는 사람: 엄마")).toBeInTheDocument();
+      expect(screen.queryByRole("radiogroup", { name: "기록한 사람" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "바꾸기" }));
+      expect(screen.getByRole("radio", { name: "엄마" })).toHaveFocus();
+      await userEvent.click(screen.getByRole("radio", { name: "아빠" }));
+      expect(screen.getByText("답하는 사람: 아빠")).toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it("홈에서 답하면 무엇을 골랐는지와 「답 고치기」를 보이고 초점이 거기로 간다", async () => {
+    stubFetch(todayOrList);
+    mount(<TodayCards />);
+    await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
+    const text = screen.getByText("합성 이정표 A");
+    expect(text.parentElement).toHaveFocus();
+    stubFetch(() => json({ ...today, milestone: null, answeredToday: true }));
+    writes[0]?.respond(saved("seen"));
+    expect(await screen.findByText("「집에서 봤어요」로 적었어요")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "답 고치기" })).toHaveAttribute(
+      "href",
+      "/milestones#A",
+    );
+  });
+
+  it("기록자가 없을 때 화살표로 답하면 초점이 기록자 칩에 남는다", async () => {
+    localStorage.removeItem("yj.recorder");
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    radio("A", "집에서 봤어요").focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: "엄마" })).toHaveFocus();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("「물어보기」는 이정표 글과 고른 답이 든 초안을 넘긴다(보내지는 않는다)", async () => {
+    const check = { answer: "not_yet", recorder: "엄마", updatedAt: "2020-03-02T00:00:00.000Z" };
+    stubFetch(() => json({ ...data, items: [item("A", { check })] }));
+    function Draft() {
+      return <p>{(useLocation().state as { draft: string }).draft}</p>;
+    }
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/milestones"]}>
+          <Routes>
+            <Route path="/milestones" element={<MilestonesPage />} />
+            <Route path="/ask" element={<Draft />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole("link", { name: "물어보기" }));
+    expect(
+      screen.getByText(
+        "「합성 이정표 A」 항목은 아직 못 봤어요. 집에서 어떻게 함께 해 보면 좋을까요?",
+      ),
+    ).toBeInTheDocument();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("후보 칩이 있을 때만 설명을 한 번 보인다", async () => {
+    const note = /알림장 후보는 낱말이 비슷한 날이에요/;
+    const view = mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    expect(screen.queryByText(note)).toBeNull();
+    view.unmount();
+    const candidates = ["2020-03-03"];
+    stubFetch(() =>
+      json({ ...data, items: [item("A", { candidates }), item("B", { candidates })] }),
+    );
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    expect(screen.getAllByText(note)).toHaveLength(1);
+  });
+
+  it("「답 고치기」의 # 번호가 다른 나이 목록이면 그 나이로 연다", async () => {
+    stubFetch(() => json({ ...data, items: [item("A"), item("C", { ageMonth: 36 })] }));
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/milestones#C"]}>
+          <MilestonesPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("article", { name: "합성 이정표 C" })).toHaveFocus();
+    expect(screen.getByRole("radio", { name: "36개월" })).toBeChecked();
+  });
+
+  it("켜 둔 채 날이 바뀌어도 인쇄하는 날을 찍는다", () => {
+    const qc = createQueryClient();
+    qc.setQueryData(milestonesKey, data, { updatedAt: Date.parse("2020-03-04T03:00:00.000Z") });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => undefined)),
+    );
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <SummaryPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2020-03-05T03:00:00.000Z"));
+    fireEvent(window, new Event("beforeprint"));
+    expect(screen.getByText(/만든 날/)).toHaveTextContent("2020년 3월 5일");
   });
 });

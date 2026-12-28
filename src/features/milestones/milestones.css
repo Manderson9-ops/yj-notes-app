@@ -57,8 +57,21 @@
   align-items: flex-start;
 }
 
-.ms-today section[style] > a {
+.ms-today section[style] > .ms-today-links {
   margin-top: auto;
+}
+
+.ms-today-links,
+.ms-who-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-5);
+}
+
+.ms-who-line {
+  column-gap: var(--space-3);
+  margin: var(--space-3) 0;
 }
 
 .ms-day {
@@ -126,6 +139,12 @@ a.card.ms-day {
 
 /* 검진용 한 장 인쇄: 머리·탭·단추를 숨기고 흰 바탕 검은 글씨. 다른 화면의 인쇄에는 닿지 않는다. */
 @media print {
+  /* 어두운 화면에서 배경 그래픽을 켜고 인쇄해도 종이 여백이 희게 */
+  html:has(.ms-summary) {
+    background: white !important;
+    color-scheme: light !important;
+  }
+
   body:has(.ms-summary),
   body:has(.ms-summary) * {
     background: white !important;

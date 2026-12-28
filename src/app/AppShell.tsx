@@ -1,5 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { NavLink, Outlet, useLocation, useNavigationType, NavigationType } from "react-router-dom";
 import type { FbId } from "../../shared/feedback-anchors";
 import {
   FeedbackIcon,
@@ -44,7 +53,17 @@ export function AppShell() {
   const [pick, setPick] = useState<Picked | null>(null);
   const openRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
+  const navType = useNavigationType();
+  // 새 화면은 맨 위에서 시작한다(뒤로 가기·# 조각·같은 경로의 query 변경은 그대로). 화면들의 자리 복원
+  // (useEffect)보다 먼저 돌게 layout 효과로 둔다.
+  const lastPath = useRef(pathname);
+  useLayoutEffect(() => {
+    if (lastPath.current === pathname) return;
+    lastPath.current = pathname;
+    if (navType !== NavigationType.Pop && hash === "")
+      window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname, hash, navType]);
   const askDetail = ASK_DETAIL.test(pathname);
   // 칩 줄 강조 면 미끄러짐(M36-32)
   useEffect(() => startSegSlide(), []);

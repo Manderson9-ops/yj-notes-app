@@ -13,7 +13,7 @@ import { useCheckSaver, useMilestones } from "./api";
 import { COPY, PLAIN } from "./copy";
 import { LABELS } from "./labels";
 import { MilestoneCard } from "./MilestoneCard";
-import { RecorderChips, useRecorder } from "./RecorderPick";
+import { RecorderChips, RecorderLine, useRecorder } from "./RecorderPick";
 import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
 
@@ -73,11 +73,23 @@ export default function MilestonesPage() {
         <br />
         {COPY.intro2}
       </p>
-      {wasUnset && (
+      {wasUnset ? (
         <div ref={pickRef} className="ms-pick">
           <p>{COPY.pickRecorder}</p>
           <RecorderChips value={recorder} onChange={choose} fb="milestones.who" />
         </div>
+      ) : (
+        <RecorderLine
+          recorder={recorder}
+          onChange={choose}
+          fb="milestones.who"
+          change={{ fb: "milestones.who.change" }}
+        />
+      )}
+      {items.some((i) => i.candidates.length > 0) && (
+        <p className="meta">
+          {COPY.candidateNote1} {COPY.candidateNote2}
+        </p>
       )}
       {q.isPending ? (
         <Skeleton card />

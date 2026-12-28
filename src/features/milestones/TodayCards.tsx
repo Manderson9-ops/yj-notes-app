@@ -1,12 +1,12 @@
 // 홈의 「오늘 하나만」·「N년 전 오늘」 카드. 따로 불러오고 실패하면 조용히 숨긴다(홈의 나머지를 막지 않는다).
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatShortKo } from "../../lib/dateFormat";
-import { ANSWERS } from "../../lib/milestoneSchemas";
+import { ANSWERS, type Answer } from "../../lib/milestoneSchemas";
 import { useCheckSaver, useHomeToday } from "./api";
 import { ANSWER_LABEL, COPY } from "./copy";
 import { LABELS } from "./labels";
-import { RecorderChips, useRecorder } from "./RecorderPick";
+import { RecorderChips, RecorderLine, useRecorder } from "./RecorderPick";
 import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
 
@@ -15,6 +15,12 @@ export default function TodayCards() {
   const { recorder, choose, wasUnset } = useRecorder();
   const { state, save } = useCheckSaver();
   const pickRef = useRef<HTMLDivElement>(null);
+  /** 이 화면에서 방금 답한 것: 무엇을 골랐는지 보이고 고칠 수 있게 */
+  const [mine, setMine] = useState<{ id: string; text: string; answer: Answer } | null>(null);
+  const mineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    mineRef.current?.focus({ preventScroll: true });
+  }, [mine]);
   const data = q.data;
   if (!data) return <UnsavedNotice />;
   const item = data.milestone;
@@ -22,13 +28,24 @@ export default function TodayCards() {
   const answered = data.answeredToday || (item !== null && state[item.id]?.draft?.answer != null);
   const error = item && !answered ? state[item.id]?.error : undefined;
   const day = data.onThisDay;
+  // 저장에 실패하면 단추를 되돌린다.
+  const done = mine && state[mine.id]?.error === undefined ? mine : null;
   return (
     <div className="card-stack ms-today">
       <UnsavedNotice except={error === undefined ? undefined : item?.id} />
-      {(answered || item) && (
+      {(done !== null || answered || item) && (
         <section className="card" aria-labelledby="home-today" data-fb="home.today">
           <h2 id="home-today">{LABELS.today}</h2>
-          {answered || !item ? (
+          {done ? (
+            <div ref={mineRef} tabIndex={-1}>
+              <p className="ms-text">{done.text}</p>
+              <p role="status">
+                {state[done.id]?.draft
+                  ? COPY.saving
+                  : `「${ANSWER_LABEL[done.answer]}」로 적었어요`}
+              </p>
+            </div>
+          ) : answered || !item ? (
             <p role="status">{data.answeredToday || !item ? COPY.answered : COPY.saving}</p>
           ) : (
             <>
@@ -40,6 +57,14 @@ export default function TodayCards() {
                   <p className="meta">{COPY.pickRecorder}</p>
                   <RecorderChips value={recorder} onChange={choose} fb="home.today.who" />
                 </div>
+              )}
+              {!wasUnset && (
+                <RecorderLine
+                  recorder={recorder}
+                  onChange={choose}
+                  fb="home.today.who"
+                  change={{ fb: "home.today.who.change" }}
+                />
               )}
               <div className="chip-row" role="group" aria-labelledby="home-today-text">
                 {ANSWERS.map((a) => (
@@ -57,6 +82,7 @@ export default function TodayCards() {
                       const card = e.currentTarget.closest("section");
                       if (card)
                         card.style.minHeight = `${String(card.getBoundingClientRect().height)}px`;
+                      setMine({ id: item.id, text: item.text, answer: a });
                       save(item.id, a, recorder);
                     }}
                   >
@@ -71,9 +97,21 @@ export default function TodayCards() {
               )}
             </>
           )}
-          <Link to="/milestones" className="link" data-fb="home.today.all">
-            {COPY.allLink}
-          </Link>
+          {/* 「답 고치기」는 아래 줄에 둔다: 방금 누른 답 단추 자리에 오지 않는다. */}
+          <div className="ms-today-links">
+            <Link to="/milestones" className="link" data-fb="home.today.all">
+              {COPY.allLink}
+            </Link>
+            {done && (
+              <Link
+                to={`/milestones#${encodeURIComponent(done.id)}`}
+                className="link"
+                data-fb="home.today.edit"
+              >
+                {COPY.fixAnswer}
+              </Link>
+            )}
+          </div>
         </section>
       )}
       {day && (

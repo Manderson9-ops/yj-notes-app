@@ -31,6 +31,7 @@ import { PREVIEW_CARD_1, PREVIEW_CARD_2 } from "./previewThread";
 import "../styles/ask-thread.css";
 import { PREVIEW_TEXT } from "../features/milestones/copy";
 import { MilestoneCard } from "../features/milestones/MilestoneCard";
+import { RecorderLine } from "../features/milestones/RecorderPick";
 import "../features/milestones/milestones.css";
 
 // S91 디자인 미리보기. 합성 자료만 쓴다: 이름은 테스트아이·교사A·친구A, 날짜는 2020-01-15 근처.
@@ -191,6 +192,12 @@ export function DesignPreview() {
 
       <section aria-labelledby="pv-milestone">
         <h2 id="pv-milestone">발달 이정표</h2>
+        <RecorderLine
+          recorder="엄마"
+          onChange={noop}
+          fb="milestones.who"
+          change={{ fb: "milestones.who.change" }}
+        />
         <MilestoneCard
           item={PREVIEW_MILESTONE}
           draft={undefined}

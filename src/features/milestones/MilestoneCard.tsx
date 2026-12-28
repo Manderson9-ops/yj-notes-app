@@ -100,7 +100,12 @@ export function MilestoneCard({
       {(answer === "not_yet" || answer === "unsure") && (
         <p className="ms-watch">
           {COPY.watch1} {COPY.watch2}{" "}
-          <Link to="/ask" className="link" data-fb="milestones.ask">
+          <Link
+            to="/ask"
+            state={{ draft: `「${item.text}」 항목은 ${ANSWER_LABEL[answer]}. ${COPY.askHow}` }}
+            className="link"
+            data-fb="milestones.ask"
+          >
             {COPY.askLink}
           </Link>
         </p>
