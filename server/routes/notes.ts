@@ -1,17 +1,14 @@
 // /api/notes (docs/05 알림장). 검색은 D1 LIKE(이스케이프)이고 FTS5 는 D-05 스파이크 뒤로 미룬다.
 // 인증은 functions/_middleware.ts 가 앞단에서 강제한다.
 import { Hono } from "hono";
-import { z } from "zod";
-import { cleanNote } from "../../shared/note-text";
-import { RECORDERS } from "../../shared/recorders";
-import { CANDIDATE_WHERE, pressShape, writeInOrder } from "../lib/family";
+import { reactionBodySchema, reactionDeleteSchema } from "../../shared/family-schema";
+import { CANDIDATE_WHERE, writeInOrder } from "../lib/family";
 import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { buildHit } from "../../src/lib/noteHit";
 import { previewOfDay } from "../../src/lib/notePreview";
 import {
   DATE_RE,
-  REACTION_NOTE_MAX,
   notesQuerySchema,
   type NoteComment,
   type NoteDay,
@@ -230,26 +227,6 @@ noteRoutes.get("/api/notes/:date", async (c) => {
   return jsonResponse(200, body);
 });
 
-const recorderSchema = z.enum(RECORDERS);
-const ReactionBody = z.object({
-  recorder: recorderSchema,
-  note: z
-    .string()
-    .transform(cleanNote)
-    // 글자 수는 DB 의 length() 처럼 코드 포인트로 센다(이모지 1자).
-    .refine((s) => Array.from(s).length <= REACTION_NOTE_MAX)
-    .nullable()
-    // 생략하면 저장된 메모를 그대로 둔다(null 은 지움).
-    .optional(),
-  ...pressShape,
-});
-/** 주소의 값은 글이라 숫자로 바꿔 같은 모양으로 본다. */
-const DeleteQuery = z.object({
-  recorder: recorderSchema,
-  device: pressShape.device,
-  pressedAt: z.coerce.number().pipe(pressShape.pressedAt.unwrap()).optional(),
-});
-
 const reactionRow = (db: D1Database, date: string, recorder: string) =>
   db
     .prepare(
@@ -266,12 +243,12 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
   } catch {
     return errorResponse(400, "bad_request", "잘못된 요청이에요.");
   }
-  const parsed = ReactionBody.safeParse(raw);
+  const parsed = reactionBodySchema.safeParse(raw);
   if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
   const db = c.env.DB;
   const day = await db.prepare("SELECT date FROM note_day WHERE date = ?").bind(date).first();
   if (!day) return errorResponse(404, "not_found", "그날 알림장이 없어요.");
-  const { recorder, note, ...press } = parsed.data;
+  const { recorder, note, seen = null, ...press } = parsed.data;
   const now = c.get("deps").now();
   const reaction = await writeInOrder<NoteReaction>(
     db,
@@ -281,7 +258,10 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
     (unseen, args) =>
       db
         .prepare(
+          // 화면이 못 본 메모가 있으면 쓰지 않는다(문장 하나의 조건이라 batch 안에서 함께 판정된다).
           `INSERT INTO note_reaction (date, recorder, note, updated_at) SELECT ?, ?, ?, ? WHERE ${unseen}
+           AND NOT EXISTS (SELECT 1 FROM note_reaction
+             WHERE date = ? AND recorder = ? AND note IS NOT NULL AND updated_at <> ?)
            ON CONFLICT (date, recorder) DO UPDATE SET
              ${note === undefined ? "" : "note = excluded.note, "}updated_at = excluded.updated_at`,
         )
@@ -291,6 +271,10 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
           note === "" ? null : (note ?? null),
           new Date(now).toISOString(),
           ...args,
+          date,
+          recorder,
+          // seen 이 없으면 NULL 이라 `updated_at <> NULL` 이 참이 되지 않는다.
+          seen,
         ),
     reactionRow(db, date, recorder),
   );
@@ -300,10 +284,10 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
 noteRoutes.delete("/api/notes/:date/reaction", async (c) => {
   const date = c.req.param("date");
   if (!DATE_RE.test(date)) return errorResponse(400, "bad_request", "날짜 형식이 올바르지 않아요.");
-  const parsed = DeleteQuery.safeParse(c.req.query());
+  const parsed = reactionDeleteSchema.safeParse(c.req.query());
   if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
   const db = c.env.DB;
-  const { recorder, ...press } = parsed.data;
+  const { recorder, seen = null, ...press } = parsed.data;
   const left = await writeInOrder<NoteReaction>(
     db,
     c.get("deps").now(),
@@ -311,10 +295,13 @@ noteRoutes.delete("/api/notes/:date/reaction", async (c) => {
     press,
     (unseen, args) =>
       db
-        .prepare(`DELETE FROM note_reaction WHERE date = ? AND recorder = ? AND ${unseen}`)
-        .bind(date, recorder, ...args),
+        .prepare(
+          `DELETE FROM note_reaction WHERE date = ? AND recorder = ? AND ${unseen}
+           AND (? IS NULL OR note IS NULL OR updated_at = ?)`,
+        )
+        .bind(date, recorder, ...args, seen, seen),
     reactionRow(db, date, recorder),
   );
-  // 늦게 온 앞 취소면 남아 있는 반응을 알려 준다.
+  // 늦게 온 앞 취소이거나 못 본 메모가 있으면 남아 있는 반응을 알려 준다.
   return left ? jsonResponse(200, left) : new Response(null, { status: 204 });
 });

@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { onThisDayCandidates, pickToday, seoulDayStart } from "../../server/lib/today.ts";
 import { milestoneSource } from "../../shared/milestone-source.ts";
-import { RECORDERS } from "../../shared/recorders.ts";
+import {
+  checkBodySchema,
+  reactionBodySchema,
+  reactionDeleteSchema,
+} from "../../shared/family-schema.ts";
 import type { Answer, Check, MilestoneItem } from "../../src/lib/milestoneSchemas.ts";
-import type { NoteMilestone, NoteReaction } from "../../src/lib/notesSchemas.ts";
+import { DATE_RE, type NoteMilestone, type NoteReaction } from "../../src/lib/notesSchemas.ts";
 import type { MockContext, MockModule } from "./index.ts";
-import { cleanNote } from "../../shared/note-text.ts";
 import { MOCK_DAYS, firstLineOf } from "./notesData.ts";
 
 /**
@@ -86,40 +89,48 @@ export const candidatesOfDay = (date: string): NoteMilestone[] =>
 export const reactionsOfDay = (store: Store, date: string): NoteReaction[] =>
   store.reactions.get(date) ?? [];
 
-/** 서버처럼 같은 기기의 같거나 더 새 누름이 있으면 거짓(1분 넘게 앞선 기록은 보지 않는다). */
-function inOrder(store: Store, target: string, device: unknown, pressedAt: unknown): boolean {
-  if (typeof device !== "string" || !pressedAt) return true;
+/** 서버처럼 같은 기기의 같거나 더 새 누름이 있으면 거짓. */
+function inOrder(store: Store, target: string, device?: string, pressedAt?: number): boolean {
+  if (device === undefined || pressedAt === undefined) return true;
   const key = `${target} ${device}`;
-  const at = Number(pressedAt);
-  const seen = store.presses.get(key);
-  if (seen !== undefined && seen >= at && seen <= at + 60_000) return false;
-  store.presses.set(key, at);
+  const at = store.presses.get(key);
+  if (at !== undefined && at >= pressedAt) return false;
+  store.presses.set(key, pressedAt);
   return true;
 }
 
-const isRecorder = (v: unknown): v is string =>
-  typeof v === "string" && (RECORDERS as readonly string[]).includes(v);
+const invalid = { error: "validation_error", message: "입력을 확인해 주세요." };
+const badRequest = { error: "bad_request", message: "잘못된 요청이에요." };
 
 /** PUT·DELETE /api/notes/:date/reaction */
 export async function handleReaction(req: IncomingMessage, date: string, ctx: MockContext) {
   const { store, setCookie } = msStoreOf(req);
   const headers = setCookie ? { "Set-Cookie": setCookie } : undefined;
   const put = req.method === "PUT";
-  const body = put
-    ? ((await ctx.readJson()) as
-        { recorder?: unknown; note?: unknown; device?: unknown; pressedAt?: unknown } | undefined)
-    : {
-        recorder: ctx.query.get("recorder"),
-        device: ctx.query.get("device"),
-        pressedAt: ctx.query.get("pressedAt"),
-      };
-  const recorder = body?.recorder;
-  if (!isRecorder(recorder)) {
-    ctx.send(422, { error: "validation_error", message: "입력을 확인해 주세요." }, headers);
+  if (!DATE_RE.test(date)) {
+    ctx.send(400, badRequest, headers);
     return;
   }
+  const raw = put ? await ctx.readJson() : Object.fromEntries(ctx.query);
+  if (raw === undefined) {
+    ctx.send(400, badRequest, headers);
+    return;
+  }
+  const parsed = put ? reactionBodySchema.safeParse(raw) : reactionDeleteSchema.safeParse(raw);
+  if (!parsed.success) {
+    ctx.send(422, invalid, headers);
+    return;
+  }
+  if (put && !MOCK_DAYS.some((d) => d.date === date)) {
+    ctx.send(404, { error: "not_found", message: "그날 알림장이 없어요." }, headers);
+    return;
+  }
+  const { recorder, device, pressedAt, seen } = parsed.data;
   const mine = reactionsOfDay(store, date).find((r) => r.recorder === recorder);
-  if (!inOrder(store, `n:${date}:${recorder}`, body?.device, body?.pressedAt)) {
+  const ordered = inOrder(store, `n:${date}:${recorder}`, device, pressedAt);
+  // 화면이 못 본 메모가 있으면 쓰지 않는다.
+  const unseenNote = seen !== undefined && !!mine?.note && mine.updatedAt !== seen;
+  if (!ordered || unseenNote) {
     if (!put && !mine) ctx.send(204, undefined, headers);
     else ctx.send(200, mine ?? null, headers);
     return;
@@ -130,10 +141,11 @@ export async function handleReaction(req: IncomingMessage, date: string, ctx: Mo
     ctx.send(204, undefined, headers);
     return;
   }
-  let note = mine?.note ?? null;
-  if (body && "note" in body && body.note !== undefined)
-    note = typeof body.note === "string" ? cleanNote(body.note) || null : null;
-  const saved = { recorder, note, updatedAt: new Date().toISOString() };
+  const sent = reactionBodySchema.parse(raw).note;
+  const note = sent === undefined ? (mine?.note ?? null) : sent === "" ? null : sent;
+  // 같은 밀리초에 두 번 써도 seen 이 가려지게 앞 값과 다른 때를 쓴다.
+  const at = Math.max(Date.now(), mine ? Date.parse(mine.updatedAt) + 1 : 0);
+  const saved = { recorder, note, updatedAt: new Date(at).toISOString() };
   store.reactions.set(date, [...others, saved]);
   ctx.send(200, saved, headers);
 }
@@ -157,18 +169,22 @@ export const milestonesMock: MockModule = {
       ctx.send(404, { error: "not_found", message: "찾을 수 없어요." }, headers);
       return;
     }
-    const b = (await ctx.readJson()) as
-      | { answer?: Answer | null; recorder?: unknown; device?: unknown; pressedAt?: unknown }
-      | undefined;
-    if (!b || !isRecorder(b.recorder) || b.answer === undefined) {
-      ctx.send(422, { error: "validation_error", message: "입력을 확인해 주세요." }, headers);
+    const raw = await ctx.readJson();
+    if (raw === undefined) {
+      ctx.send(400, badRequest, headers);
       return;
     }
+    const parsed = checkBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      ctx.send(422, invalid, headers);
+      return;
+    }
+    const { answer, recorder, device, pressedAt } = parsed.data;
     let check: Check | null = null;
-    if (!inOrder(store, `m:${id}`, b.device, b.pressedAt)) check = store.checks.get(id) ?? null;
-    else if (b.answer === null) store.checks.delete(id);
+    if (!inOrder(store, `m:${id}`, device, pressedAt)) check = store.checks.get(id) ?? null;
+    else if (answer === null) store.checks.delete(id);
     else {
-      check = { answer: b.answer, recorder: b.recorder, updatedAt: NOW };
+      check = { answer, recorder, updatedAt: NOW };
       store.checks.set(id, check);
     }
     ctx.send(200, { check }, headers);

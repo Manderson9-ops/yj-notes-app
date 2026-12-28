@@ -364,14 +364,14 @@ describe("같은 기기의 늦게 온 앞 누름", () => {
     expect(notes()).toEqual([{ note: "새 메모" }]);
   });
 
-  it("기기 시계를 1분 넘게 뒤로 돌려도 새 답은 남는다", async () => {
-    await check("seen", press(AT));
-    await check("unsure", press(AT - 60_000));
-    expect(stored()[0]?.answer).toBe("seen");
-    await check("not_yet", press(AT - 60_001));
+  it("61초 넘게 늦게 온 앞 저장도 새 답을 덮지 않는다", async () => {
+    await check("not_yet", press(AT));
+    await check("seen", press(AT - 61_000));
+    await check("unsure", press(AT - 86_000_000));
     expect(stored()[0]?.answer).toBe("not_yet");
-    await check("unsure", press(AT - 60_000));
-    expect(stored()[0]?.answer).toBe("unsure");
+    await react({ note: "새 메모", ...press(AT) });
+    await react({ note: "앞 메모", ...press(AT - 61_000) });
+    expect(notes()).toEqual([{ note: "새 메모" }]);
   });
 
   it("값이 없는 요청은 지금처럼 쓰고, 하루 지난 순서 기록은 쓸 때 지운다", async () => {
@@ -401,6 +401,66 @@ describe("같은 기기의 늦게 온 앞 누름", () => {
     expect((await unreact({ device: "device-mom-1", pressedAt: -1 })).status).toBe(422);
     expect(stored()).toEqual([]);
     expect(notes()).toEqual([]);
+  });
+});
+
+describe("못 본 메모 지키기(seen)", () => {
+  const path = "/api/notes/2030-03-01/reaction";
+  interface Saved {
+    note: string | null;
+    updatedAt: string;
+  }
+  const react = async (body: object): Promise<Saved> => {
+    const res = await call("PUT", path, { recorder: "엄마", ...body });
+    return res.json();
+  };
+  const unreact = (seen?: string) =>
+    call(
+      "DELETE",
+      `${path}?recorder=${encodeURIComponent("엄마")}${seen === undefined ? "" : `&seen=${encodeURIComponent(seen)}`}`,
+    );
+  const notes = () => rows("SELECT note FROM note_reaction");
+
+  beforeEach(() => {
+    note("2030-03-01", 24);
+  });
+
+  it("본 때가 다르면 메모를 바꾸지도 지우지도 않고 지금 반응을 200 으로 준다", async () => {
+    const first = await react({ note: "있던 메모", seen: "" });
+    for (const seen of ["", "2000-01-01T00:00:00.000Z"]) {
+      expect(await react({ note: "덮는 메모", seen })).toEqual(first);
+      expect(await react({ note: null, seen })).toEqual(first);
+      const res = await unreact(seen);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(first);
+    }
+    expect(notes()).toEqual([{ note: "있던 메모" }]);
+  });
+
+  it("본 때가 같으면 바꾸고 지운다", async () => {
+    const first = await react({ note: "있던 메모" });
+    const next = await react({ note: "새 메모", seen: first.updatedAt });
+    expect(next.note).toBe("새 메모");
+    expect((await unreact(next.updatedAt)).status).toBe(204);
+    expect(notes()).toEqual([]);
+  });
+
+  it("seen 이 없으면(옛 화면) 지금처럼 쓰고 지운다", async () => {
+    await react({ note: "있던 메모" });
+    expect((await react({ note: "덮는 메모" })).note).toBe("덮는 메모");
+    expect((await unreact()).status).toBe(204);
+  });
+
+  it("메모 없는 행은 본 때가 달라도 쓰고 지운다. 메모 없는 하트는 메모를 둔다", async () => {
+    await react({});
+    expect((await react({ note: "새 메모", seen: "" })).note).toBe("새 메모");
+    expect((await react({})).note).toBe("새 메모");
+    await react({ note: null });
+    expect((await unreact("")).status).toBe(204);
+  });
+
+  it("긴 seen 은 422", async () => {
+    expect((await call("PUT", path, { recorder: "엄마", seen: "x".repeat(41) })).status).toBe(422);
   });
 });
 

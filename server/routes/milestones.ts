@@ -1,7 +1,6 @@
 // /api/milestones, /api/home/today (docs/05 「발달 이정표」). 인증은 functions/_middleware.ts 가 앞단에서 강제한다.
 import { Hono } from "hono";
-import { z } from "zod";
-import { RECORDERS } from "../../shared/recorders";
+import { checkBodySchema } from "../../shared/family-schema";
 import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import {
@@ -9,18 +8,12 @@ import {
   loadMilestones,
   onThisDayCandidates,
   pickToday,
-  pressShape,
   seoulDayStart,
   todayInSeoul,
   writeInOrder,
 } from "../lib/family";
 import { previewOfDay } from "../../src/lib/notePreview";
-import {
-  answerSchema,
-  type Check,
-  type HomeToday,
-  type Milestones,
-} from "../../src/lib/milestoneSchemas";
+import { type Check, type HomeToday, type Milestones } from "../../src/lib/milestoneSchemas";
 
 export const milestoneRoutes = new Hono<AppEnv>();
 
@@ -35,12 +28,6 @@ milestoneRoutes.get("/api/milestones", async (c) => {
   return jsonResponse(200, body);
 });
 
-const PutBody = z.object({
-  answer: answerSchema.nullable(),
-  recorder: z.enum(RECORDERS),
-  ...pressShape,
-});
-
 milestoneRoutes.put("/api/milestones/:id", async (c) => {
   let raw: unknown;
   try {
@@ -48,7 +35,7 @@ milestoneRoutes.put("/api/milestones/:id", async (c) => {
   } catch {
     return errorResponse(400, "bad_request", "잘못된 요청이에요.");
   }
-  const parsed = PutBody.safeParse(raw);
+  const parsed = checkBodySchema.safeParse(raw);
   if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
   const db = c.env.DB;
   const id = c.req.param("id");

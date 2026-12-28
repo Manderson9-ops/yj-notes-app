@@ -1,5 +1,4 @@
 // 이정표 목록·「오늘 하나」·「작년 오늘」(docs/05 「발달 이정표」). 고르는 규칙은 순수 함수로 둔다.
-import { z } from "zod";
 import { milestoneSource } from "../../shared/milestone-source";
 import { seoulDateOf } from "../../src/lib/dateFormat";
 import type { Answer, MilestoneItem } from "../../src/lib/milestoneSchemas";
@@ -63,18 +62,9 @@ export async function loadMilestones(db: D1Database): Promise<MilestoneItem[]> {
   }));
 }
 
-/** 저장 요청에 싣는 누름(둘 다 있어야 순서를 본다). */
-export const pressShape = {
-  device: z
-    .string()
-    .regex(/^[A-Za-z0-9-]{8,40}$/)
-    .optional(),
-  pressedAt: z.number().int().positive().optional(),
-};
-
-/** 같은 기기의 같거나 더 새 누름이 없을 때만 참. 1분 넘게 앞선 기록은 시계를 되돌린 것이라 보지 않는다. */
+/** 같은 기기의 같거나 더 새 누름이 없을 때만 참. 누른 때는 기기 안에서 늘 커진다(화면의 yj.pressed). */
 const UNSEEN = `NOT EXISTS (SELECT 1 FROM family_press
-  WHERE target = ? AND device = ? AND pressed_at BETWEEN ? AND ? + 60000)`;
+  WHERE target = ? AND device = ? AND pressed_at >= ?)`;
 
 /** 순서 기록과 답 쓰기를 batch 하나로 하고, 지금 저장된 행을 돌려준다. */
 export async function writeInOrder<T>(
@@ -87,7 +77,7 @@ export async function writeInOrder<T>(
 ): Promise<T | null> {
   const press = device !== undefined && pressedAt !== undefined;
   // 누름이 없으면 device = NULL 이라 조건이 늘 참이다.
-  const args = press ? [target, device, pressedAt, pressedAt] : [target, null, 0, 0];
+  const args = press ? [target, device, pressedAt] : [target, null, 0];
   const batch = [
     db.prepare("DELETE FROM family_press WHERE saved_at < ?").bind(now - 86_400_000),
     write(UNSEEN, args),
