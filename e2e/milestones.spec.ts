@@ -1,3 +1,5 @@
+import { createServer, request, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { settle, stableShot, tallViewport } from "./helpers";
@@ -9,7 +11,7 @@ const THEMES = ["basic", "crayon", "forest"] as const;
 const VERDICT =
   /정상|지연|늦|느[리린려]|빠[르른를]|빨[라랐리]|통과|미달|%|점수\s*\d|\d+\s*개(?!월)/;
 
-async function login(page: Page) {
+async function login(page: Page, base = "") {
   // 「만든 날」·「1년 전 오늘」이 그림에 들어가므로 시각을 고정한다(목업의 오늘과 같은 날).
   await page.clock.setFixedTime(new Date("2021-03-06T03:00:00.000Z"));
   // 홈 「마지막 동기화」는 목업 서버의 실제 시각에서 와 고정 시각과 어긋난다: 같은 날 기준으로 맞춘다.
@@ -19,7 +21,7 @@ async function login(page: Page) {
     if (body.lastIngest) body.lastIngest.at = "2021-03-03T03:00:00.000Z";
     await route.fulfill({ response: res, json: body });
   });
-  await page.goto("/");
+  await page.goto(`${base}/`);
   for (const d of "0000") await page.getByRole("button", { name: d, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "홈" })).toBeVisible();
 }
@@ -54,7 +56,9 @@ async function noHorizontalOverflow(page: Page) {
 
 const item = (page: Page, name: RegExp) => page.getByRole("article", { name });
 
-test("홈: 채운 주 버튼은 하나, 오늘 하나에 답하면 한 줄로 바뀐다", async ({ page }) => {
+test("홈: 채운 주 버튼은 하나, 오늘 하나에 답하면 고른 답과 「답 고치기」가 보인다", async ({
+  page,
+}) => {
   await prefs(page);
   await login(page);
   const card = page.getByRole("region", { name: "오늘 하나만" });
@@ -63,8 +67,16 @@ test("홈: 채운 주 버튼은 하나, 오늘 하나에 답하면 한 줄로 �
   await expect(page.locator("main .btn-primary")).toHaveText("오늘 기록하기");
   await expect(page.getByRole("link", { name: /1년 전 오늘/ })).toContainText("3월 6일");
   await expect(card.getByRole("link", { name: /CDC/ })).toHaveCount(0);
+  await expect(card.getByText("답하는 사람: 엄마")).toBeVisible();
+  const text = await card.locator(".ms-text").innerText();
   await card.getByRole("button", { name: "아직 못 봤어요" }).click();
+  await expect(card.getByText("「아직 못 봤어요」로 적었어요")).toBeVisible();
+  await expect(card.locator(".ms-text")).toHaveText(text);
+  await expect(card.locator("div:focus .ms-text")).toHaveText(text);
+  // 다시 연 홈은 한 줄과 링크다.
+  await page.reload();
   await expect(card.getByText("오늘은 답했어요")).toBeVisible();
+  await expect(card.getByRole("link", { name: "답 고치기" })).toHaveCount(0);
   await card.getByRole("link", { name: "이정표 모두 보기" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "발달 이정표" })).toBeVisible();
 });
@@ -243,11 +255,27 @@ test("홈 답을 두 번 두드려도 두 번째 누름이 다른 화면으로 �
     await expect(card.getByRole("button", { name })).toBeVisible();
   await link.scrollIntoViewIfNeeded();
   const before = await link.boundingBox();
-  await card.getByRole("button", { name: "아직 못 봤어요" }).click();
-  await expect(card.getByText("오늘은 답했어요")).toBeVisible();
+  const button = card.getByRole("button", { name: "아직 못 봤어요" });
+  const pressed = await button.boundingBox();
+  await button.click();
+  await expect(card.getByText("「아직 못 봤어요」로 적었어요")).toBeVisible();
   // 카드가 줄지 않아 아래 링크들이 누른 자리로 올라오지 않는다.
   expect(await link.boundingBox()).toEqual(before);
+  // 새 「답 고치기」도 방금 누른 자리에 오지 않는다(스크롤이 그대로인 화면 좌표).
+  const edit = card.getByRole("link", { name: "답 고치기" });
+  const fix = await edit.boundingBox();
+  expect(fix?.height).toBeGreaterThanOrEqual(47.5);
+  expect(fix?.y).toBeGreaterThanOrEqual((pressed?.y ?? 0) + (pressed?.height ?? Infinity));
+  await edit.click();
+  await expect(page).toHaveURL(/\/milestones#MS-/);
+  const id = new URL(page.url()).hash.slice(1);
+  await expect(page.locator(`#${id}`)).toBeFocused();
+  await expect(page.locator(`#${id}`)).toBeInViewport();
 });
+
+const scrollY = (page: Page) => page.evaluate<number>("window.scrollY");
+const toBottom = (page: Page) =>
+  page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)");
 
 const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -363,3 +391,170 @@ for (const large of [false, true]) {
     }
   }
 }
+
+/** 앱 앞에 두는 작은 중계 서버: 첫 저장(PUT)만 4초 늦춘다. 화면이 닫혀도 받은 요청은 끝까지 넘긴다. */
+async function slowFirstPut(target: string) {
+  const upstream = new URL(target);
+  let puts = 0;
+  let finished: () => void = () => undefined;
+  const delayed = new Promise<void>((r) => (finished = r));
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const first = req.method === "PUT" && puts++ === 0;
+      const forward = () => {
+        const out = request(
+          {
+            host: upstream.hostname,
+            port: upstream.port,
+            method: req.method,
+            path: req.url,
+            headers: req.headers,
+          },
+          (from) => {
+            res.writeHead(from.statusCode ?? 502, from.headers);
+            from.pipe(res);
+            if (first) from.on("end", finished);
+          },
+        );
+        out.on("error", () => res.destroy());
+        out.end(Buffer.concat(chunks));
+      };
+      if (first) setTimeout(forward, 4_000);
+      else forward();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  const close = () => {
+    server.closeAllConnections();
+    server.close();
+  };
+  return { url, delayed, close };
+}
+
+async function answerOf(page: Page, base: string, id: string) {
+  const res = await page.request.get(`${base}/api/milestones`);
+  const body = (await res.json()) as { items: { id: string; check: { answer: string } | null }[] };
+  return body.items.find((i) => i.id === id)?.check?.answer ?? null;
+}
+
+for (const leave of ["새로 고침", "다른 주소 이동"] as const) {
+  test(`앞 저장이 느려도 뒤에 누른 답이 남는다: 바로 ${leave}`, async ({ page, baseURL }) => {
+    const relay = await slowFirstPut(baseURL ?? "");
+    try {
+      await prefs(page);
+      await login(page, relay.url);
+      await page.goto(`${relay.url}/milestones`);
+      const target = item(page, /그림책의 물건 이름/);
+      await target.getByRole("radio", { name: "집에서 봤어요" }).click();
+      await target.getByRole("radio", { name: "아직 못 봤어요" }).click();
+      if (leave === "새로 고침") await page.reload();
+      else {
+        await page.goto(`${relay.url}/library`);
+        await page.goto(`${relay.url}/milestones`);
+      }
+      await relay.delayed;
+      expect(await answerOf(page, relay.url, "MS-30-1")).toBe("not_yet");
+      await expect(target.getByRole("radio", { name: "아직 못 봤어요" })).toBeChecked({
+        timeout: 10_000,
+      });
+    } finally {
+      relay.close();
+    }
+  });
+}
+
+test("저장이 끝나기 전에 새로 고쳐도 화면이 저절로 맞춰진다", async ({ page, baseURL }) => {
+  const relay = await slowFirstPut(baseURL ?? "");
+  try {
+    await prefs(page);
+    await login(page, relay.url);
+    await page.goto(`${relay.url}/milestones`);
+    const radio = item(page, /그림책의 물건 이름/).getByRole("radio", { name: "집에서 봤어요" });
+    await radio.click();
+    await page.reload();
+    await expect(radio).not.toBeChecked();
+    await expect(radio).toBeChecked({ timeout: 10_000 });
+  } finally {
+    relay.close();
+  }
+});
+
+test("새 화면은 맨 위에서 시작하고, 나이만 바꾸면 자리를 지킨다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await expect(page.getByRole("region", { name: "오늘 하나만" })).toBeVisible();
+  await settle(page);
+  await toBottom(page);
+  await page.getByRole("link", { name: "이정표 모두 보기" }).click();
+  await expect(page.getByRole("article")).not.toHaveCount(0);
+  expect(await scrollY(page)).toBe(0);
+
+  await toBottom(page);
+  await page.getByRole("link", { name: "검진 때 가져갈 한 장" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "검진 때 가져갈 한 장" })).toBeVisible();
+  expect(await scrollY(page)).toBe(0);
+
+  await page.goto("/milestones");
+  const ask = page.getByRole("link", { name: "물어보기" }).first();
+  await ask.scrollIntoViewIfNeeded();
+  expect(await scrollY(page)).toBeGreaterThan(0);
+  await ask.click();
+  await expect(page.getByRole("textbox").first()).toHaveValue(/항목은 아직 못 봤어요/);
+  expect(await scrollY(page)).toBe(0);
+
+  await page.goto("/milestones");
+  const age = page.getByRole("radio", { name: "36개월" });
+  await expect(age).toBeVisible();
+  await page.evaluate("window.scrollTo(0, 40)");
+  await age.click();
+  await expect(page).toHaveURL(/age=36/);
+  expect(await scrollY(page)).toBe(40);
+});
+
+test("못 본 메모가 있으면 취소하지 않고 알리며, 한 번 더 누르면 지운다", async ({
+  page,
+  browser,
+}) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/notes/2020-03-05");
+  const heart = page.getByRole("button", { name: "마음 남기기" });
+  await heart.click();
+  await expect(page.getByRole("listitem").filter({ hasText: "엄마" })).toBeVisible();
+
+  const other = await browser.newContext();
+  await other.addCookies(await page.context().cookies());
+  await other.addInitScript(() => {
+    localStorage.setItem("yj.recorder", "엄마");
+  });
+  const second = await other.newPage();
+  await second.goto("/notes/2020-03-05");
+  await second.getByRole("textbox", { name: "짧은 메모" }).fill("합성 다른 기기 메모");
+  await second.getByRole("button", { name: "메모 남기기" }).click();
+  await expect(second.getByRole("listitem").filter({ hasText: "합성 다른 기기" })).toBeVisible();
+
+  await heart.click();
+  await expect(page.getByRole("alert")).toContainText("지우지 않았어요");
+  await expect(page.getByRole("textbox", { name: "짧은 메모" })).toHaveValue("합성 다른 기기 메모");
+  await heart.click();
+  await expect(page.getByText("아직 남긴 사람이 없어요.")).toBeVisible();
+  await other.close();
+});
+
+test("어두운 화면에서 인쇄해도 종이 바탕이 희다", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await prefs(page);
+  await login(page);
+  // 곧바로 옮겨 가므로, 아직 받는 중인 홈의 응답 고치기는 버린다.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.goto("/milestones/summary");
+  await expect(page.getByRole("button", { name: "인쇄하기" })).toBeVisible();
+  await page.emulateMedia({ media: "print", colorScheme: "dark" });
+  const root = await page.evaluate(
+    "(({ backgroundColor, colorScheme }) => [backgroundColor, colorScheme])(getComputedStyle(document.documentElement))",
+  );
+  expect(root).toEqual(["rgb(255, 255, 255)", "light"]);
+});
