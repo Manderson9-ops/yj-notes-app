@@ -1,7 +1,7 @@
 // 홈의 「오늘 하나만」·「N년 전 오늘」 카드. 따로 불러오고 실패하면 조용히 숨긴다(홈의 나머지를 막지 않는다).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatShortKo } from "../../lib/dateFormat";
+import { formatShortKo, seoulDateOf } from "../../lib/dateFormat";
 import { ANSWERS, type Answer } from "../../lib/milestoneSchemas";
 import { useCheckSaver, useHomeToday } from "./api";
 import { ANSWER_LABEL, COPY } from "./copy";
@@ -16,25 +16,42 @@ export default function TodayCards() {
   const { state, save } = useCheckSaver();
   const pickRef = useRef<HTMLDivElement>(null);
   /** 이 화면에서 방금 답한 것: 무엇을 골랐는지 보이고 고칠 수 있게 */
-  const [mine, setMine] = useState<{ id: string; text: string; answer: Answer } | null>(null);
+  const [mine, setMine] = useState<{
+    id: string;
+    text: string;
+    answer: Answer;
+    /** 누른 날 */
+    day: string;
+  } | null>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const mineRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     mineRef.current?.focus({ preventScroll: true });
   }, [mine]);
   const data = q.data;
+  // 켜 둔 채 다음 날이 되어 다시 읽으면 어제 답은 거두고 오늘 것을 보인다.
+  // 저장에 실패하면 단추를 되돌린다.
+  const done =
+    mine &&
+    state[mine.id]?.error === undefined &&
+    (state[mine.id]?.draft || (data?.answeredToday && seoulDateOf(q.dataUpdatedAt) === mine.day))
+      ? mine
+      : null;
+  useLayoutEffect(() => {
+    // 잡아 둔 높이는 그 답을 보이는 동안만 둔다.
+    if (!done && cardRef.current) cardRef.current.style.minHeight = "";
+  }, [done]);
   if (!data) return <UnsavedNotice />;
   const item = data.milestone;
   // 지우는 중(answer: null)은 답한 것이 아니다.
   const answered = data.answeredToday || (item !== null && state[item.id]?.draft?.answer != null);
   const error = item && !answered ? state[item.id]?.error : undefined;
   const day = data.onThisDay;
-  // 저장에 실패하면 단추를 되돌린다.
-  const done = mine && state[mine.id]?.error === undefined ? mine : null;
   return (
     <div className="card-stack ms-today">
       <UnsavedNotice except={error === undefined ? undefined : item?.id} />
       {(done !== null || answered || item) && (
-        <section className="card" aria-labelledby="home-today" data-fb="home.today">
+        <section ref={cardRef} className="card" aria-labelledby="home-today" data-fb="home.today">
           <h2 id="home-today">{LABELS.today}</h2>
           {done ? (
             <div ref={mineRef} tabIndex={-1}>
@@ -82,7 +99,12 @@ export default function TodayCards() {
                       const card = e.currentTarget.closest("section");
                       if (card)
                         card.style.minHeight = `${String(card.getBoundingClientRect().height)}px`;
-                      setMine({ id: item.id, text: item.text, answer: a });
+                      setMine({
+                        id: item.id,
+                        text: item.text,
+                        answer: a,
+                        day: seoulDateOf(Date.now()),
+                      });
                       save(item.id, a, recorder);
                     }}
                   >

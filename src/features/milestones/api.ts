@@ -97,7 +97,7 @@ export interface Saving {
   /** 보낸 가족 반응. 실패해도 남겨 쓰던 메모를 칸에 되돌린다 */
   reaction?: { on: boolean; note?: string | null | undefined } | undefined;
   /** 다른 기기의 메모를 지키려고 쓰지 않았다는 알림(그 날 화면에서만 보인다) */
-  kept?: string | undefined;
+  kept?: { line: string; updatedAt: string } | undefined;
   /** 저장하지 못한 이정표 답 */
   failed?: Answer | null | undefined;
   error?: string | undefined;
@@ -173,7 +173,7 @@ function enqueue<T>(
   key: string,
   value: Pick<Saving, "draft" | "reaction">,
   sent: Promise<T>,
-  settle: (sent: Promise<T>, latest: () => boolean) => Promise<string | undefined>,
+  settle: (sent: Promise<T>, latest: () => boolean) => Promise<Saving["kept"]>,
   refresh: () => void,
 ) {
   const put = (entry: Saving | undefined) => {
@@ -337,7 +337,7 @@ export function useReactionSaver(date: string) {
       else if (reaction?.note) {
         const what = on ? COPY.keptNote : COPY.keptDelete;
         const again = on ? COPY.keptNoteAgain : COPY.keptDeleteAgain;
-        return `${COPY.kept} ${what} ${again}`;
+        return { line: `${COPY.kept} ${what} ${again}`, updatedAt: reaction.updatedAt };
       }
       return undefined;
     };

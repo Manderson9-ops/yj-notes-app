@@ -80,8 +80,13 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   // 건드리지 않은 칸의 글은 보내지 않는다(다른 기기에서 남긴 메모를 지우지 않게).
   const touched = typed !== undefined || unsaved !== undefined;
   const type = (value: string) => {
-    if (recorder) setTexts((t) => ({ ...t, [recorder]: value }));
+    // 저장된 글로 되돌린 칸은 잡아 두지 않는다(그 뒤 다른 기기의 메모를 가리지 않게).
+    const same = unsaved === undefined && value === (mine?.note ?? "");
+    if (recorder) setTexts((t) => ({ ...t, [recorder]: same ? undefined : value }));
   };
+  // 거절 알림은 알렸던 메모가 그대로 보일 때만 맞는 말이다.
+  const kept =
+    mine?.note && saving?.kept?.updatedAt === mine.updatedAt ? saving.kept.line : undefined;
   const change = (on: boolean, note: string | null | undefined) => {
     // 같은 사람의 연타는 한 번만 보낸다(다른 사람의 누름은 막지 않는다).
     if (!recorder || pending) return;
@@ -163,9 +168,9 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           {COPY.saving}
         </p>
       )}
-      {(error ?? saving?.kept) && (
+      {(error ?? kept) && (
         <p className="ms-error" role="alert">
-          {error ?? saving?.kept}
+          {error ?? kept}
         </p>
       )}
       {reactions.length === 0 ? (

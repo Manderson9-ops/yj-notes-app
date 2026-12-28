@@ -1154,6 +1154,36 @@ describe("못 본 메모 지키기(화면)", () => {
     expect(await memo()).toHaveValue("");
   });
 
+  it.each([
+    ["없어지면", [] as (typeof theirs)[]],
+    ["바뀌면", [{ ...theirs, note: "그 뒤 메모", updatedAt: "2020-03-02T02:00:00.000Z" }]],
+  ])("거절 알림은 알렸던 메모가 %s 거둔다", async (_, next) => {
+    open([{ recorder: "엄마", note: null, updatedAt: at }]);
+    await memo();
+    await userEvent.click(heart());
+    await sent(1);
+    current = { ...base, reactions: [theirs] };
+    writes[0]?.respond(json(theirs));
+    expect(await screen.findByRole("alert")).toHaveTextContent("지우지 않았어요");
+    current = { ...base, reactions: next };
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
+  it("저장된 글로 되돌린 칸은 쓰던 메모로 잡아 두지 않는다", async () => {
+    open([]);
+    const box = await memo();
+    await userEvent.type(box, "가");
+    await userEvent.clear(box);
+    current = { ...base, reactions: [theirs] };
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => {
+      expect(box).toHaveValue("다른 기기 메모");
+    });
+  });
+
   it("창 포커스만 돌아와도 다시 읽는다", async () => {
     open([]);
     const box = await memo();
@@ -1207,6 +1237,62 @@ describe("사용 흐름", () => {
       "href",
       "/milestones#A",
     );
+  });
+
+  it.each([
+    ["새 항목", "B"],
+    ["같은 번호가 다시 나온 것", "A"],
+  ])("홈을 켜 둔 채 다음 날이 되면 %s의 답 단추를 보인다", async (_, next) => {
+    let now: object = today;
+    stubFetch(() => json(now));
+    mount(<TodayCards />);
+    await userEvent.click(await screen.findByRole("button", { name: "잘 모르겠어요" }));
+    now = { ...today, milestone: null, answeredToday: true };
+    writes[0]?.respond(saved("unsure"));
+    await waitFor(() => {
+      expect(screen.queryByText("저장하고 있어요")).toBeNull();
+    });
+    expect(screen.getByText("「잘 모르겠어요」로 적었어요")).toBeInTheDocument();
+    now = { ...today, milestone: item(next) };
+    window.dispatchEvent(new Event("focus"));
+    expect(await screen.findByRole("button", { name: "집에서 봤어요" })).toBeInTheDocument();
+    expect(screen.getByText(`합성 이정표 ${next}`)).toBeInTheDocument();
+    expect(screen.queryByText(/로 적었어요/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "답 고치기" })).toBeNull();
+    expect(screen.getByRole("region", { name: "오늘 하나만" }).style.minHeight).toBe("");
+  });
+
+  it("다음 날 다른 가족이 먼저 답했으면 어제 내 답을 보이지 않는다", async () => {
+    let now: object = today;
+    stubFetch(() => json(now));
+    mount(<TodayCards />);
+    await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
+    now = { ...today, milestone: null, answeredToday: true };
+    writes[0]?.respond(saved("seen"));
+    await waitFor(() => {
+      expect(screen.queryByText("저장하고 있어요")).toBeNull();
+    });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86_400_000);
+    window.dispatchEvent(new Event("focus"));
+    expect(await screen.findByText("오늘은 답했어요")).toBeInTheDocument();
+    expect(screen.queryByText(/로 적었어요/)).toBeNull();
+  });
+
+  it("홈에서 누른 직후, 저장 중 표시가 오기 전에도 답 단추가 다시 보이지 않는다", async () => {
+    stubFetch(todayOrList);
+    const { container } = mount(<TodayCards />);
+    const button = await screen.findByRole("button", { name: "집에서 봤어요" });
+    // 조회 캐시의 알림(setTimeout 0)을 붙잡아 누른 직후의 화면을 본다.
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    fireEvent.click(button);
+    const buttons = container.querySelector('[data-fb="home.today.answer"]');
+    const height = screen.getByRole("region", { name: "오늘 하나만" }).style.minHeight;
+    vi.useRealTimers();
+    expect(buttons).toBeNull();
+    expect(height).toBe("0px");
+    stubFetch(() => json({ ...today, milestone: null, answeredToday: true }));
+    writes[0]?.respond(saved("seen"));
+    expect(await screen.findByText("「집에서 봤어요」로 적었어요")).toBeInTheDocument();
   });
 
   it("기록자가 없을 때 화살표로 답하면 초점이 기록자 칩에 남는다", async () => {
