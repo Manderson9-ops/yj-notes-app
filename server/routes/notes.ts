@@ -250,10 +250,12 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
   if (!day) return errorResponse(404, "not_found", "그날 알림장이 없어요.");
   const { recorder, note, seen = null, ...press } = parsed.data;
   const now = c.get("deps").now();
+  // 메모 없는 하트는 따로 센다: 먼저 누른 메모가 늦게 와도 버리지 않는다.
+  const [main, heart] = [`n:${date}:${recorder}`, `h:${date}:${recorder}`];
   const reaction = await writeInOrder<NoteReaction>(
     db,
     now,
-    `n:${date}:${recorder}`,
+    note === undefined ? heart : main,
     press,
     (unseen, args) =>
       db
@@ -281,6 +283,7 @@ noteRoutes.put("/api/notes/:date/reaction", async (c) => {
           seen,
         ),
     reactionRow(db, date, recorder),
+    main,
   );
   return jsonResponse(200, reaction);
 });
@@ -305,6 +308,7 @@ noteRoutes.delete("/api/notes/:date/reaction", async (c) => {
         )
         .bind(date, recorder, ...args, seen, seen),
     reactionRow(db, date, recorder),
+    `h:${date}:${recorder}`,
   );
   // 늦게 온 앞 취소이거나 못 본 메모가 있으면 남아 있는 반응을 알려 준다.
   return left ? jsonResponse(200, left) : new Response(null, { status: 204 });

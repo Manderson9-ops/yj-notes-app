@@ -16,6 +16,7 @@ import { lastSeenLine, STATUS_LABEL, whenKo } from "../lib/ask/format";
 import { RECORDERS, getDefaultRecorder, setDefaultRecorder } from "../lib/logs/ids";
 import * as MC from "../lib/motionCopy";
 import { useOverview } from "../lib/notesApi";
+import { useTapGuard } from "../lib/tapGuard";
 import { useNow } from "../lib/useNow";
 import { detectCrisis, isCrisisOnly } from "../../server/ask/crisis";
 import { detectRedFlag } from "../../server/ask/redflags";
@@ -42,6 +43,8 @@ function OffSeen({ seenAt }: { seenAt: string }) {
 }
 
 export default function AskPage() {
+  // 초안을 채워 여는 링크의 두 번째 두드림이 「보내기」에 닿지 않게 한다.
+  useTapGuard();
   const navigate = useNavigate();
   const location = useLocation();
   const overview = useOverview();

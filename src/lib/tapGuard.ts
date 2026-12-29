@@ -36,6 +36,13 @@ function around(x: number, y: number) {
 const within = (r: DOMRect | undefined, x: number, y: number) =>
   r !== undefined && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 
+/** 「이전 날」처럼 이어 누르는 줄의 같은 단추(날마다 새로 그려진다) */
+const again = (a: Element, b: Element) =>
+  a.closest("nav") !== null &&
+  b.closest("nav") !== null &&
+  a.getAttribute("data-fb") !== null &&
+  a.getAttribute("data-fb") === b.getAttribute("data-fb");
+
 function onClick(e: MouseEvent) {
   // 키보드·화면 낭독기의 누름은 자리가 없다.
   if (e.detail === 0 || (e.clientX === 0 && e.clientY === 0)) return;
@@ -47,6 +54,7 @@ function onClick(e: MouseEvent) {
     guards > 0 &&
     last &&
     last.el !== el &&
+    !again(last.el, el) &&
     now - last.at < GUARD_MS &&
     Math.hypot(x - last.x, y - last.y) < NEAR_PX &&
     // 앞 누름 때부터 그 자리에 있던 단추는 보고 고른 것이다.

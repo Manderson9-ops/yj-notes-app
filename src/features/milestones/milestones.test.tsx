@@ -1845,6 +1845,18 @@ describe("재판정 지적", () => {
     }
   });
 
+  it("다른 답을 눌렀다가 그려지기 전에 되돌려도 되돌린 답을 보낸다", async () => {
+    const check = { answer: "seen", recorder: "엄마", updatedAt: at };
+    stubFetch(() => json({ ...data, items: [item("A", { check })] }));
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    act(() => {
+      radio("A", "아직 못 봤어요").click();
+      radio("A", "집에서 봤어요").click();
+    });
+    expect(writes.map((w) => w.body.answer)).toEqual(["not_yet", "seen"]);
+  });
+
   it("앞 누름 때부터 그 자리에 있던 단추는 바로 받는다", async () => {
     mount(<MilestonesPage />);
     await screen.findByText("합성 이정표 A");

@@ -42,7 +42,7 @@ export default function MilestonesPage() {
   // 같은 항목 링크를 다시 눌러도 가도록 이동마다 구분한다.
   const jump = hashId === "" ? "" : `${location.key} ${hashId}`;
   const { recorder, choose, wasUnset } = useRecorder();
-  const { state, save } = useCheckSaver();
+  const { state, save, latest } = useCheckSaver();
   const pickRef = useRef<HTMLDivElement>(null);
   const jumped = useRef("");
   const topped = useRef("");
@@ -73,7 +73,8 @@ export default function MilestonesPage() {
       return;
     }
     // 이미 고른 답을 다시 누르면 보내지 않는다(답한 사람·날짜가 까닭 없이 바뀌지 않게). 실패한 뒤에는 다시 보낸다.
-    const entry = state[id];
+    // 방금 누른 값이 아직 안 그려졌을 수 있어 누르는 순간의 저장 상태를 본다.
+    const entry = latest(id);
     const shown = entry?.draft
       ? entry.draft.answer
       : data?.items.find((i) => i.id === id)?.check?.answer;

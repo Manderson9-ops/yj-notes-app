@@ -811,6 +811,22 @@ test("화면을 여는 링크를 두 번 두드려도 새 화면의 단추가 �
   expect(new URL(page.url()).pathname).toBe("/milestones");
 });
 
+test("알림장의 이전 날은 이어 눌러도 누른 만큼 넘어간다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/notes/2020-04-28");
+  const prev = page.getByRole("link", { name: /이전 날/ }).first();
+  await rest(page);
+  const title = page.getByRole("heading", { level: 1 });
+  for (let n = 1; n <= 4; n++) {
+    const day = await title.textContent();
+    await page.touchscreen.tap(...(await middle(prev)));
+    await expect(title).not.toHaveText(day ?? "");
+    // 새 날이 그려지고 1초가 되기 전에 다시 누른다.
+    await page.waitForTimeout(250);
+  }
+});
+
 test("맞붙은 답을 바로 고쳐 누르면 뒤 답이 저장된다", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await prefs(page);
@@ -845,6 +861,42 @@ test("맞붙은 답을 바로 고쳐 누르면 뒤 답이 저장된다", async (
   test.skip(now?.x !== b.x || now.y !== b.y, "이 글꼴에서는 고른 뒤 줄이 다시 나뉜다");
   await page.touchscreen.tap(to.x, to.y);
   await expect(unsure).toBeChecked();
+});
+
+test("이정표의 물어보기를 두 번 두드려도 질문이 보내지지 않는다", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await prefs(page);
+  await login(page);
+  let posts = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/api/ask")) posts++;
+  });
+  await page.goto("/milestones");
+  await page.getByRole("link", { name: "물어보기" }).first().click();
+  const send = page.getByRole("button", { name: /보내기/ });
+  await rest(page);
+  const [x, y] = await middle(send);
+  const pressed = await page.getByRole("button", { pressed: true }).allTextContents();
+  for (const gap of [150, 250, 400]) {
+    await page.goto("/milestones");
+    // 보내기 단추가 올 자리에 링크를 둔다.
+    const link = page.getByRole("link", { name: "물어보기" }).last();
+    await link.evaluate((el, top) => {
+      const r = el.getBoundingClientRect();
+      window.scrollBy({ top: r.top + r.height / 2 - top, behavior: "instant" });
+    }, y);
+    await rest(page);
+    const at = await middle(link);
+    expect(Math.abs(at[1] - y)).toBeLessThan(20);
+    await page.touchscreen.tap(...at);
+    await page.waitForTimeout(gap);
+    await page.touchscreen.tap(...at);
+    await expect(page.getByRole("textbox").first()).toHaveValue(/항목은/);
+    await page.waitForTimeout(500);
+    expect(posts, `${String(gap)}ms x=${String(x)}`).toBe(0);
+    expect(await page.getByRole("button", { pressed: true }).allTextContents()).toEqual(pressed);
+  }
 });
 
 test("물어보기에서 고친 초안은 다녀와도 남는다", async ({ page }) => {

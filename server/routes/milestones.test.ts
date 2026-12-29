@@ -369,6 +369,18 @@ describe("같은 기기의 늦게 온 앞 누름", () => {
     expect(notes()).toEqual([{ note: "새 메모" }]);
   });
 
+  it("메모 없는 하트 뒤에 늦게 온 앞 메모는 남기고, 늦게 온 앞 취소와 하트는 버린다", async () => {
+    await react(press(AT + 10));
+    await react({ note: "앞 메모", ...press(AT) });
+    expect(notes()).toEqual([{ note: "앞 메모" }]);
+    expect((await unreact(press(AT + 5))).status).toBe(200);
+    expect(notes()).toEqual([{ note: "앞 메모" }]);
+    expect((await unreact(press(AT + 20))).status).toBe(204);
+    await react(press(AT + 15));
+    await react({ note: "앞 메모", ...press(AT + 12) });
+    expect(notes()).toEqual([]);
+  });
+
   it("61초 넘게 늦게 온 앞 저장도 새 답을 덮지 않는다", async () => {
     await check("not_yet", press(AT));
     await check("seen", press(AT - 61_000));

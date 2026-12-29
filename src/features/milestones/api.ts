@@ -331,7 +331,9 @@ export function useCheckSaver() {
     },
     [qc],
   );
-  return { state, save };
+  /** 화면에 그려지기 전의 값까지 든 지금의 저장 상태 */
+  const latest = (id: string) => qc.getQueryData<SaveState>(saveKey)?.[id];
+  return { state, save, latest };
 }
 
 export function useReactionSaver(date: string) {

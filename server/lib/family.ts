@@ -64,9 +64,9 @@ export async function loadMilestones(db: D1Database): Promise<MilestoneItem[]> {
 
 /** 같은 기기의 같거나 더 새 누름이 없을 때만 참. 누른 때는 기기 안에서 늘 커진다(화면의 yj.pressed). */
 const UNSEEN = `NOT EXISTS (SELECT 1 FROM family_press
-  WHERE target = ? AND device = ? AND pressed_at >= ?)`;
+  WHERE target IN (?, ?) AND device = ? AND pressed_at >= ?)`;
 
-/** 순서 기록과 답 쓰기를 batch 하나로 하고, 지금 저장된 행을 돌려준다. */
+/** 순서 기록과 답 쓰기를 batch 하나로 하고, 지금 저장된 행을 돌려준다. `also` 는 순서만 함께 견줄 대상. */
 export async function writeInOrder<T>(
   db: D1Database,
   now: number,
@@ -74,10 +74,11 @@ export async function writeInOrder<T>(
   { device, pressedAt }: { device?: string | undefined; pressedAt?: number | undefined },
   write: (unseen: string, args: (string | number | null)[]) => D1PreparedStatement,
   read: D1PreparedStatement,
+  also = target,
 ): Promise<T | null> {
   const press = device !== undefined && pressedAt !== undefined;
   // 누름이 없으면 device = NULL 이라 조건이 늘 참이다.
-  const args = press ? [target, device, pressedAt] : [target, null, 0];
+  const args = press ? [target, also, device, pressedAt] : [target, also, null, 0];
   const batch = [
     db.prepare("DELETE FROM family_press WHERE saved_at < ?").bind(now - 86_400_000),
     write(UNSEEN, args),
