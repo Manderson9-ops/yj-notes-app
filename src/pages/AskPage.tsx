@@ -1,5 +1,6 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { CrisisCard } from "../components/ask/CrisisCard";
 import { RedFlagCard } from "../components/ask/RedFlagCard";
 import { LevelBadge } from "../components/ask/LevelBadge";
@@ -47,7 +48,17 @@ export default function AskPage() {
   const create = useCreateAsk();
   const list = useAskList();
   const [recorder, setRecorder] = useState(() => getDefaultRecorder() ?? "");
-  const [text, setText] = useState(() => draftOf(location.state));
+  // 고친 초안은 이 방문(이동 기록 한 칸)의 것으로 메모리에 둔다: 뒤로·앞으로 돌아와도 남고 로그아웃에서 지워진다.
+  const qc = useQueryClient();
+  const draftKey = ["ask-draft", location.key];
+  const [text, setLocal] = useState(
+    () => qc.getQueryData<string>(draftKey) ?? draftOf(location.state),
+  );
+  const setText = (value: string) => {
+    setLocal(value);
+    qc.setQueryDefaults(["ask-draft"], { gcTime: Infinity });
+    qc.setQueryData(draftKey, value);
+  };
   const [deleted, setDeleted] = useState<string | null>(() =>
     deletedOf(location.state) ? MC.askDeleted : null,
   );
@@ -69,6 +80,7 @@ export default function AskPage() {
       {
         onSuccess: (res) => {
           setDefaultRecorder(recorder);
+          qc.removeQueries({ queryKey: draftKey });
           // 뒤로 가기로 돌아와도 보낸 초안이 다시 채워지지 않게 이동 기록의 값을 비운다.
           if (draftOf(location.state) !== "") void navigate(".", { replace: true, state: null });
           void navigate(`/ask/${String(res.id)}`);

@@ -1,7 +1,7 @@
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { settle, stableShot, tallViewport } from "./helpers";
 
 // T-U1: 가족이 함께 보는 화면(홈 「오늘」 카드, 이정표, 검진용 한 장, 알림장 후보·반응). FAKE mock API 의 합성 자료만.
@@ -16,7 +16,7 @@ async function login(page: Page, base = "") {
   await page.clock.setFixedTime(new Date("2021-03-06T03:00:00.000Z"));
   // 홈 「마지막 동기화」는 목업 서버의 실제 시각에서 와 고정 시각과 어긋난다: 같은 날 기준으로 맞춘다.
   await page.route("**/api/overview", async (route) => {
-    const res = await route.fetch();
+    const res = await route.fetch({ maxRetries: 3 });
     const body = (await res.json()) as { lastIngest: { at: string } | null };
     if (body.lastIngest) body.lastIngest.at = "2021-03-03T03:00:00.000Z";
     await route.fulfill({ response: res, json: body });
@@ -637,6 +637,8 @@ test("「답 지우기」를 빠르게 두 번 눌러도 아래 링크가 눌리
   const link = page.getByRole("link", { name: "검진 때 가져갈 한 장" });
   const before = await link.boundingBox();
   const box = await clear.boundingBox();
+  // 방금 답한 누름과 같은 자리일 수 있다.
+  await rest(page);
   const x = (box?.x ?? 0) + (box?.width ?? 0) / 2;
   const y = (box?.y ?? 0) + (box?.height ?? 0) / 2;
   await page.mouse.click(x, y);
@@ -712,6 +714,86 @@ for (const rtt of [60, 150]) {
     }
   }
 }
+
+const WIDTHS = [320, 344, 360, 375, 390, 414];
+const twice = async (page: Page, x: number, y: number) => {
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(150);
+  await page.touchscreen.tap(x, y);
+};
+const middle = async (el: Locator) => {
+  const box = await el.boundingBox();
+  if (!box) throw new Error("보이지 않는다");
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+};
+
+// 고른 칩이 넓어지거나 좁아져 줄이 다시 나뉘면 누른 자리에 다른 단추가 온다(걸리는 폭은 글꼴마다 다르다).
+for (const large of [false, true]) {
+  test(`답과 기록자를 두 번 두드려도 다른 단추가 눌리지 않는다${large ? "(큰 글씨)" : ""}`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await prefs(page, "basic", large);
+    await login(page);
+    const sent: (string | null)[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PUT" && r.url().includes("/api/milestones/"))
+        sent.push((r.postDataJSON() as { answer: string | null }).answer);
+    });
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 740 });
+      await page.goto("/");
+      const card = page.getByRole("region", { name: "오늘 하나만" });
+      await card.getByRole("button", { name: "바꾸기" }).click();
+      for (const name of ["이모", "할머니"]) {
+        const chip = card.getByRole("radio", { name, exact: true });
+        await chip.scrollIntoViewIfNeeded();
+        await rest(page);
+        await twice(page, ...(await middle(chip)));
+        await expect(chip).toBeChecked();
+      }
+      expect(sent, `홈 ${String(width)}`).toEqual([]);
+    }
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 740 });
+      await page.goto("/milestones");
+      const first = page.getByRole("article").first();
+      await first.getByRole("radio", { name: "아직 못 봤어요" }).click();
+      await expect(first.getByTestId("ms-who")).toBeVisible();
+      const unsure = first.getByRole("radio", { name: "잘 모르겠어요" });
+      await unsure.scrollIntoViewIfNeeded();
+      await rest(page);
+      sent.length = 0;
+      await twice(page, ...(await middle(unsure)));
+      await expect(unsure).toBeChecked();
+      await expect(first.getByTestId("ms-who")).toBeVisible();
+      expect(sent, `이정표 ${String(width)}`).toEqual(["unsure"]);
+    }
+  });
+}
+
+test("물어보기에서 고친 초안은 다녀와도 남는다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones");
+  await page.getByRole("link", { name: "물어보기" }).first().click();
+  const body = page.getByRole("textbox").first();
+  await expect(body).toHaveValue(/항목은/);
+  await body.fill("고친 합성 질문");
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "발달 이정표" })).toBeVisible();
+  await page.goForward();
+  await expect(body).toHaveValue("고친 합성 질문");
+});
+
+test("주소의 나이와 # 번호가 어긋나면 그 항목으로 간다", async ({ page }) => {
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones?age=24#MS-30-1");
+  await expect(page.locator("#MS-30-1")).toBeFocused();
+  await page.getByRole("radio", { name: "24개월" }).click();
+  await expect(page.locator("#MS-30-1")).toHaveCount(0);
+});
 
 test("물어보기에서 보낸 뒤 뒤로 가면 보낸 초안이 다시 채워지지 않는다", async ({ page }) => {
   await prefs(page);

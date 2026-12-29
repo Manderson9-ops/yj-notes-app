@@ -62,7 +62,7 @@
 | PUT | `/milestones/:id` | `{answer:"seen"\|"not_yet"\|"unsure"\|null, recorder, device?, pressedAt?}` → `{check}`(저장돼 있는 값). `null` 은 지움. 없는 번호 `404`, 잘못된 값 `422`, 본문이 JSON 이 아니면 `400` |
 | GET | `/home/today` | `{milestone, answeredToday, onThisDay:{date,label,firstLine}\|null}` |
 | PUT | `/notes/:date/reaction` | `{recorder, note?, seen?, device?, pressedAt?}` → 저장돼 있는 반응(늦게 온 앞 누름인데 그사이 지워졌으면 `null`). `note` 를 생략하면 저장된 메모를 그대로 두고(이미 있는 반응은 `updatedAt` 도 바꾸지 않는다) `null` 은 지운다. 탭은 빈칸 하나로 바꾸고, 줄바꿈을 뺀 제어 문자와 폭 없는 공백(U+200B·U+FEFF)을 지운 뒤 앞뒤 공백을 자르고 센다. 보이는 글자가 없으면(U+3164·U+2800·U+00AD·U+2060·U+200D·U+180E 만 있는 것 포함) `null`(글 안의 이모지를 잇는 U+200D 는 남긴다), 200자 넘으면 `422`, 없는 날 `404`. 날짜 형식이 아니거나 본문이 JSON 이 아니면 `400` |
-| DELETE | `/notes/:date/reaction?recorder=&device=&pressedAt=&seen=` | `204`. 늦게 온 앞 취소이거나 못 본 메모가 있어 반응이 남아 있으면 `200` 과 그 반응. `device`·`pressedAt`·`seen` 은 선택. 날짜 형식이 틀리면 `400`, 잘못된 값 `422` |
+| DELETE | `/notes/:date/reaction?recorder=&device=&pressedAt=&seen=` | `204`(그날 알림장이 없어도 같다). 늦게 온 앞 취소이거나 못 본 메모가 있어 반응이 남아 있으면 `200` 과 그 반응. `device`·`pressedAt`·`seen` 은 선택. 날짜 형식이 틀리면 `400`, 잘못된 값 `422` |
 
 - `GET /notes/:date` 에 `milestones:[{id,text,ageMonth}]`(그 날 후보, 최대 5)와 `reactions:[{recorder,note,updatedAt}]` 가 더해진다. 화면 스키마는 없으면 빈 배열로 읽는다.
 - **오늘 하나**: 한국 날짜 기준. ① 지금 목록(월령 이하에서 가장 큰 목록 월령)의 답 없는 항목 ② 다음 목록의 답 없는 항목 ③ 두 목록의 「잘 모르겠어요」 가운데 비어 있지 않은 첫 묶음에서 날짜로 정한 번호 하나(같은 날 고정). 항목이 하나뿐인 월령은 목록으로 세지 않는다. 오늘 답한 것이 있으면 `answeredToday=true`, `milestone=null`. 월령을 모르면 `null`. 알림장 적재로 마지막 알림장의 월령이 경계를 넘거나, 가족이 전에 한 답을 지우거나 새로 답해 후보 수가 달라지면 같은 날에도 「오늘 하나」가 바뀔 수 있다.

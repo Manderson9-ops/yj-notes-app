@@ -42,6 +42,7 @@ export default function SummaryPage() {
     return { ...i, answer: draft ? draft.answer : (i.check?.answer ?? null) };
   });
   const saving = items.some((i) => state[i.id]?.draft);
+  const unsaved = items.filter((i) => state[i.id]?.error !== undefined);
   const groups = [
     ...ANSWERS.map((a) => ({
       title: ANSWER_LABEL[a],
@@ -65,8 +66,11 @@ export default function SummaryPage() {
         </Link>
         <h1 className="ms-bodyfont">{PLAIN.summaryTitle}</h1>
         <UnsavedNotice />
-        {items.some((i) => state[i.id]?.error !== undefined) && (
-          <p className="ms-print-only">{COPY.unsaved}</p>
+        {/* 닫은 알림도 종이에는 나온다: 인쇄 전에 알 수 있게 화면에도 보인다 */}
+        {unsaved.length > 0 && (
+          <p className={unsaved.some((i) => state[i.id]?.closed) ? "meta" : "ms-print-only"}>
+            {COPY.unsaved}
+          </p>
         )}
         {saving && (
           <p className="meta" role="status">

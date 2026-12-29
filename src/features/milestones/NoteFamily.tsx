@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Recorder } from "../../../shared/recorders";
 import { HeartIcon } from "../../components/icons";
+import { useTapGuard } from "../../lib/tapGuard";
 import { REACTION_NOTE_MAX, type NoteDay, type NoteReaction } from "../../lib/notesSchemas";
 import { reactionKey, useReactionSaver, useSettleReactions } from "./api";
 import { COPY, PLAIN } from "./copy";
@@ -67,6 +68,7 @@ function useDrafts(date: string) {
 }
 
 function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[] }) {
+  useTapGuard();
   const { recorder, choose } = useRecorder();
   const { state, save } = useReactionSaver(date);
   useSettleReactions(date, reactions);
@@ -127,7 +129,8 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   });
   const pick = (next: Recorder) => {
     // 쓰던 글은 새 사람의 칸과 저장된 메모가 비어 있으면 그 사람에게 옮긴다.
-    if (recorder && next !== recorder && !pending && typed?.trim()) {
+    // 취소해 칸에 되돌려 둔 글은 남긴 사람의 것이라 옮기지 않는다.
+    if (recorder && next !== recorder && !pending && typed?.trim() && typed !== restored.current) {
       const theirs = state[reactionKey(date, next)]?.reaction;
       const empty =
         !texts[next] && !theirs?.note && !reactions.find((r) => r.recorder === next)?.note;
@@ -173,6 +176,10 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
           aria-pressed={pressed}
           disabled={recorder === null}
           data-fb="note.react.heart"
+          onKeyDown={(e) => {
+            // 누르고 있는 키의 되풀이는 새 누름이 아니다.
+            if (e.repeat) e.preventDefault();
+          }}
           onClick={() => {
             if (tooSoon()) return;
             hold();

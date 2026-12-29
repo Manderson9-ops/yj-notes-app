@@ -49,7 +49,7 @@
 | 유지보수성 | 1.5 | 커버리지 기준, 문서-코드 일치, ADR 최신 |
 
 ## 7. 초기 번들 규칙 (Q-PERF 상세)
-- 측정: `npm run build && npm run size:check`. 초기 로드 = `index.html` 이 부르는 JS+CSS(gzip). 한도 = main 기준값 119.50 KB + 20 KB = 139.50 KB. 현재 110.35 KB(여유 약 29 KB).
+- 측정: `npm run build && npm run size:check`. 초기 로드 = `index.html` 이 부르는 JS+CSS(gzip). 한도 = main 기준값 119.50 KB + 20 KB = 139.50 KB. 지금 값은 이 명령으로 잰다.
 - **여유는 항상 5 KB 이상**: 한도까지 5 KB 미만이 되면 `size:check` 가 실패한다. 한도를 늘려서 통과시키지 않는다 — 초기 청크의 것을 `React.lazy` / `import()` 로 옮긴다.
 - 첫 화면(PIN·앱 껍데기)이 정적으로 끌어와도 되는 것: React, 라우터, react-query, 디자인 토큰 CSS, PIN 화면, 하단 탭, 오프라인 배너 껍데기.
 - 반드시 lazy 로 두는 것: zod(첫 화면은 `src/lib/schemas.ts` 의 손 검사만 쓴다), 화면 묶음(홈·알림장·자료·기록·설정·디자인 미리보기), 오프라인 대기열 동기화(`QueueSync`)와 대기열 코드(`src/lib/logs/queue.ts`), 로그 스키마, 배너의 건수 부분(`QueueBanners`).

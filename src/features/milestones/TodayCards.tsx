@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatShortKo, seoulDateOf } from "../../lib/dateFormat";
 import { ANSWERS, type Answer } from "../../lib/milestoneSchemas";
+import { useTapGuard } from "../../lib/tapGuard";
 import { useCheckSaver, useHomeToday } from "./api";
 import { ANSWER_LABEL, COPY } from "./copy";
 import { LABELS } from "./labels";
@@ -10,7 +11,11 @@ import { RecorderChips, RecorderLine, useRecorder } from "./RecorderPick";
 import { UnsavedNotice } from "./UnsavedNotice";
 import "./milestones.css";
 
+/** 창으로 돌아오게 한 누름이 「답 고치기」에 닿을 틈 */
+const BACK_MS = 500;
+
 export default function TodayCards() {
+  useTapGuard();
   const q = useHomeToday();
   const { recorder, choose, wasUnset } = useRecorder();
   const { state, save } = useCheckSaver();
@@ -34,14 +39,19 @@ export default function TodayCards() {
   // 창으로 돌아오면 「방금 고른 답」을 거둔다: 그사이 다른 가족이 바꿨을 수 있다.
   useEffect(() => {
     if (!mine || saving) return;
+    let timer: number | undefined;
     const back = () => {
       if (document.visibilityState !== "visible") return;
-      refocus.current = !!cardRef.current?.contains(document.activeElement);
-      setMine(null);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        refocus.current = !!cardRef.current?.contains(document.activeElement);
+        setMine(null);
+      }, BACK_MS);
     };
     window.addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
     return () => {
+      window.clearTimeout(timer);
       window.removeEventListener("focus", back);
       document.removeEventListener("visibilitychange", back);
     };
@@ -57,18 +67,28 @@ export default function TodayCards() {
   const done =
     mine &&
     state[mine.id]?.error === undefined &&
+    !state[mine.id]?.other &&
     (state[mine.id]?.draft || (data?.answeredToday && seoulDateOf(q.dataUpdatedAt) === mine.day))
       ? mine
       : null;
-  // 잡아 둔 높이는 답 단추가 다시 나올 때 푼다(「오늘은 답했어요」로 바뀔 때는 링크가 올라오지 않게 둔다).
+  // 답 단추가 사라져도 카드 높이를 지킨다: 줄어들면 누르려던 자리에 아래 링크가 온다(다른 가족의 답을 다시 읽은 때도).
   const asking =
     !done &&
     !!data?.milestone &&
     !data.answeredToday &&
     state[data.milestone.id]?.draft?.answer == null;
+  const height = useRef<number>(undefined);
+  const measure = () => {
+    height.current = cardRef.current?.getBoundingClientRect().height;
+  };
   useLayoutEffect(() => {
-    if (asking && cardRef.current) cardRef.current.style.minHeight = "";
-  }, [asking]);
+    const card = cardRef.current;
+    if (!card) return;
+    if (asking) {
+      card.style.minHeight = "";
+      measure();
+    } else if (height.current !== undefined) card.style.minHeight = `${String(height.current)}px`;
+  });
   if (!data) return <UnsavedNotice />;
   const item = data.milestone;
   // 지우는 중(answer: null)은 답한 것이 아니다.
@@ -120,15 +140,13 @@ export default function TodayCards() {
                     type="button"
                     className="chip"
                     data-fb="home.today.answer"
-                    onClick={(e) => {
+                    onClick={() => {
                       if (!recorder) {
                         pickRef.current?.querySelector("button")?.focus();
                         return;
                       }
-                      // 카드가 줄면 두 번째 누름이 아래 링크를 연다: 높이를 잡아 둔다.
-                      const card = e.currentTarget.closest("section");
-                      if (card)
-                        card.style.minHeight = `${String(card.getBoundingClientRect().height)}px`;
+                      // 「바꾸기」로 연 칩까지 든 지금 높이를 쓴다.
+                      measure();
                       setMine({
                         id: item.id,
                         text: item.text,

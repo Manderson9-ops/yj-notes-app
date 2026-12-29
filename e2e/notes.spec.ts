@@ -166,7 +166,7 @@ test("home: 14+ days since sync shows the warning; empty data is not an error", 
   page,
 }) => {
   await page.route("**/api/overview", async (route) => {
-    const res = await route.fetch();
+    const res = await route.fetch({ maxRetries: 3 });
     const body = (await res.json()) as { lastIngest: { at: string } };
     body.lastIngest.at = new Date(Date.now() - 20 * 86_400_000).toISOString();
     await route.fulfill({ response: res, json: body });

@@ -36,6 +36,11 @@ export const notesMock: MockModule = {
         send(400, { error: "bad_request", message: "날짜 형식이 올바르지 않아요." });
         return;
       }
+      // 서버처럼 취소는 그날 알림장이 없어도 204 다.
+      if (reaction && req.method === "DELETE") {
+        await handleReaction(req, date, ctx);
+        return;
+      }
       const i = MOCK_DAYS.findIndex((d) => d.date === date);
       const day = MOCK_DAYS[i];
       if (!day) {

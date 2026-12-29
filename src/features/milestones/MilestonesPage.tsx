@@ -13,6 +13,7 @@ import { Notice } from "../../components/Notice";
 import { Screen } from "../../components/Screen";
 import { Skeleton } from "../../components/motion";
 import type { Answer } from "../../lib/milestoneSchemas";
+import { useTapGuard } from "../../lib/tapGuard";
 import { LoadError } from "../library/LoadError";
 import { agesOf, selectedAge } from "./age";
 import { useCheckSaver, useMilestones } from "./api";
@@ -33,6 +34,7 @@ function decodeHash(hash: string): string {
 }
 
 export default function MilestonesPage() {
+  useTapGuard();
   const q = useMilestones();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -75,7 +77,11 @@ export default function MilestonesPage() {
     const shown = entry?.draft
       ? entry.draft.answer
       : data?.items.find((i) => i.id === id)?.check?.answer;
-    if (value !== null && value === shown && entry?.error === undefined) return;
+    // 다른 가족이 그사이 바꿨을 수 있으니 서버 값은 다시 읽는다.
+    if (value !== null && value === shown && entry?.error === undefined) {
+      if (!entry?.draft) void q.refetch();
+      return;
+    }
     // 「답 지우기」 단추는 사라지므로 초점을 그 항목 카드에 둔다(문서 처음으로 가지 않게).
     if (value === null) document.getElementById(id)?.focus({ preventScroll: true });
     save(id, value, recorder);

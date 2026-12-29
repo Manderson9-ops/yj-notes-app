@@ -747,6 +747,9 @@ describe("화면을 떠난 뒤의 저장", () => {
     const { container } = on(qc, <SummaryPage />);
     await screen.findByText("합성 이정표 B");
     expect(container.querySelector(".ms-summary .ms-print-only")).toHaveTextContent(UNSAVED);
+    // 닫아도 종이에는 나오므로 인쇄 전에 보이게 한다.
+    await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(container.querySelector(".ms-summary p.meta")).toHaveTextContent(UNSAVED);
   });
 
   it("검진용 한 장의 「만든 날」은 지금이 아니라 목록을 읽은 날이다", async () => {
@@ -1660,7 +1663,9 @@ describe("심사 지적", () => {
       screen.getByRole("link", { name: "답 고치기" }).focus();
       refocus();
     });
-    expect(screen.getByText("오늘은 답했어요")).toHaveFocus();
+    // 돌아오게 한 누름이 닿을 틈을 두고 거둔다.
+    expect(screen.getByRole("link", { name: "답 고치기" })).toBeInTheDocument();
+    expect(await screen.findByText("오늘은 답했어요")).toHaveFocus();
     expect(screen.queryByRole("link", { name: "답 고치기" })).toBeNull();
   });
 
@@ -1723,9 +1728,130 @@ describe("재판정 지적", () => {
       });
       return q.data ? <NoteFamily day={q.data} /> : null;
     }
-    mount(<Page />);
+    const qc = createQueryClient();
+    const show = () =>
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter>
+            <Page />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    return { qc, show, view: show() };
   };
   const mine = { recorder: "엄마" as const, note: "내 메모", updatedAt: at };
+
+  it.each([
+    ["성공해도", () => new Response(null, { status: 204 })],
+    ["응답이 끊기고 서버에는 들어갔어도", () => json({}, 500)],
+  ])("취소가 로그아웃 뒤에 %s 지운 메모를 되살리지 않는다", async (_, response) => {
+    const { qc, show, view } = open([mine]);
+    await screen.findByRole("textbox", { name: "짧은 메모" });
+    await userEvent.click(heart());
+    await sent(1);
+    current = base;
+    view.unmount();
+    handleLogout(qc);
+    writes[0]?.respond(response());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(qc.getQueryData(["note-draft", base.date])).toBeUndefined();
+    show();
+    await screen.findByText("아직 남긴 사람이 없어요.");
+    expect(memo()).toHaveValue("");
+  });
+
+  it("취소해 칸에 되돌려 둔 글은 다른 사람에게 옮기지 않는다", async () => {
+    open([mine]);
+    await screen.findByRole("textbox", { name: "짧은 메모" });
+    await userEvent.click(heart());
+    await sent(1);
+    current = base;
+    writes[0]?.respond(new Response(null, { status: 204 }));
+    await screen.findByText("아직 남긴 사람이 없어요.");
+    expect(memo()).toHaveValue("내 메모");
+    await userEvent.click(who("아빠"));
+    expect(memo()).toHaveValue("");
+    await userEvent.click(who("엄마"));
+    expect(memo()).toHaveValue("내 메모");
+  });
+
+  it("하트에서 누르고 있는 키의 되풀이는 받지 않는다", async () => {
+    open();
+    await screen.findByRole("textbox", { name: "짧은 메모" });
+    expect(fireEvent.keyDown(heart(), { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(heart(), { key: "Enter", repeat: true })).toBe(false);
+  });
+
+  it("같은 자리에 새로 온 단추의 빠른 누름만 받지 않는다", async () => {
+    const check = { answer: "seen", recorder: "아빠", updatedAt: at };
+    stubFetch(() => json({ ...data, items: [item("A", { check })] }));
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    const tap = (el: Element, x: number, y: number) =>
+      fireEvent.click(el, { detail: 1, clientX: x, clientY: y });
+    const clear = () => screen.getByRole("button", { name: "답 지우기" });
+    tap(radio("A", "잘 모르겠어요"), 100, 200);
+    tap(clear(), 104, 203);
+    expect(writes.map((w) => w.body.answer)).toEqual(["unsure"]);
+    // 다른 자리는 바로, 같은 자리는 1초 뒤에 받는다.
+    tap(clear(), 100, 260);
+    expect(writes.map((w) => w.body.answer)).toEqual(["unsure", null]);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "답 지우기" })).toBeNull();
+    });
+    tap(radio("A", "집에서 봤어요"), 100, 262);
+    expect(writes).toHaveLength(2);
+    later1s();
+    tap(radio("A", "집에서 봤어요"), 100, 262);
+    expect(writes).toHaveLength(3);
+    // 화면을 밀어 옮기면 같은 자리도 바로 받는다(손가락 떨림은 민 것이 아니다).
+    fireEvent.touchMove(document.body, { touches: [{ clientX: 102, clientY: 270 }] });
+    tap(radio("A", "아직 못 봤어요"), 100, 262);
+    expect(writes).toHaveLength(3);
+    fireEvent.touchMove(document.body, { touches: [{ clientX: 100, clientY: 180 }] });
+    tap(radio("A", "아직 못 봤어요"), 100, 262);
+    expect(writes).toHaveLength(4);
+    fireEvent.wheel(document.body);
+    tap(radio("A", "잘 모르겠어요"), 100, 262);
+    expect(writes).toHaveLength(5);
+  });
+
+  it("이미 고른 답을 다시 누르면 다른 가족이 바꾼 값을 읽어 보인다", async () => {
+    const check = { answer: "seen", recorder: "엄마", updatedAt: at };
+    stubFetch(() => json({ ...data, items: [item("A", { check })] }));
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    stubFetch(() =>
+      json({ ...data, items: [item("A", { check: { ...check, answer: "not_yet" } })] }),
+    );
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await waitFor(() => {
+      expect(radio("A", "아직 못 봤어요")).toBeChecked();
+    });
+    expect(writes).toHaveLength(0);
+  });
+
+  it("서버에 다른 답이 있으면 홈은 누른 답을 적었다고 하지 않는다", async () => {
+    const today = { milestone: item("A"), answeredToday: false, onThisDay: null };
+    stubFetch(() => json(today));
+    mount(<TodayCards />);
+    await userEvent.click(await screen.findByRole("button", { name: "집에서 봤어요" }));
+    await sent(1);
+    stubFetch(() => json({ ...today, milestone: null, answeredToday: true }));
+    writes[0]?.respond(saved("not_yet"));
+    expect(await screen.findByText("오늘은 답했어요")).toBeInTheDocument();
+    expect(screen.queryByText(/로 적었어요/)).toBeNull();
+  });
+
+  it("누른 때가 깨져 있으면 버리고 다시 시작한다", async () => {
+    localStorage.setItem("yj.pressed", "Infinity");
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    await userEvent.click(radio("A", "집에서 봤어요"));
+    await sent(1);
+    expect(Number.isSafeInteger(writes[0]?.body.pressedAt)).toBe(true);
+    expect(localStorage.getItem("yj.pressed")).toBe(String(writes[0]?.body.pressedAt));
+  });
 
   it("하트의 두 번째 두드림은 응답이 먼저 와도 받지 않고, 1초 뒤에는 받는다", async () => {
     open();

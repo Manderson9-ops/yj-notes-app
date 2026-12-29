@@ -292,6 +292,11 @@ describe("알림장 후보와 가족 반응", () => {
     expect((await react({ recorder: "엄마", note: `${"가".repeat(200)}\u200B` })).status).toBe(200);
   });
 
+  it("취소는 그날 알림장이 없어도 204", async () => {
+    const path = "/api/notes/2031-01-01/reaction?recorder=" + encodeURIComponent("엄마");
+    expect((await call("DELETE", path)).status).toBe(204);
+  });
+
   it("없는 날 404, 200자 넘음·모르는 기록자 422", async () => {
     expect((await react({ recorder: "엄마", note: null }, "2030-04-01")).status).toBe(404);
     expect((await react({ recorder: "엄마", note: "가".repeat(200) })).status).toBe(200);
@@ -385,6 +390,20 @@ describe("같은 기기의 늦게 온 앞 누름", () => {
     await react({});
     expect(rows("SELECT * FROM family_press")).toEqual([]);
   });
+
+  it.each(["/api/milestones/A", "/api/notes/2030-03-01/reaction"])(
+    "본문이 JSON 이 아니면 400: %s",
+    async (path) => {
+      const res = await h.handle(
+        new Request(ORIGIN + path, {
+          method: "PUT",
+          headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+          body: "{",
+        }),
+      );
+      expect(res.status).toBe(400);
+    },
+  );
 
   it("모양이 다른 기기 표시·누른 때는 422", async () => {
     for (const bad of [

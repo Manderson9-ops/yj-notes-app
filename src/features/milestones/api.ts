@@ -38,7 +38,9 @@ function press() {
     localStorage.setItem("yj.device", device);
     // 새로 고친 화면의 다시 읽기(reloadPoll)는 순서용 값이 아니라 실제 누른 시각을 본다.
     localStorage.setItem("yj.pressed-at", String(Date.now()));
-    pressedAt = Math.max(pressedAt, (Number(localStorage.getItem("yj.pressed")) || 0) + 1);
+    // 서버가 받지 못하는 수(깨진 값)면 버리고 다시 시작한다.
+    const next = Number(localStorage.getItem("yj.pressed")) + 1;
+    if (Number.isSafeInteger(next)) pressedAt = Math.max(pressedAt, next);
     localStorage.setItem("yj.pressed", String(pressedAt));
   } catch {
     // 저장을 못 쓰면 화면마다의 값을 쓴다.
@@ -118,6 +120,8 @@ export interface Saving {
   reaction?: { on: boolean; note?: string | null | undefined } | undefined;
   /** 화면에 없던 메모를 지키려고 쓰지 않았다는 알림(그 날 화면에서만 보인다) */
   kept?: Kept | undefined;
+  /** 서버에는 누른 답이 아닌 다른 답이 있다(다른 탭에서 더 나중에 누른 답) */
+  other?: boolean | undefined;
   /** 저장하지 못한 이정표 답 */
   failed?: Answer | null | undefined;
   error?: string | undefined;
@@ -197,6 +201,9 @@ const LATE_MS = 10_000;
 const lines = new WeakMap<QueryClient, Map<string, number>>();
 let lastSeq = 0;
 
+/** 저장이 끝난 뒤에도 남길 표시 */
+type Left = Pick<Saving, "kept" | "other">;
+
 /**
  * 누르는 즉시 보낸다. 같은 키에 뒤에 누른 값이 있으면 앞 요청의 결과는 표시와 캐시 값을 바꾸지 않고
  * 다시 읽기(`refresh`)만 한다. `settle` 은 캐시를 바꾸기 전에 `latest` 를 다시 본다.
@@ -206,10 +213,10 @@ function enqueue<T>(
   key: string,
   value: Pick<Saving, "draft" | "reaction">,
   sent: Promise<T>,
-  settle: (sent: Promise<T>, latest: () => boolean) => Promise<Saving["kept"]>,
+  settle: (sent: Promise<T>, latest: () => boolean) => Promise<Left | undefined>,
   refresh: () => void,
-  /** 서버를 읽어 보낸 값이 들어가 있는가 */
-  landed: () => Promise<boolean>,
+  /** 서버를 읽어 보낸 값이 들어가 있는가. `still` 은 읽은 뒤에도 이 저장의 알림이 남아 있는가 */
+  landed: (still: () => boolean) => Promise<boolean>,
 ) {
   const put = (entry: Saving | undefined) => {
     qc.setQueryDefaults(saveKey, { gcTime: Infinity });
@@ -219,7 +226,9 @@ function enqueue<T>(
   lines.set(qc, seqs);
   const seq = ++lastSeq;
   seqs.set(key, seq);
-  const latest = () => seqs.get(key) === seq;
+  const same = () => qc.getQueryData<SaveState>(saveKey)?.[key]?.seq === seq;
+  // 로그아웃하면 항목이 없어진다: 그 뒤에 끝난 저장은 화면의 값(쓰던 메모까지)을 바꾸지 않는다.
+  const latest = () => seqs.get(key) === seq && same();
   put({ seq, ...value });
   const unauthorized = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401) handleUnauthorized(qc);
@@ -232,24 +241,22 @@ function enqueue<T>(
       return;
     }
     try {
-      const kept = await settle(sent, latest);
-      if (latest()) put(kept === undefined ? undefined : { seq, kept });
+      const left = await settle(sent, latest);
+      if (latest()) put(left && { seq, ...left });
       else refresh();
     } catch (e) {
       unauthorized(e);
-      // 항목이 없으면 그사이 로그아웃한 것이다.
       if (!latest()) refresh();
-      else if (qc.getQueryData<SaveState>(saveKey)?.[key]) {
+      else {
         const answer = value.draft?.answer;
         const what = answer ? ANSWER_LABEL[answer] : answer === null && LABELS.clear;
         // 응답 본문이 깨지면 이유가 비므로 연결 안내를 준다.
         const error = `${what ? `「${what}」 ` : ""}${COPY.saveFailed} ${(errorLine(e) ?? "") || "연결을 확인해 주세요"}`;
         put({ seq, reaction: value.reaction, failed: value.draft?.answer, error });
         // 늦게 들어간 저장이면 알림을 거둔다. 로그아웃했거나 다시 눌렀으면 읽지 않는다.
-        const same = () => qc.getQueryData<SaveState>(saveKey)?.[key]?.seq === seq;
         setTimeout(() => {
           if (!same()) return;
-          void landed()
+          void landed(same)
             .catch(() => false)
             .then((ok) => {
               if (!same()) return;
@@ -275,10 +282,11 @@ async function sendCheck(
   answer: Answer | null,
   sent: Promise<{ check: Check | null }>,
   latest: () => boolean,
-): Promise<undefined> {
+): Promise<Left | undefined> {
   try {
-    const res = await sent;
-    if (latest()) await applyCheck(qc, id, res.check);
+    const { check } = await sent;
+    if (latest()) await applyCheck(qc, id, check);
+    return (check?.answer ?? null) === answer ? undefined : { other: true };
   } catch (e) {
     const status = e instanceof ApiError ? e.status : undefined;
     if (status === 401) throw e;
@@ -386,14 +394,14 @@ export function useReactionSaver(date: string) {
         const what = on ? COPY.keptNote : COPY.keptDelete;
         const again = on ? COPY.keptNoteAgain : COPY.keptDeleteAgain;
         const line = `${COPY.kept} ${what} ${again}`;
-        return { line, updatedAt: reaction.updatedAt, on, erase: note === null };
+        return { kept: { line, updatedAt: reaction.updatedAt, on, erase: note === null } };
       }
       return undefined;
     };
-    const landed = async () => {
+    const landed = async (still: () => boolean) => {
       const found = (await readDay()).reactions.find((r) => r.recorder === recorder);
       const ok = sameReaction(found, on, note);
-      if (ok) saved();
+      if (ok && still()) saved();
       return ok;
     };
     const value = { reaction: { on, note } };
