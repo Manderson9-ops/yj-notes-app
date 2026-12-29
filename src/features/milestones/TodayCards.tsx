@@ -13,10 +13,12 @@ import "./milestones.css";
 
 /** 창으로 돌아오게 한 누름이 「답 고치기」에 닿을 틈 */
 const BACK_MS = 500;
+/** 다시 읽어 항목이 바뀐 뒤 읽을 틈. 그 전의 누름은 앞 항목을 보고 누른 것이다. */
+const READ_MS = 600;
 
 export default function TodayCards() {
-  useTapGuard();
   const q = useHomeToday();
+  useTapGuard(!!q.data);
   const { recorder, choose, wasUnset } = useRecorder();
   const { state, save } = useCheckSaver();
   const pickRef = useRef<HTMLDivElement>(null);
@@ -89,6 +91,12 @@ export default function TodayCards() {
       measure();
     } else if (height.current !== undefined) card.style.minHeight = `${String(height.current)}px`;
   });
+  const shownId = asking ? data.milestone?.id : undefined;
+  const shown = useRef<{ id: string; at: number }>(undefined);
+  useLayoutEffect(() => {
+    if (shownId === undefined || shown.current?.id === shownId) return;
+    shown.current = { id: shownId, at: shown.current ? performance.now() : -READ_MS };
+  }, [shownId]);
   if (!data) return <UnsavedNotice />;
   const item = data.milestone;
   // 지우는 중(answer: null)은 답한 것이 아니다.
@@ -141,6 +149,7 @@ export default function TodayCards() {
                     className="chip"
                     data-fb="home.today.answer"
                     onClick={() => {
+                      if (performance.now() - (shown.current?.at ?? 0) < READ_MS) return;
                       if (!recorder) {
                         pickRef.current?.querySelector("button")?.focus();
                         return;

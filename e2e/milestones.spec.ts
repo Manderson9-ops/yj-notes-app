@@ -772,6 +772,81 @@ for (const large of [false, true]) {
   });
 }
 
+test("화면을 여는 링크를 두 번 두드려도 새 화면의 단추가 눌리지 않는다", async ({ page }) => {
+  test.setTimeout(120_000);
+  await prefs(page);
+  await login(page);
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().includes("/api/milestones/")) sent.push(r.url());
+  });
+  const card = page.getByRole("region", { name: "오늘 하나만" });
+  const chip = page
+    .getByRole("region", { name: "이 날 글에서 찾은 이정표 후보" })
+    .getByRole("link");
+  for (const [path, link] of [
+    ["/", card.getByRole("link", { name: "이정표 모두 보기" })],
+    ["/notes/2020-04-28", chip.first()],
+  ] as const) {
+    // 누르는 높이마다 새 화면에서 닿는 것이 다르다.
+    for (const top of [140, 260, 320, 380, 440, 500]) {
+      await page.goto(path);
+      await expect(link).toBeVisible();
+      await link.evaluate((el, y) => {
+        window.scrollBy({ top: el.getBoundingClientRect().top - y, behavior: "instant" });
+      }, top);
+      await rest(page);
+      await twice(page, ...(await middle(link)));
+      await expect(page.getByRole("heading", { level: 1, name: "발달 이정표" })).toBeVisible();
+      await page.waitForTimeout(400);
+      expect(sent, `${path} ${String(top)}`).toEqual([]);
+      expect(new URL(page.url()).pathname).toBe("/milestones");
+    }
+  }
+  await page.goto("/milestones/summary");
+  const back = page.getByRole("link", { name: "← 발달 이정표" });
+  await rest(page);
+  await twice(page, ...(await middle(back)));
+  await page.waitForTimeout(600);
+  expect(new URL(page.url()).pathname).toBe("/milestones");
+});
+
+test("맞붙은 답을 바로 고쳐 누르면 뒤 답이 저장된다", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await prefs(page);
+  await login(page);
+  await page.goto("/milestones");
+  const first = page.getByRole("article").first();
+  const notYet = first.getByRole("radio", { name: "아직 못 봤어요" });
+  const unsure = first.getByRole("radio", { name: "잘 모르겠어요" });
+  await unsure.scrollIntoViewIfNeeded();
+  await rest(page);
+  const a = await notYet.boundingBox();
+  const b = await unsure.boundingBox();
+  if (!a || !b) throw new Error("보이지 않는다");
+  // 위아래로 붙었으면 겹치는 폭의 가운데에서 위 칩의 아래 끝과 아래 칩의 위 끝, 옆으로 붙었으면 오른쪽 끝과 왼쪽 끝.
+  const left = Math.max(a.x, b.x);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const below = b.y > a.y + a.height / 2;
+  test.skip(below && right - left < 20, "이 글꼴에서는 두 칩이 맞붙지 않는다");
+  const [from, to] = below
+    ? [
+        { x: (left + right) / 2, y: a.y + a.height - 5 },
+        { x: (left + right) / 2, y: b.y + 5 },
+      ]
+    : [
+        { x: a.x + a.width - 5, y: a.y + 20 },
+        { x: b.x + 5, y: b.y + 20 },
+      ];
+  await page.touchscreen.tap(from.x, from.y);
+  await expect(notYet).toBeChecked();
+  await page.waitForTimeout(300);
+  const now = await unsure.boundingBox();
+  test.skip(now?.x !== b.x || now.y !== b.y, "이 글꼴에서는 고른 뒤 줄이 다시 나뉜다");
+  await page.touchscreen.tap(to.x, to.y);
+  await expect(unsure).toBeChecked();
+});
+
 test("물어보기에서 고친 초안은 다녀와도 남는다", async ({ page }) => {
   await prefs(page);
   await login(page);

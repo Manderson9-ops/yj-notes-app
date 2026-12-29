@@ -6,6 +6,7 @@ import { Screen } from "../../components/Screen";
 import { Skeleton } from "../../components/motion";
 import { formatYmdKo, seoulDateOf } from "../../lib/dateFormat";
 import { ANSWERS } from "../../lib/milestoneSchemas";
+import { useTapGuard } from "../../lib/tapGuard";
 import { LoadError } from "../library/LoadError";
 import { selectedAge } from "./age";
 import { useMilestones, useSaveState } from "./api";
@@ -15,6 +16,7 @@ import "./milestones.css";
 
 export default function SummaryPage() {
   const q = useMilestones();
+  useTapGuard(!!q.data);
   const [params] = useSearchParams();
   const [memo, setMemo] = useState("");
   // 목록을 읽은 날. 켜 둔 채 자정을 넘겨 인쇄하면(단추·브라우저 메뉴 모두) 인쇄하는 날로 바꾼다.

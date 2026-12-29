@@ -24,6 +24,7 @@ import { QuietBoundary } from "../components/QuietBoundary";
 import type { Picked } from "../features/feedback/context";
 import { COPY } from "../lib/feedback/copy";
 import { startSegSlide } from "../lib/segSlide";
+import { watchTaps } from "../lib/tapGuard";
 
 // 짚기 모드·시트는 처음 누를 때 내려받는다(첫 화면 크기를 지킨다. zod·등록표 이름 맵은 첫 화면 번들 밖: entry-graph.test.ts).
 const FeedbackSheet = lazy(() =>
@@ -67,6 +68,8 @@ export function AppShell() {
   const askDetail = ASK_DETAIL.test(pathname);
   // 칩 줄 강조 면 미끄러짐(M36-32)
   useEffect(() => startSegSlide(), []);
+  // 앞 화면에서 누른 자리를 다음 화면이 안다(두 번 두드림 지키기).
+  useEffect(watchTaps, []);
   // 화면(경로)이 바뀌면 짚기 모드는 끝난다(렌더 중 상태 맞춤).
   const [seenPath, setSeenPath] = useState(pathname);
   if (seenPath !== pathname) {

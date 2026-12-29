@@ -34,8 +34,8 @@ function decodeHash(hash: string): string {
 }
 
 export default function MilestonesPage() {
-  useTapGuard();
   const q = useMilestones();
+  useTapGuard(!!q.data);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const hashId = decodeHash(location.hash);

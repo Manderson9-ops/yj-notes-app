@@ -1,5 +1,5 @@
 // 이정표 한 항목: 글·출처·알림장 후보·가족의 답. 상태는 부모가 준다(미리보기에서도 쓴다).
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ChipRadioGroup } from "../../components/ChipRadioGroup";
 import { formatShortKo, formatYmdKo, seoulDateOf } from "../../lib/dateFormat";
@@ -27,7 +27,7 @@ export function MilestoneCard({
   onAnswer: (answer: Answer | null) => void;
 }) {
   const answer = draft ? draft.answer : (item.check?.answer ?? null);
-  const textId = `ms-text-${item.id}`;
+  const textId = useId();
   const hold = useRef<number>(undefined);
   return (
     <article

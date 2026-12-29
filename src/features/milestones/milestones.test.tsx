@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1754,20 +1754,43 @@ describe("재판정 지적", () => {
     handleLogout(qc);
     writes[0]?.respond(response());
     await new Promise((r) => setTimeout(r, 50));
-    expect(qc.getQueryData(["note-draft", base.date])).toBeUndefined();
+    expect(qc.getQueriesData({ queryKey: ["note-draft"] })).toEqual([]);
     show();
     await screen.findByText("아직 남긴 사람이 없어요.");
     expect(memo()).toHaveValue("");
   });
 
-  it("취소해 칸에 되돌려 둔 글은 다른 사람에게 옮기지 않는다", async () => {
-    open([mine]);
+  it("취소 응답이 다른 조회의 401 뒤에 와도 지운 메모를 되살리지 않는다", async () => {
+    const { qc, show, view } = open([mine]);
+    await screen.findByRole("textbox", { name: "짧은 메모" });
+    await userEvent.click(heart());
+    await sent(1);
+    current = base;
+    view.unmount();
+    handleUnauthorized(qc);
+    writes[0]?.respond(new Response(null, { status: 204 }));
+    await new Promise((r) => setTimeout(r, 50));
+    show();
+    await screen.findByText("아직 남긴 사람이 없어요.");
+    expect(memo()).toHaveValue("");
+  });
+
+  it.each([
+    ["", false],
+    ["화면을 다녀와도 ", true],
+  ])("취소해 칸에 되돌려 둔 글은 %s다른 사람에게 옮기지 않는다", async (_, away) => {
+    const { show, view } = open([mine]);
     await screen.findByRole("textbox", { name: "짧은 메모" });
     await userEvent.click(heart());
     await sent(1);
     current = base;
     writes[0]?.respond(new Response(null, { status: 204 }));
     await screen.findByText("아직 남긴 사람이 없어요.");
+    if (away) {
+      view.unmount();
+      show();
+      await screen.findByText("아직 남긴 사람이 없어요.");
+    }
     expect(memo()).toHaveValue("내 메모");
     await userEvent.click(who("아빠"));
     expect(memo()).toHaveValue("");
@@ -1811,9 +1834,66 @@ describe("재판정 지적", () => {
     fireEvent.touchMove(document.body, { touches: [{ clientX: 100, clientY: 180 }] });
     tap(radio("A", "아직 못 봤어요"), 100, 262);
     expect(writes).toHaveLength(4);
-    fireEvent.wheel(document.body);
-    tap(radio("A", "잘 모르겠어요"), 100, 262);
-    expect(writes).toHaveLength(5);
+    for (const [i, move] of [
+      () => fireEvent.wheel(document.body),
+      () => fireEvent.keyDown(document.body, { key: "PageDown" }),
+      () => fireEvent.pointerDown(document.body, { clientX: 400, clientY: 500 }),
+    ].entries()) {
+      move();
+      tap(radio("A", i % 2 ? "아직 못 봤어요" : "잘 모르겠어요"), 100, 262);
+      expect(writes).toHaveLength(5 + i);
+    }
+  });
+
+  it("앞 누름 때부터 그 자리에 있던 단추는 바로 받는다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    const at = (label: string, top: number) =>
+      vi
+        .spyOn(radio("A", label), "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(16, top, 200, 48));
+    at("아직 못 봤어요", 300);
+    at("잘 모르겠어요", 348);
+    fireEvent.click(radio("A", "아직 못 봤어요"), { detail: 1, clientX: 100, clientY: 340 });
+    fireEvent.click(radio("A", "잘 모르겠어요"), { detail: 1, clientX: 100, clientY: 356 });
+    expect(writes.map((w) => w.body.answer)).toEqual(["not_yet", "unsure"]);
+  });
+
+  it("앞 화면에서 누른 자리에 온 단추는 새 화면이 그려진 뒤 1초 동안 받지 않는다", async () => {
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    const link = screen.getByRole("link", { name: "← 자료" });
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+    });
+    // 시계를 이 시험의 때로 맞춘 뒤 누른다.
+    later1s();
+    fireEvent.click(link, { detail: 1, clientX: 100, clientY: 400 });
+    cleanup();
+    later1s();
+    mount(<MilestonesPage />);
+    await screen.findByText("합성 이정표 A");
+    fireEvent.click(radio("A", "잘 모르겠어요"), { detail: 1, clientX: 100, clientY: 402 });
+    expect(writes).toHaveLength(0);
+    later1s();
+    fireEvent.click(radio("A", "잘 모르겠어요"), { detail: 1, clientX: 100, clientY: 402 });
+    expect(writes).toHaveLength(1);
+  });
+
+  it("홈의 항목이 다시 읽기로 막 바뀌면 앞 항목을 보고 누른 답을 새 항목에 적지 않는다", async () => {
+    const today = { milestone: item("A"), answeredToday: false, onThisDay: null };
+    stubFetch(() => json(today));
+    mount(<TodayCards />);
+    await screen.findByText("합성 이정표 A");
+    stubFetch(() => json({ ...today, milestone: item("B") }));
+    window.dispatchEvent(new Event("focus"));
+    await screen.findByText("합성 이정표 B");
+    const seen = () => screen.getByRole("button", { name: "집에서 봤어요" });
+    fireEvent.click(seen());
+    expect(writes).toHaveLength(0);
+    later1s();
+    fireEvent.click(seen());
+    expect(writes).toHaveLength(1);
   });
 
   it("이미 고른 답을 다시 누르면 다른 가족이 바꾼 값을 읽어 보인다", async () => {

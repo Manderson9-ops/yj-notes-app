@@ -64,7 +64,20 @@ function useDrafts(date: string) {
     qc.setQueryData<Drafts>(["note-draft", date], next);
     setLocal(next);
   };
-  return [texts, setTexts] as const;
+  // 취소해 칸에 되돌려 둔 글. 초안과 같은 곳에 두어 화면을 다녀와도 남는다.
+  const kept = ["note-draft", date, "restored"];
+  const restored = () => qc.getQueryData<Drafts>(kept) ?? {};
+  const restore = (who: Recorder, note: string | undefined) => {
+    qc.setQueryDefaults(["note-draft"], { gcTime: Infinity });
+    qc.setQueryData<Drafts>(kept, { ...restored(), [who]: note });
+  };
+  // 401 로 초안이 비워진 뒤 끝난 저장이 글을 다시 쓰지 않게, 누른 때의 초안이 그대로 남아 있는지 본다.
+  const mark = () => {
+    const find = () => qc.getQueryCache().find({ queryKey: ["note-draft", date], exact: true });
+    const then = find();
+    return () => then !== undefined && find() === then;
+  };
+  return { texts, setTexts, restored, restore, mark };
 }
 
 function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[] }) {
@@ -72,7 +85,7 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   const { recorder, choose } = useRecorder();
   const { state, save } = useReactionSaver(date);
   useSettleReactions(date, reactions);
-  const [texts, setTexts] = useDrafts(date);
+  const { texts, setTexts, restored, restore, mark } = useDrafts(date);
 
   const key = recorder === null ? undefined : reactionKey(date, recorder);
   const saving = key === undefined ? undefined : state[key];
@@ -107,10 +120,9 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   };
   // 늦게 들어간 저장 등으로 저장된 글과 같아진 초안은 놓는다(그 뒤의 메모를 가리지 않게).
   // 취소로 지워 칸에 남긴 글은 화면의 반응이 아직 안 바뀐 사이에 놓지 않는다.
-  const restored = useRef<string>(undefined);
   const stale = recorder !== null && sent === undefined && !!mine?.note && typed === mine.note;
   useEffect(() => {
-    if (stale && typed !== restored.current) setTexts((t) => ({ ...t, [recorder]: undefined }));
+    if (stale && typed !== restored()[recorder]) setTexts((t) => ({ ...t, [recorder]: undefined }));
   });
   // 두 번 두드림이 방금 남긴 것을 취소하거나 알림을 읽기 전에 덮지 않게, 누른 뒤와 응답이 보인 뒤 잠깐은 받지 않는다.
   // 단추를 끄지는 않는다(화면 낭독기·키보드의 초점이 남게).
@@ -130,7 +142,13 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
   const pick = (next: Recorder) => {
     // 쓰던 글은 새 사람의 칸과 저장된 메모가 비어 있으면 그 사람에게 옮긴다.
     // 취소해 칸에 되돌려 둔 글은 남긴 사람의 것이라 옮기지 않는다.
-    if (recorder && next !== recorder && !pending && typed?.trim() && typed !== restored.current) {
+    if (
+      recorder &&
+      next !== recorder &&
+      !pending &&
+      typed?.trim() &&
+      typed !== restored()[recorder]
+    ) {
       const theirs = state[reactionKey(date, next)]?.reaction;
       const empty =
         !texts[next] && !theirs?.note && !reactions.find((r) => r.recorder === next)?.note;
@@ -143,16 +161,21 @@ function Reactions({ date, reactions }: { date: string; reactions: NoteReaction[
     if (!recorder || pending) return;
     // 칸에 보이던 글(다시 연 화면의 못 저장한 메모까지)을 쓰던 메모로 잡아 둔다.
     // 메모를 보내지 않는 누름(빈 칸의 하트)은 잡아 둔 빈 글을 놓아 서버 값을 따르게 한다.
-    if (touched) setTexts((t) => ({ ...t, [recorder]: note === undefined ? undefined : text }));
+    setTexts((t) =>
+      touched ? { ...t, [recorder]: note === undefined ? undefined : text } : { ...t },
+    );
+    const alive = mark();
     save(recorder, on, note, mine?.updatedAt ?? "", () => {
+      if (!alive()) return;
       // 취소로 지워진 글은 칸에 남겨 다시 남길 수 있게 한다.
       if (!on) {
         if (note) {
-          restored.current = note;
+          restore(recorder, note);
           setTexts((t) => (t[recorder] === undefined ? { ...t, [recorder]: note } : t));
         }
         return;
       }
+      restore(recorder, undefined);
       // 저장하는 동안 더 쓴 메모는 남긴다.
       if (note === undefined) return;
       setTexts((t) => (t[recorder]?.trim() === (note ?? "") ? { ...t, [recorder]: undefined } : t));

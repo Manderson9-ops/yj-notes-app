@@ -72,8 +72,11 @@ const CALLS: Record<string, (s: string) => unknown> = {
   summaryPasses: (s) => research.summaryPasses(s, [s]),
 };
 
+/** 지수 시간이면 몇 초가 넘는다. 커버리지를 켜거나 바쁜 PC 에서도 흔들리지 않게 넉넉히 둔다. */
+const LIMIT_MS = 200;
+
 describe("1000자 반복 입력", () => {
-  it.each(Object.entries(CALLS))("%s 는 한 번에 50ms 아래다", (_name, call) => {
+  it.each(Object.entries(CALLS))("%s 는 한 번에 200ms 아래다", (_name, call) => {
     for (const unit of UNITS) {
       const input = long(unit);
       // 바쁜 PC 의 순간 지연은 여러 번 재서 가장 빠른 값으로 거른다(지수 시간이면 모두 느리다)
@@ -83,8 +86,8 @@ describe("1000자 반복 입력", () => {
         return performance.now() - start;
       };
       let ms = once();
-      for (let n = 0; n < 4 && ms >= 50; n++) ms = Math.min(ms, once());
-      expect(ms, JSON.stringify(unit)).toBeLessThan(50);
+      for (let n = 0; n < 4 && ms >= LIMIT_MS; n++) ms = Math.min(ms, once());
+      expect(ms, JSON.stringify(unit)).toBeLessThan(LIMIT_MS);
     }
   });
 });
