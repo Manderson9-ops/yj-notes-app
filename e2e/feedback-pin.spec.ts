@@ -327,6 +327,8 @@ test.describe("A3 덮임 점검", () => {
       "/library/doc/wiki-terms",
       "/library/checkups",
       "/library/growth",
+      "/milestones",
+      "/milestones/summary",
       "/settings",
       "/settings/design",
     ])

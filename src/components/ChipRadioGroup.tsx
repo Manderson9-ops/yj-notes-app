@@ -38,8 +38,9 @@ export function ChipRadioGroup<T extends string>({
     const i = ((to % n) + n) % n;
     const o = options[i];
     if (!o) return;
-    onChange(o.value);
+    // 초점을 먼저 옮긴다: onChange 가 초점을 다른 곳으로 보내면 그쪽에 남는다.
     refs.current[i]?.focus();
+    onChange(o.value);
   };
   const onKey = (e: KeyboardEvent, i: number) => {
     switch (e.key) {

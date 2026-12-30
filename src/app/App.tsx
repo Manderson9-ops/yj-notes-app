@@ -24,6 +24,8 @@ const LibraryPage = lazy(() => import("../features/library/LibraryPage"));
 const DocPage = lazy(() => import("../features/library/DocPage"));
 const CheckupsPage = lazy(() => import("../features/library/CheckupsPage"));
 const GrowthPage = lazy(() => import("../features/library/GrowthPage"));
+const MilestonesPage = lazy(() => import("../features/milestones/MilestonesPage"));
+const MilestoneSummaryPage = lazy(() => import("../features/milestones/SummaryPage"));
 const AskPage = lazy(() => import("../pages/AskPage"));
 const AskDetailPage = lazy(() => import("../pages/AskDetailPage"));
 const LogsPage = lazy(() => import("../pages/LogsPage").then((m) => ({ default: m.LogsPage })));
@@ -117,6 +119,8 @@ function AuthGate() {
             <Route path="library/doc/:slug" element={<DocPage />} />
             <Route path="library/checkups" element={<CheckupsPage />} />
             <Route path="library/growth" element={<GrowthPage />} />
+            <Route path="milestones" element={<MilestonesPage />} />
+            <Route path="milestones/summary" element={<MilestoneSummaryPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="settings/design" element={<DesignPreview />} />
             <Route path="*" element={<Placeholder title="홈" />} />

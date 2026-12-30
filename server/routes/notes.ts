@@ -1,6 +1,8 @@
 // /api/notes (docs/05 알림장). 검색은 D1 LIKE(이스케이프)이고 FTS5 는 D-05 스파이크 뒤로 미룬다.
 // 인증은 functions/_middleware.ts 가 앞단에서 강제한다.
 import { Hono } from "hono";
+import { reactionBodySchema, reactionDeleteSchema } from "../../shared/family-schema";
+import { CANDIDATE_WHERE, writeInOrder } from "../lib/family";
 import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { buildHit } from "../../src/lib/noteHit";
@@ -11,6 +13,8 @@ import {
   type NoteComment,
   type NoteDay,
   type NoteListItem,
+  type NoteMilestone,
+  type NoteReaction,
   type NoteReport,
 } from "../../src/lib/notesSchemas";
 
@@ -179,6 +183,22 @@ noteRoutes.get("/api/notes/:date", async (c) => {
     .bind(date)
     .first<{ d: string | null }>();
 
+  const milestones = await db
+    .prepare(
+      `SELECT DISTINCT m.evidence_id AS id, m.milestone_ko AS text, m.age_month AS ageMonth
+       FROM observation o JOIN milestone m ON m.evidence_id = o.evidence_id
+       WHERE o.date = ? AND ${CANDIDATE_WHERE} ORDER BY m.age_month, m.evidence_id LIMIT 5`,
+    )
+    .bind(date)
+    .all<NoteMilestone>();
+  const reactions = await db
+    .prepare(
+      `SELECT recorder, note, updated_at AS updatedAt FROM note_reaction
+       WHERE date = ? ORDER BY updated_at, recorder`,
+    )
+    .bind(date)
+    .all<NoteReaction>();
+
   const byReport = new Map<number, NoteComment[]>();
   for (const m of comments.results) {
     const list = byReport.get(m.report_id) ?? [];
@@ -201,6 +221,95 @@ noteRoutes.get("/api/notes/:date", async (c) => {
     items: reports,
     prev: prev?.d ?? null,
     next: next?.d ?? null,
+    milestones: milestones.results,
+    reactions: reactions.results,
   };
   return jsonResponse(200, body);
+});
+
+const reactionRow = (db: D1Database, date: string, recorder: string) =>
+  db
+    .prepare(
+      "SELECT recorder, note, updated_at AS updatedAt FROM note_reaction WHERE date = ? AND recorder = ?",
+    )
+    .bind(date, recorder);
+
+noteRoutes.put("/api/notes/:date/reaction", async (c) => {
+  const date = c.req.param("date");
+  if (!DATE_RE.test(date)) return errorResponse(400, "bad_request", "날짜 형식이 올바르지 않아요.");
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return errorResponse(400, "bad_request", "잘못된 요청이에요.");
+  }
+  const parsed = reactionBodySchema.safeParse(raw);
+  if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
+  const db = c.env.DB;
+  const day = await db.prepare("SELECT date FROM note_day WHERE date = ?").bind(date).first();
+  if (!day) return errorResponse(404, "not_found", "그날 알림장이 없어요.");
+  const { recorder, note, seen = null, ...press } = parsed.data;
+  const now = c.get("deps").now();
+  // 메모 없는 하트는 따로 센다: 먼저 누른 메모가 늦게 와도 버리지 않는다.
+  const [main, heart] = [`n:${date}:${recorder}`, `h:${date}:${recorder}`];
+  const reaction = await writeInOrder<NoteReaction>(
+    db,
+    now,
+    note === undefined ? heart : main,
+    press,
+    (unseen, args) =>
+      db
+        .prepare(
+          // 화면이 못 본 메모가 있으면 쓰지 않는다(문장 하나의 조건이라 batch 안에서 함께 판정된다).
+          `INSERT INTO note_reaction (date, recorder, note, updated_at) SELECT ?, ?, ?, ? WHERE ${unseen}
+           AND NOT EXISTS (SELECT 1 FROM note_reaction
+             WHERE date = ? AND recorder = ? AND note IS NOT NULL AND updated_at <> ?)
+           ON CONFLICT (date, recorder) DO ${
+             // 메모 없는 하트는 있는 반응을 건드리지 않는다(updated_at 이 바뀌면 다른 기기가 헛거절을 받는다).
+             note === undefined
+               ? "NOTHING"
+               : "UPDATE SET note = excluded.note, updated_at = excluded.updated_at"
+           }`,
+        )
+        .bind(
+          date,
+          recorder,
+          note === "" ? null : (note ?? null),
+          new Date(now).toISOString(),
+          ...args,
+          date,
+          recorder,
+          // seen 이 없으면 NULL 이라 `updated_at <> NULL` 이 참이 되지 않는다.
+          seen,
+        ),
+    reactionRow(db, date, recorder),
+    main,
+  );
+  return jsonResponse(200, reaction);
+});
+
+noteRoutes.delete("/api/notes/:date/reaction", async (c) => {
+  const date = c.req.param("date");
+  if (!DATE_RE.test(date)) return errorResponse(400, "bad_request", "날짜 형식이 올바르지 않아요.");
+  const parsed = reactionDeleteSchema.safeParse(c.req.query());
+  if (!parsed.success) return errorResponse(422, "validation_error", "입력을 확인해 주세요.");
+  const db = c.env.DB;
+  const { recorder, seen = null, ...press } = parsed.data;
+  const left = await writeInOrder<NoteReaction>(
+    db,
+    c.get("deps").now(),
+    `n:${date}:${recorder}`,
+    press,
+    (unseen, args) =>
+      db
+        .prepare(
+          `DELETE FROM note_reaction WHERE date = ? AND recorder = ? AND ${unseen}
+           AND (? IS NULL OR note IS NULL OR updated_at = ?)`,
+        )
+        .bind(date, recorder, ...args, seen, seen),
+    reactionRow(db, date, recorder),
+    `h:${date}:${recorder}`,
+  );
+  // 늦게 온 앞 취소이거나 못 본 메모가 있으면 남아 있는 반응을 알려 준다.
+  return left ? jsonResponse(200, left) : new Response(null, { status: 204 });
 });

@@ -16,11 +16,13 @@ import { FeedbackContextSchema, sanitizeContext } from "../../shared/feedback-sc
 const ROOT = resolve(import.meta.dirname, "../..");
 
 describe("등록표", () => {
-  it("점 없는 화면 아이디는 docs/06 §2-4 라우트 표의 13개와 shell 이다(common 단독은 없다)", () => {
+  it("점 없는 화면 아이디는 docs/06 §2-4 라우트 표의 15개와 shell 이다(common 단독은 없다)", () => {
     const screens = Object.keys(FEEDBACK_ANCHORS).filter((id) => !id.includes("."));
     expect(screens.sort()).toEqual(
       [
         "home",
+        "milestones",
+        "milestones-summary",
         "logs",
         "logs-edit",
         "notes",

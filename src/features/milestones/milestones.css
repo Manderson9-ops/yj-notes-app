@@ -1,0 +1,219 @@
+/* 이정표·가족 반응 화면 전용(lazy 청크에 실린다). 색·모양은 토큰만, 테마 분기 없음. */
+
+:root:root :is(h1, h2, .btn).ms-bodyfont {
+  font-family: var(--font-body);
+  font-weight: 700;
+}
+
+.ms-item {
+  overflow: visible;
+  scroll-margin-top: var(--space-4);
+}
+
+.ms-text {
+  margin: 0 0 var(--space-2);
+  font-weight: 700;
+}
+
+.ms-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-4);
+  border: var(--bw) solid var(--c-border);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+  color: var(--c-link);
+  text-underline-offset: 3px;
+}
+
+.ms-watch,
+.ms-pick > p {
+  margin: var(--space-3) 0 0;
+}
+
+.ms-error {
+  margin: var(--space-3) 0 0;
+  color: var(--c-alert);
+  font-weight: 700;
+}
+
+.ms-consult {
+  margin-top: var(--space-5);
+}
+
+.ms-today {
+  margin-top: var(--space-4);
+}
+
+.ms-today h2 {
+  margin-top: 0;
+}
+
+/* 답한 뒤 높이를 잡아 둔 카드는 링크도 아래 그 자리에 둔다. */
+.ms-today section[style] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.ms-today section[style] > .ms-today-links {
+  margin-top: auto;
+}
+
+.ms-today-links,
+.ms-who-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-5);
+}
+
+.ms-who-line {
+  column-gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.ms-day {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+a.card.ms-day {
+  display: flex;
+}
+
+.ms-day-label {
+  font-size: var(--fs-lg);
+}
+
+.ms-heart svg {
+  flex: none;
+}
+
+.ms-heart[aria-pressed="true"] svg:not(.chip-check) {
+  fill: currentcolor;
+}
+
+.ms-memo {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  resize: vertical;
+}
+
+.ms-reactions {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ms-reactions li {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--c-divider);
+}
+
+.ms-reactions svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.ms-reaction-note {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ms-url {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.ms-print-only {
+  display: none;
+  white-space: pre-wrap;
+}
+
+/* 검진용 한 장 인쇄: 머리·탭·단추를 숨기고 흰 바탕 검은 글씨. 다른 화면의 인쇄에는 닿지 않는다. */
+@media print {
+  /* 어두운 화면에서 배경 그래픽을 켜고 인쇄해도 종이 여백이 희게 */
+  html:has(.ms-summary) {
+    background: white !important;
+    color-scheme: light !important;
+  }
+
+  body:has(.ms-summary),
+  body:has(.ms-summary) * {
+    background: white !important;
+    background-image: none !important;
+    color: black !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  body:has(.ms-summary)::before,
+  body:has(.ms-summary)::after,
+  body:has(.ms-summary) :is(.shell-header, .tabbar, .offline-banner, .fb-banner, .btn),
+  body:has(.ms-summary) .no-print,
+  body:has(.ms-summary) [class*="decor-"] {
+    display: none !important;
+  }
+
+  body:has(.ms-summary) .shell-main {
+    margin: 0;
+    padding: 0;
+  }
+
+  .ms-summary {
+    font-size: 11pt;
+    line-height: 1.35;
+  }
+
+  .ms-summary h1 {
+    margin: 0 0 4pt;
+    font-size: 16pt;
+  }
+
+  /* 테마의 제목 모양이 이기지 않게 body 를 붙인다 */
+  body:has(.ms-summary) .ms-summary section > h2 {
+    margin: 8pt 0 3pt;
+    padding: 0;
+    border: 0;
+    font-size: 12pt;
+    break-after: avoid;
+  }
+
+  .ms-summary p,
+  .ms-summary ul {
+    margin: 2pt 0;
+  }
+
+  /* 큰 글씨·테마 설정과 상관없이 한 장에 들어가게 종이 크기로 맞춘다 */
+  .ms-summary :is(p, li, .link) {
+    font-size: 11pt;
+    line-height: 1.35;
+  }
+
+  .ms-summary li {
+    margin: 0;
+    padding-block: 0;
+  }
+
+  .ms-summary .link {
+    display: inline;
+    min-height: 0;
+    line-height: inherit;
+    text-decoration: none;
+  }
+
+  .ms-print-only {
+    display: block;
+  }
+
+  .ms-print-memo {
+    min-height: 40pt;
+  }
+}

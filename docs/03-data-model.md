@@ -427,6 +427,17 @@ CREATE INDEX idx_research_audit_at ON research_audit(at, id);
 - 두 표 모두 새 표만 만든다(`CREATE` 문). `evidence_found.status` 의 CHECK 는 바꾸지 않는다.
 - `sources` 에는 ref·기관·주소와 「나」 등급의 인용만 있다. 「다」 등급의 글은 넣지 않는다. 두 표 모두 가족 등급(S1)이고 백업 추출의 앱 표 목록에 더한다(`09` §5-1).
 
+### 2-fam. 가족이 함께 보는 화면 표 (마이그레이션 `0017_family_checks.sql`, T-U1, 화면은 `06` §2-6, API 는 `05` 「발달 이정표·가족 반응」)
+
+| 표 | 열 | 뜻 |
+|---|---|---|
+| `milestone_check` | `evidence_id`(PK, 이정표 번호), `answer`(`seen`·`not_yet`·`unsure`), `recorder`, `updated_at` | 이정표 하나에 가족의 답 하나(마지막 값). 지우면 행이 없어진다 |
+| `note_reaction` | `date`·`recorder`(PK), `note`(200자 이하, NULL 가능), `updated_at` | 알림장 날짜에 가족 한 사람의 반응 하나 |
+| `family_press` | `target`·`device`(PK), `pressed_at`(기기 ms), `saved_at`(서버 ms) | 저장 순서 기록. (대상, 기기)마다 가장 최근 누름. 대상은 `m:이정표 번호`·`n:날짜:기록자`(메모 없는 하트만 `h:날짜:기록자`). 하루 지난 행은 저장할 때 지운다. 아이 정보 없음 |
+
+- 외래 키를 두지 않는다. 적재(`tools/ingest`)가 근거 표(`milestone`·`note_day`)를 다시 채워도 이 표들은 건드리지 않아 답과 반응이 남는다.
+- `milestone_check`·`note_reaction` 은 가족 등급(S1)이고 백업 추출의 앱 표 목록에 있다(`09` §5-1). `family_press` 는 하루짜리 일시 상태라 백업 추출에 넣지 않는다.
+
 ## 3. 가족 기록 종류 (`log_type.schema_json`)
 
 | code | 필드 (모두 목록 선택, 메모 제외) | 출처 |

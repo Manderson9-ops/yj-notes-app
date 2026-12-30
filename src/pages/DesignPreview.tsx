@@ -29,6 +29,10 @@ import { PREVIEW_NOW, PREVIEW_WORKER } from "./previewWorker";
 import { PREVIEW_CHANGE, PREVIEW_TURNS } from "./previewTurns";
 import { PREVIEW_CARD_1, PREVIEW_CARD_2 } from "./previewThread";
 import "../styles/ask-thread.css";
+import { PREVIEW_TEXT } from "../features/milestones/copy";
+import { MilestoneCard } from "../features/milestones/MilestoneCard";
+import { RecorderLine } from "../features/milestones/RecorderPick";
+import "../features/milestones/milestones.css";
 
 // S91 디자인 미리보기. 합성 자료만 쓴다: 이름은 테스트아이·교사A·친구A, 날짜는 2020-01-15 근처.
 // 화면에 보이는 숫자는 시안임을 "예시"로 표시한다(P3: 실제 화면의 숫자는 API 값).
@@ -37,6 +41,16 @@ const CHOICES = ["많이", "보통", "조금", "안 먹음", "잘 모름"] as co
 const PERIODS = ["최근 1달", "최근 3달", "전체"] as const;
 
 const noop = () => undefined;
+
+const PREVIEW_MILESTONE = {
+  id: "PV-1",
+  domain: PREVIEW_TEXT.domain,
+  ageMonth: 24,
+  text: PREVIEW_TEXT.milestone,
+  source: { name: PREVIEW_TEXT.source, url: null },
+  check: null,
+  candidates: ["2020-01-15"],
+};
 
 export function DesignPreview() {
   const [choice, setChoice] = useState<(typeof CHOICES)[number]>("보통");
@@ -174,6 +188,22 @@ export function DesignPreview() {
             <span className="badge">예시</span>
           </Link>
         </div>
+      </section>
+
+      <section aria-labelledby="pv-milestone">
+        <h2 id="pv-milestone">발달 이정표</h2>
+        <RecorderLine
+          recorder="엄마"
+          onChange={noop}
+          fb="milestones.who"
+          change={{ fb: "milestones.who.change" }}
+        />
+        <MilestoneCard
+          item={PREVIEW_MILESTONE}
+          draft={undefined}
+          error={undefined}
+          onAnswer={noop}
+        />
       </section>
 
       <section aria-labelledby="pv-ask">

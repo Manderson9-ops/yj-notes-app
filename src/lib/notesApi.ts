@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { reloadPoll } from "./reloadPoll";
 import { noteDaySchema, notesListSchema, overviewSchema } from "./notesSchemas";
 
 const STALE_MS = 60_000;
@@ -48,5 +49,8 @@ export function useNoteDay(date: string) {
     queryKey: ["notes", "day", date],
     queryFn: () => api("GET", `/notes/${date}`, { schema: noteDaySchema }),
     staleTime: STALE_MS,
+    // 다른 가족의 반응은 화면을 다시 볼 때 새로 읽는다.
+    refetchOnWindowFocus: "always",
+    refetchInterval: reloadPoll,
   });
 }

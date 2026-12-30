@@ -18,6 +18,7 @@ const FORBIDDEN_FILES = [
   "lib/ask",
   "pages/NotesPage",
   "features/library",
+  "features/milestones",
   // 짚기 모드(T-FB2): 등록표(src 경로 포함)와 이름 맵은 첫 화면 번들에 넣지 않는다(docs/06 §2-4 「조각 나누기」)
   "../shared/feedback-anchors",
   "lib/feedback/anchorNames",

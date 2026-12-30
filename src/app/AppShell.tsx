@@ -1,5 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { NavLink, Outlet, useLocation, useNavigationType, NavigationType } from "react-router-dom";
 import type { FbId } from "../../shared/feedback-anchors";
 import {
   FeedbackIcon,
@@ -15,6 +24,7 @@ import { QuietBoundary } from "../components/QuietBoundary";
 import type { Picked } from "../features/feedback/context";
 import { COPY } from "../lib/feedback/copy";
 import { startSegSlide } from "../lib/segSlide";
+import { watchTaps } from "../lib/tapGuard";
 
 // 짚기 모드·시트는 처음 누를 때 내려받는다(첫 화면 크기를 지킨다. zod·등록표 이름 맵은 첫 화면 번들 밖: entry-graph.test.ts).
 const FeedbackSheet = lazy(() =>
@@ -44,10 +54,22 @@ export function AppShell() {
   const [pick, setPick] = useState<Picked | null>(null);
   const openRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
+  const navType = useNavigationType();
+  // 새 화면은 맨 위에서 시작한다(뒤로 가기·# 조각·같은 경로의 query 변경은 그대로). 화면들의 자리 복원
+  // (useEffect)보다 먼저 돌게 layout 효과로 둔다.
+  const lastPath = useRef(pathname);
+  useLayoutEffect(() => {
+    if (lastPath.current === pathname) return;
+    lastPath.current = pathname;
+    if (navType !== NavigationType.Pop && hash === "")
+      window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname, hash, navType]);
   const askDetail = ASK_DETAIL.test(pathname);
   // 칩 줄 강조 면 미끄러짐(M36-32)
   useEffect(() => startSegSlide(), []);
+  // 앞 화면에서 누른 자리를 다음 화면이 안다(두 번 두드림 지키기).
+  useEffect(watchTaps, []);
   // 화면(경로)이 바뀌면 짚기 모드는 끝난다(렌더 중 상태 맞춤).
   const [seenPath, setSeenPath] = useState(pathname);
   if (seenPath !== pathname) {

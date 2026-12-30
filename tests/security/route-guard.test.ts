@@ -93,6 +93,18 @@ describe("Q-SEC route guard", () => {
     for (const allowed of AUTH_ALLOWLIST) expect(keys).toContain(allowed);
   });
 
+  it("T-U1 가족 화면 라우트도 수집 대상이다(아래 401 검사에 들어간다)", () => {
+    expect(enumerateRoutes(h.app).map(key)).toEqual(
+      expect.arrayContaining([
+        "GET /api/milestones",
+        "PUT /api/milestones/x",
+        "GET /api/home/today",
+        "PUT /api/notes/x/reaction",
+        "DELETE /api/notes/x/reaction",
+      ]),
+    );
+  });
+
   it("every registered /api route is 401 auth_required without a cookie, except the allowlist", async () => {
     const probes = enumerateRoutes(h.app).filter((p) => p.path.startsWith("/api/"));
     expect(probes.length).toBeGreaterThan(0);

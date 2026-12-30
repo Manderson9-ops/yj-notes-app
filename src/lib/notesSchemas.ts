@@ -66,6 +66,23 @@ export const noteReportSchema = z.object({
 });
 export type NoteReport = z.infer<typeof noteReportSchema>;
 
+export const REACTION_NOTE_MAX = 200;
+
+/** 이 날 글에서 낱말이 비슷해 고른 이정표 후보(확인이 아니다). */
+export const noteMilestoneSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  ageMonth: z.number().int(),
+});
+export type NoteMilestone = z.infer<typeof noteMilestoneSchema>;
+
+export const noteReactionSchema = z.object({
+  recorder: z.string(),
+  note: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type NoteReaction = z.infer<typeof noteReactionSchema>;
+
 export const noteDaySchema = z.object({
   date: dateString,
   class: z.string(),
@@ -75,6 +92,9 @@ export const noteDaySchema = z.object({
   prev: dateString.nullable(),
   /** 바로 다음(더 최근) 알림장 날짜. 없으면 null */
   next: dateString.nullable(),
+  /** T-U1. 옛 서버 응답에는 없다. */
+  milestones: z.array(noteMilestoneSchema).default([]),
+  reactions: z.array(noteReactionSchema).default([]),
 });
 export type NoteDay = z.infer<typeof noteDaySchema>;
 

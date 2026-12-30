@@ -14,7 +14,7 @@ import { formatYmdKo, seoulDateOf } from "../lib/dateFormat";
 import { useOverview } from "../lib/notesApi";
 import { clearQueue, unsentCounts } from "../lib/logs/queue";
 import { syncSettingsParts, type SyncInfo } from "../lib/syncText";
-import { handleUnauthorized } from "../lib/queryClient";
+import { handleLogout } from "../lib/queryClient";
 
 function SyncLine({ sync, now }: { sync: SyncInfo; now: number }) {
   const p = syncSettingsParts(sync, now);
@@ -48,7 +48,7 @@ export function SettingsPage() {
   const logout = useMutation({
     mutationFn: () => api("DELETE", "/session"),
     onSettled: () => {
-      handleUnauthorized(qc);
+      handleLogout(qc);
     },
   });
 

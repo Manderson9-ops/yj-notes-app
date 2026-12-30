@@ -19,6 +19,8 @@ const COOKIE = "yj_mock_session";
 function sender(res: ServerResponse): MockContext["send"] {
   return (status, body, headers = {}) => {
     res.statusCode = status;
+    // 서버처럼 API 응답은 저장해 두지 않는다.
+    res.setHeader("Cache-Control", "no-store");
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
     if (body === undefined) {
       res.end();

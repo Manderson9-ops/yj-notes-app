@@ -40,6 +40,10 @@ CREATE TABLE ask_revise (id INTEGER PRIMARY KEY, find_id INTEGER, change TEXT, s
 CREATE TABLE evidence_hold (evidence_id INTEGER PRIMARY KEY, code TEXT);
 CREATE TABLE worker_auth_fail (at TEXT);
 CREATE TABLE sync_run (id INTEGER PRIMARY KEY, started_at TEXT, status TEXT);
+CREATE TABLE milestone_check (evidence_id TEXT PRIMARY KEY, answer TEXT);
+CREATE TABLE note_reaction (date TEXT, recorder TEXT, note TEXT, PRIMARY KEY (date, recorder));
+INSERT INTO milestone_check VALUES ('SYN-1', 'seen');
+INSERT INTO note_reaction VALUES ('2030-01-01', 'a', NULL);
 INSERT INTO ask_question VALUES (1, 'synthetic q');
 INSERT INTO ask_answer VALUES (1, '{}');
 INSERT INTO ask_feedback VALUES (1, 1, 'ok');
@@ -102,6 +106,8 @@ def test_includes_ask_tables_but_not_worker_auth_fail(tmp_path, capsys):
         "ask_opinion_version",
         "ask_revise",
         "evidence_hold",
+        "milestone_check",
+        "note_reaction",
     ):
         assert f"INSERT OR REPLACE INTO {t} " in sql
     assert sql.index("INTO ask_question") < sql.index("INTO ask_answer")
