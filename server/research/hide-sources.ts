@@ -2,21 +2,27 @@
 // 버린 자료는 링크·발췌를 숨긴다. 「확인 전 자료 숨기기」(research_show_unconfirmed)를 켜면 확인 전 자료는 주소·제목·
 // 발췌를 뺀 링크 모양만 남긴다(항목째 빼면 화면이 근거 줄의 요약을 보인다).
 // 링크만 저장된 자료는 조사 기록(evidence_found)에 글이 있으면 인용을 되살린다. 글을 저장하지 않는 「다」는 링크 그대로다.
+// 되살린 인용은 붙는 꼬리표와 맞아야 한다: 확인한 자료는 관리자가 읽은 행의 것, 아니면 그 답을 고칠 때 쓴 것이다.
 // 정식 DB(sealed) 항목은 건드리지 않는다(같은 주소를 버려도 근거는 남는다).
 import { discardedAmong } from "./discarded";
 import { REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { showUnconfirmed } from "./settings";
-import { hasForbiddenWord } from "../../shared/ask-forbidden";
 import type { Answer, AnswerSource } from "../../shared/ask-schema";
+import { hasJudgmentWord } from "../../shared/research-clean";
 import { hostClass, linkOnly } from "../../shared/research-hosts";
 import { clipQuote, licenseOf, quoteLangOf } from "../../shared/source-quote";
+
+/** 등급 표시(T-K3)가 운영에 올라간 때. 글마다 등급을 정하는 호스트의 이보다 옛 행은 등급을 모르므로 「다」로 본다. */
+const GRADED_SINCE = "2026-12-26T00:00:00.000Z";
 
 interface FoundRow {
   url: string;
   status: string;
   quotes: string;
   summary: string | null;
+  fetched_at: string;
+  held: number;
 }
 
 function quotesOf(json: string): string[] {
@@ -28,16 +34,26 @@ function quotesOf(json: string): string[] {
   }
 }
 
-/** 링크만인 출처에 조사 기록의 인용을 붙인다. 확실하지 않으면 받은 그대로(링크) 돌려준다. */
-function withContent(s: AnswerSource, rows: readonly FoundRow[] | undefined): AnswerSource {
+/** 링크만인 출처에 인용을 붙인다. 확실하지 않으면 받은 그대로(링크) 돌려준다. */
+function withContent(
+  s: AnswerSource,
+  rows: readonly FoundRow[] | undefined,
+  revised: string | undefined,
+): AnswerSource {
   if (s.mode !== "link" || !s.url || !rows || linkOnly(s.url)) return s;
-  const quotes = rows.map((r) => quotesOf(r.quotes));
-  if (quotes.some((q) => q.length === 0)) return s;
-  const quote = clipQuote(quotes.flat().find((q) => !hasForbiddenWord(q)) ?? "");
-  if (quote === "") return s;
-  // 「나」는 요약을 저장하지 않는다: 호스트가 「가」이거나 요약이 모두 있을 때만 요약까지 보인다
   const host = hostOf(s.url);
-  const full = hostClass(host) === "가" || rows.every((r) => r.summary !== null);
+  const cls = hostClass(host);
+  const doubtful = (r: FoundRow) =>
+    r.held === 1 ||
+    quotesOf(r.quotes).length === 0 ||
+    (cls === "page" && r.fetched_at < GRADED_SINCE);
+  if (rows.some(doubtful)) return s;
+  // 「나」는 요약을 저장하지 않는다: 호스트가 「가」이거나 요약이 모두 있을 때만 요약까지 보인다
+  const full = cls === "가" || rows.every((r) => r.summary !== null);
+  const own = rows.filter((r) => r.status === s.status).flatMap((r) => quotesOf(r.quotes));
+  const usable = full || s.status === "confirmed" ? own : revised ? [revised] : [];
+  const quote = clipQuote(usable.find((q) => !hasJudgmentWord(q)) ?? "");
+  if (quote === "") return s;
   const license = full ? licenseOf(host) : undefined;
   return {
     ref: s.ref,
@@ -52,8 +68,26 @@ function withContent(s: AnswerSource, rows: readonly FoundRow[] | undefined): An
   };
 }
 
+/** 이 질문의 답을 고칠 때 쓴 발췌(「나」만 있다). 같은 주소면 나중 것. */
+async function revisedQuotes(db: D1Database, questionId: number): Promise<Map<string, string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT json_extract(j.value, '$.url') AS url, json_extract(j.value, '$.quote') AS quote
+       FROM ask_revise r, json_each(r.sources) j
+       WHERE r.question_id = ?1 AND r.status = 'done' AND j.type = 'object' ORDER BY r.id`,
+    )
+    .bind(questionId)
+    .all<{ url: unknown; quote: unknown }>();
+  return new Map(
+    results.flatMap((r) =>
+      typeof r.url === "string" && typeof r.quote === "string" ? [[r.url, r.quote]] : [],
+    ),
+  );
+}
+
 export async function hideDiscardedSources(
   db: D1Database,
+  questionId: number,
   answers: readonly Answer[],
 ): Promise<(answer: Answer) => Answer> {
   const found = answers.flatMap((a) => (a.sources ?? []).filter((s) => s.status !== "sealed"));
@@ -63,11 +97,14 @@ export async function hideDiscardedSources(
   const removed = await discardedAmong(db, urls);
   const { results } = await db
     .prepare(
-      `SELECT url, status, quotes, summary FROM evidence_found
+      `SELECT url, status, quotes, summary, fetched_at,
+         EXISTS (SELECT 1 FROM evidence_hold h WHERE h.evidence_id = evidence_found.id AND h.code = 'conflict') AS held
+       FROM evidence_found
        WHERE status != 'discarded' AND url IN (SELECT value FROM json_each(?1)) ORDER BY id`,
     )
     .bind(JSON.stringify(urls))
     .all<FoundRow>();
+  const revised = await revisedQuotes(db, questionId);
   const rows = new Map<string, FoundRow[]>();
   for (const r of results) rows.set(r.url, [...(rows.get(r.url) ?? []), r]);
   const confirmed = new Set(results.filter((r) => r.status === "confirmed").map((r) => r.url));
@@ -85,7 +122,7 @@ export async function hideDiscardedSources(
     const next = recheck(s);
     return hide && next.status === "unconfirmed"
       ? { ref: next.ref, mode: "link", status: next.status, org: next.org }
-      : withContent(next, next.url ? rows.get(next.url) : undefined);
+      : withContent(next, rows.get(next.url ?? ""), revised.get(next.url ?? ""));
   };
   return (answer) => (answer.sources ? { ...answer, sources: answer.sources.map(now) } : answer);
 }

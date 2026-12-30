@@ -372,10 +372,10 @@ describe("새로 찾은 내용(T-U3)", () => {
     expect(s).not.toHaveTextContent("합성 새 내용");
   });
 
-  it("링크 자료(다·버림·숨김)·첫 답·할 일에 쓴 자료·전체 보기에는 구획이 없다", () => {
+  it("링크 자료(다·버림·숨김)·첫 답·할 일 아래에 이미 보이는 발췌·전체 보기에는 구획이 없다", () => {
     const link: AnswerSource = { ...full, mode: "link" };
     const hidden = SHOWN.map((s) => ({ ...s, url: null as unknown as string }));
-    const used = { ...card(full), tryNow: [{ action: "합성 할 일", basis: "NEW-1" }] };
+    const used = { ...card(excerpt), tryNow: [{ action: "합성 할 일", basis: "NEW-1" }] };
     for (const c of [
       show(card(link)),
       show(card(full), { sources: hidden }),
@@ -385,6 +385,18 @@ describe("새로 찾은 내용(T-U3)", () => {
       show({ ...card(full), evidence: [] }),
     ])
       expect(section(c)).toBeNull();
+  });
+
+  it("할 일에 쓴 「가」 자료는 할 일 아래에 글이 없으므로 여기에 근거 문장을 보인다", () => {
+    const c = show({ ...card(full), tryNow: [{ action: "합성 할 일", basis: "NEW-1" }] });
+    expect(section(c)?.querySelector(".ask-src-point")?.textContent).toBe("합성 새 내용");
+  });
+
+  it("고친 답은 끝에 더한 피할 것·상의할 때 줄까지 첫 화면에 보인다", () => {
+    const lines = ["합성 하나", "합성 둘", "합성 새 줄"];
+    const answer = { ...card(full), avoid: lines, upIf: lines };
+    expect(show(answer).textContent.split("합성 새 줄")).toHaveLength(3);
+    expect(show(answer, { sources: [] })).not.toHaveTextContent("합성 새 줄");
   });
 
   it("CDC 이용 조건 글은 보이고, 꼬리표에 든 NHS 글은 한 번만이다", () => {

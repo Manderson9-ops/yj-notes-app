@@ -223,14 +223,18 @@ function Evidence({ answer, sources }: { answer: Answer; sources: CardSources })
   );
 }
 
-/** 고친 답이 찾았지만 할 일에는 쓰지 않은 자료 가운데 글을 보일 수 있는 것. */
+/** 고친 답이 쓴 자료 가운데 글을 보일 수 있고 할 일 아래에는 그 글이 없는 것. */
 function foundContent(answer: Answer, sources: CardSources) {
   return sources.flatMap((s) => {
-    if (!s.url || answer.tryNow.some((t) => t.basis === s.ref)) return [];
+    if (!s.url) return [];
     const own = answer.sources?.find((o) => o.ref === s.ref);
     const point =
       own?.mode === "full" ? answer.evidence.find((e) => e.ref === s.ref)?.point : undefined;
-    const quote = own?.mode === "excerpt" ? own.quote : undefined;
+    // 할 일에 쓰인 자료의 발췌는 그 할 일 아래에 있다
+    const quote =
+      own?.mode === "excerpt" && !answer.tryNow.some((t) => t.basis === s.ref)
+        ? own.quote
+        : undefined;
     return own && (point ?? quote) !== undefined ? [{ ...s, url: s.url, own, point, quote }] : [];
   });
 }
@@ -296,6 +300,8 @@ export function AnswerBody({
   sources?: CardSources | undefined;
 }) {
   const { oneLine, observe } = answer;
+  // 찾은 자료로 더한 줄은 맨 끝에 붙으므로 고친 답은 줄이지 않는다
+  const all = full || sources.length > 0;
   const high = urgent || level >= 8;
   const forAskerFirst = hard && !urgent && oneLine !== undefined;
   const forAsker = answer.forAsker ? (
@@ -358,10 +364,10 @@ export function AnswerBody({
   const avoid = (
     <section className="ask-act" data-sec="avoid">
       <h3>피할 것</h3>
-      {lines(full ? answer.avoid : answer.avoid.slice(0, FIRST_AVOID))}
+      {lines(all ? answer.avoid : answer.avoid.slice(0, FIRST_AVOID))}
     </section>
   );
-  const upIf = full ? answer.upIf : answer.upIf.slice(0, FIRST_UPIF);
+  const upIf = all ? answer.upIf : answer.upIf.slice(0, FIRST_UPIF);
   const up = (
     <section className="ask-act" data-sec="up">
       <h3>상의할 때</h3>
