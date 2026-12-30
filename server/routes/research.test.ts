@@ -662,7 +662,7 @@ describe("research 필드의 정해진 문구", () => {
     );
   });
 
-  it("자료 꼬리표: 확인 전·관리자 확인", async () => {
+  it("자료 꼬리표: 안 읽음·읽고 확인함", async () => {
     await turnOn();
     const qid = await doneQuestion();
     const rid = insertResearchRow(qid);

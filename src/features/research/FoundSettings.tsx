@@ -9,8 +9,8 @@ import { decisionRequest, FoundItem, foundParse, useFoundPost } from "./FoundPar
 import { useResearchMe } from "./useResearchMe";
 
 const TABS: readonly { state: EvidenceState; label: string }[] = [
-  { state: "unconfirmed", label: "확인 전" },
-  { state: "confirmed", label: "확인함" },
+  { state: "unconfirmed", label: "안 읽음" },
+  { state: "confirmed", label: "읽고 확인함" },
   { state: "discarded", label: "버림" },
 ];
 

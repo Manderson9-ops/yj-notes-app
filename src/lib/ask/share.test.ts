@@ -346,3 +346,12 @@ describe("길이 초과 시 줄이는 순서(질문 400자 → 선택 구역 →
     expect(sawContactOnly).toBe(true);
   });
 });
+
+describe("근거 줄의 저장된 앞머리", () => {
+  it("공유 글에는 꼬리표가 없어 지금 말로 바꾼다", () => {
+    const evidence = [{ ref: "SYN-IV-01", point: "확인 전 자료: 확인 전 자료: 합성 근거" }];
+    const t = buildShareText({ ...base, mode: "full", answer: { ...answer, evidence } });
+    expect(t).toContain("- 관리자가 아직 읽지 않은 자료: 합성 근거");
+    expect(t).not.toContain("확인 전");
+  });
+});

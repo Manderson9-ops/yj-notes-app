@@ -3,7 +3,7 @@ import type { Ref } from "react";
 import { splitReaskReason } from "../../../shared/ask-schema";
 import type { AskTurn } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
-import { evidenceLabel, replyParagraphs } from "../../lib/ask/evidence";
+import { evidenceLabel, pointText, replyParagraphs } from "../../lib/ask/evidence";
 import { STATUS_LINE, cardChangeLine, whenKo } from "../../lib/ask/format";
 import { Notice } from "../Notice";
 import { CrisisCard } from "./CrisisCard";
@@ -109,7 +109,7 @@ export function TurnBubble({
               <ul className="ask-list ask-bubble-list">
                 {reply.evidence.map((e, i) => (
                   <li key={`${e.ref}-${String(i)}`}>
-                    {e.point}
+                    {pointText(e.point)}
                     <br />
                     <span className="meta">{evidenceLabel(e.ref)}</span>
                   </li>

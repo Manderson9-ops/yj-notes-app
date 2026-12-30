@@ -5,6 +5,7 @@ import { ThreadAnswer } from "../components/ask/ThreadAnswer";
 import { ResearchSection } from "../features/research/ResearchSection";
 import type { AskDetail } from "../lib/ask/api";
 import type { ThreadCard } from "../lib/ask/thread";
+import { RESEARCH_COPY } from "../../shared/research-consts";
 import type { FindBlock } from "../../shared/research-view";
 import { previewAnswer } from "./previewAnswer";
 
@@ -15,7 +16,7 @@ const link = {
   title: "합성 안내문 제목",
   org: "합성 기관",
   host: "www.cdc.gov",
-  tag: "확인 전",
+  tag: RESEARCH_COPY.unconfirmed,
 };
 const STATES: [FindBlock["status"], string][] = [
   ["searching", "아는 것부터 답하고, 없는 자료는 찾고 있어요"],
@@ -42,7 +43,7 @@ const revised: ThreadCard = {
     sources: [
       {
         ref: "합성 안내문",
-        tag: "확인 전 · 합성 기관",
+        tag: `${RESEARCH_COPY.unconfirmed} · 합성 기관`,
         url: "https://www.cdc.gov/synthetic-example-revise",
         quote: "Children may eat less on some days (synthetic).",
       },
