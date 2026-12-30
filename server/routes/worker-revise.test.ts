@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NHS_LICENSE } from "../../shared/research-hosts";
 import { GAP_KINDS, type FindReport } from "../../shared/research-schema";
+import { CDC_LICENSE } from "../../shared/source-quote";
 import {
   rows,
   sessionCall,
@@ -822,6 +823,95 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
         quoteLang: "ko",
       },
     ]);
-    expect(await allShown(id)).toEqual([source("unconfirmed")]);
+    // 상태는 확인 전으로 돌아가고, 조사 기록에 인용이 있어 내용은 되살린 것만 보인다
+    expect(await allShown(id)).toEqual([revived]);
+  });
+
+  const QUOTE = "합성 인용 문장이에요.";
+  const revived = {
+    ...source("unconfirmed"),
+    mode: "full",
+    quote: QUOTE,
+    quoteLang: "ko",
+    license: CDC_LICENSE,
+  };
+  const seedFound = (
+    url: string,
+    o: { quotes?: string[]; summary?: string | null; gap?: string; status?: string } = {},
+  ) =>
+    sql(
+      `INSERT INTO evidence_found (research_id, url, title, org, domain, gap_kind, quotes, summary, status, fetched_at, created_at)
+       VALUES (0, ?1, '합성 안내문', '합성 보건 기관', 'feeding', ?2, ?3, ?4, ?5, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`,
+      url,
+      o.gap ?? GAP_KINDS[1],
+      JSON.stringify(o.quotes ?? [QUOTE]),
+      o.summary ?? null,
+      o.status ?? "unconfirmed",
+    );
+  /** 링크만 저장된 옛 답 한 건을 올리고 지금 보이는 출처를 돌려준다. */
+  const linkShown = async (url: string) => {
+    const link = { ...source("unconfirmed"), ref: "E-SYN-L", url };
+    const id = await upload([link]);
+    return { id, link, shown: (await allShown(id))[0] };
+  };
+
+  it("링크만 저장된 옛 답은 「가」 호스트면 요약·인용·이용 조건을 되살린다", async () => {
+    const url = "https://www.nhs.uk/synthetic/old";
+    seedFound(url, { quotes: ["Synthetic old quote."] });
+    const { link, shown } = await linkShown(url);
+    expect(shown).toEqual({
+      ...link,
+      mode: "full",
+      quote: "Synthetic old quote.",
+      quoteLang: "en",
+      license: NHS_LICENSE,
+    });
+  });
+
+  it("「가」를 확신할 수 없는 호스트는 요약이 없으면 발췌, 모두 있으면 요약까지", async () => {
+    const url = "https://www.who.int/synthetic/a";
+    seedFound(url);
+    const a = await linkShown(url);
+    expect(a.shown).toEqual({ ...a.link, mode: "excerpt", quote: QUOTE, quoteLang: "ko" });
+    sql("UPDATE evidence_found SET summary = '합성 요약' WHERE url = ?", url);
+    expect((await allShown(a.id))[0]).toMatchObject({ mode: "full" });
+    seedFound(url, { gap: GAP_KINDS[2] });
+    expect((await allShown(a.id))[0]).toMatchObject({ mode: "excerpt" });
+  });
+
+  it.each([
+    ["「다」 호스트", "https://www.healthychildren.org/synthetic/b", [[QUOTE]]],
+    ["인용이 빈 행", "https://www.who.int/synthetic/c", [[]]],
+    ["행 없음", "https://www.who.int/synthetic/d", []],
+    ["여러 행 가운데 하나가 빈 인용", "https://www.who.int/synthetic/e", [[QUOTE], []]],
+    ["금지어가 든 인용뿐", "https://www.who.int/synthetic/f", [["발달 지연 합성 문장"]]],
+  ])("%s 이면 링크 그대로다", async (_name, url, quotes) => {
+    quotes.forEach((q, i) => seedFound(url, { quotes: q, gap: String(GAP_KINDS[i + 1]) }));
+    const { link, shown } = await linkShown(url);
+    expect(shown).toEqual(link);
+  });
+
+  it("금지어가 없는 첫 인용을 고르고, 확인한 뒤에도 내용이 남는다", async () => {
+    const url = "https://www.who.int/synthetic/g";
+    seedFound(url, { quotes: ["발달 지연 합성 문장", QUOTE] });
+    const { id } = await linkShown(url);
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", url);
+    expect((await allShown(id))[0]).toMatchObject({
+      status: "confirmed",
+      mode: "excerpt",
+      quote: QUOTE,
+    });
+  });
+
+  it("버린 자료와 「확인 전 자료 숨기기」는 되살릴 글이 있어도 하나도 내보내지 않는다", async () => {
+    const url = "https://www.who.int/synthetic/h";
+    seedFound(url, { quotes: ["숨길 합성 인용"] });
+    const { id } = await linkShown(url);
+    hideUnconfirmed();
+    expect(JSON.stringify(await allShown(id))).not.toContain("숨길 합성 인용");
+    sql("UPDATE app_setting SET value = '1' WHERE key = 'research_show_unconfirmed'");
+    expect(JSON.stringify(await allShown(id))).toContain("숨길 합성 인용");
+    sql("UPDATE evidence_found SET status = 'discarded' WHERE url = ?", url);
+    expect(JSON.stringify(await allShown(id))).not.toContain("숨길 합성 인용");
   });
 });

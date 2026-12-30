@@ -34,8 +34,9 @@ const STATE_TAGS = [RESEARCH_COPY.unconfirmed, RESEARCH_COPY.confirmed, RESEARCH
 function unreadInTryNow(answer: Answer, sources: CardSources): boolean {
   return answer.tryNow.some((t) => {
     const revised = sources.find((s) => s.ref === t.basis);
-    if (!revised) return false;
     const own = answer.sources?.find((s) => s.ref === t.basis);
+    if (!revised)
+      return own?.mode === "excerpt" && own.quote !== undefined && own.status === "unconfirmed";
     return own?.url
       ? own.status === "unconfirmed"
       : revised.tag.startsWith(RESEARCH_COPY.unconfirmed);
@@ -62,18 +63,27 @@ const RECORD_GROUPS = [
   ["검진", ["검진"]],
 ] as const;
 
-function OpenLink({ url, name }: { url: string; name?: string | undefined }) {
+function OpenLink({ url, org }: { url: string; org?: string | undefined }) {
   return (
     <a
       href={url}
       className="ask-open"
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={name}
+      aria-label={org === undefined ? undefined : `${org} 열기`}
       data-fb="ask-detail.source.open"
     >
       열기
     </a>
+  );
+}
+
+function DotLink({ url, org }: { url: string; org?: string | undefined }) {
+  return (
+    <>
+      {" · "}
+      <OpenLink url={url} org={org} />
+    </>
   );
 }
 
@@ -117,12 +127,7 @@ export function TryNowList({
               <span className="meta" data-testid="ask-source">
                 {" "}
                 {linked ? `${STATUS_WORD[linked.status]} · ${String(orgSlot)}` : revised.tag}
-                {url ? (
-                  <>
-                    {" · "}
-                    <OpenLink url={url} name={linked ? `${linked.org} 열기` : undefined} />
-                  </>
-                ) : null}
+                {url ? <DotLink url={url} org={linked?.org} /> : null}
               </span>
             ) : null}
             {t.say ? <q className="ask-say">{t.say}</q> : null}
@@ -130,13 +135,9 @@ export function TryNowList({
             {quote ? <Quote text={quote} lang={excerpt?.quoteLang} /> : null}
             {excerpt?.quote && !revised ? (
               <span className="meta ask-src-org">
+                {excerpt.status === "sealed" ? "" : `${STATUS_WORD[excerpt.status]} · `}
                 {excerpt.org}
-                {excerpt.url ? (
-                  <>
-                    {" · "}
-                    <OpenLink url={excerpt.url} name={`${excerpt.org} 열기`} />
-                  </>
-                ) : null}
+                {excerpt.url ? <DotLink url={excerpt.url} org={excerpt.org} /> : null}
               </span>
             ) : null}
           </li>
@@ -149,8 +150,10 @@ export function TryNowList({
 /** 근거 한 줄의 출처. 무엇을 보이는지는 자료의 표시 방식(mode)이 정한다(docs/11 §3-13). */
 function SourceView({ source, point }: { source: AnswerSource; point?: string | undefined }) {
   const { mode, org, quote } = source;
-  const quoted = (mode === "full" || mode === "excerpt") && quote !== undefined;
-  const dated = (mode === "full" || mode === "excerpt") && source.checkedAt !== undefined;
+  const shows = mode === "full" || mode === "excerpt";
+  const quoted = shows && quote !== undefined;
+  // 확인한 자료의 날짜는 확인한 날인지 받아온 날인지 알 수 없어 보이지 않는다
+  const dated = shows && source.status !== "confirmed" && source.checkedAt !== undefined;
   return (
     <>
       {mode === "brief" || mode === "link" ? (
@@ -181,7 +184,7 @@ function SourceView({ source, point }: { source: AnswerSource; point?: string | 
             : ""}
         </span>
       )}
-      {source.url ? <OpenLink url={source.url} name={`${org} 열기`} /> : null}
+      {source.url ? <OpenLink url={source.url} org={org} /> : null}
     </>
   );
 }
@@ -218,6 +221,18 @@ function Evidence({ answer, sources }: { answer: Answer; sources: CardSources })
         ))}
     </ul>
   );
+}
+
+/** 고친 답이 찾았지만 할 일에는 쓰지 않은 자료 가운데 글을 보일 수 있는 것. */
+function foundContent(answer: Answer, sources: CardSources) {
+  return sources.flatMap((s) => {
+    if (!s.url || answer.tryNow.some((t) => t.basis === s.ref)) return [];
+    const own = answer.sources?.find((o) => o.ref === s.ref);
+    const point =
+      own?.mode === "full" ? answer.evidence.find((e) => e.ref === s.ref)?.point : undefined;
+    const quote = own?.mode === "excerpt" ? own.quote : undefined;
+    return own && (point ?? quote) !== undefined ? [{ ...s, url: s.url, own, point, quote }] : [];
+  });
 }
 
 function Records({ answer, full }: { answer: Answer; full: boolean }) {
@@ -304,9 +319,35 @@ export function AnswerBody({
       ) : null}
     </>
   );
-  // 설명 줄은 한 답에 한 번: 할 일 목록에 있으면 거기, 근거 목록에만 있으면 거기
-  const noteAtTry = unreadInTryNow(answer, sources);
-  const noteAtBasis = !noteAtTry && unreadInEvidence(answer, sources);
+  // 설명 줄은 한 답에 한 번: 새로 찾은 내용, 할 일 목록, 근거 목록의 순서로 처음 보이는 곳
+  const found = full ? [] : foundContent(answer, sources);
+  const noteAtFound = found.some((f) => f.own.status === "unconfirmed");
+  const noteAtTry = !noteAtFound && unreadInTryNow(answer, sources);
+  const noteAtBasis = !noteAtFound && !noteAtTry && unreadInEvidence(answer, sources);
+  // 이용 조건 글은 자료가 여럿이어도 한 번만(NHS 글은 꼬리표에 이미 들어 있다)
+  const license = found.find((f) => !f.tag.includes(f.own.license ?? ""))?.own.license;
+  const foundSec =
+    found.length > 0 ? (
+      <section data-sec="found" data-testid="ask-found-content">
+        <h3>새로 찾은 내용</h3>
+        <ul className="ask-list">
+          {found.map((f) => (
+            <li key={f.ref}>
+              {f.point !== undefined ? (
+                <span className="ask-src-point">{pointText(f.point, true)}</span>
+              ) : null}
+              {f.quote ? <Quote text={f.quote} lang={f.own.quoteLang} /> : null}
+              <span className="meta ask-src-org">
+                {f.tag}
+                <DotLink url={f.url} org={f.own.org} />
+              </span>
+            </li>
+          ))}
+        </ul>
+        {license ? <p className="meta ask-src-license">{license}</p> : null}
+        {noteAtFound ? <UnreadNote /> : null}
+      </section>
+    ) : null;
   const tryNow = (
     <section className="ask-act" data-sec="now">
       <h3>지금 해 볼 것</h3>
@@ -398,6 +439,7 @@ export function AnswerBody({
       {sentence}
       {badge}
       {level >= 8 ? up : null}
+      {foundSec}
       {tryNow}
       {avoid}
       {middle}

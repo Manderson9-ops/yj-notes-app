@@ -65,3 +65,21 @@ test("고친 답은 바뀐 줄과 함께 제자리에 한 번만 놓이고 이�
   await second.getByRole("button", { name: "이전 답과 비교" }).click();
   await expect(page.getByTestId("ask-compare")).toContainText("1번째 답");
 });
+
+// 새로 찾은 내용(T-U3): 목업의 합성 질문 108. 「다」 자료는 링크만이다.
+test("고친 답은 새로 찾은 내용을 꼬리표와 함께 보이고 링크 자료의 글은 보이지 않는다", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/ask/108");
+  const second = page.getByTestId("ask-chat").getByRole("article", { name: "2번째 답" });
+  const found = second.getByTestId("ask-found-content");
+  await expect(found).toContainText("날마다 먹는 양이 다를 수 있어요");
+  await expect(found).toContainText("관리자가 확인하지 않은 자료 · 합성 기관");
+  await expect(found.getByRole("link", { name: "합성 기관 열기" })).toHaveAttribute(
+    "href",
+    /synthetic-example-open$/,
+  );
+  await expect(page.getByText("링크 자료의 요약은 보이지 않아요")).toHaveCount(0);
+  await expect(second.getByTestId("ask-unread-note")).toHaveCount(1);
+});

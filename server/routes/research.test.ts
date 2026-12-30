@@ -14,6 +14,7 @@ import {
 } from "../../shared/research-schema";
 import { base64UrlToBytes } from "../auth/encoding";
 import { sha256Hex } from "../auth/worker";
+import { REQUEST_COPY } from "../research/labels";
 import { rows, sessionCall, workerAnswerBody, workerCall } from "../test-utils/ask";
 import { ORIGIN, TEST_PIN, cookieFrom, createHarness, type Harness } from "../test-utils/harness";
 
@@ -372,7 +373,7 @@ describe("GET /api/ask/:id 의 research 필드", () => {
       id: rid,
       status: "waiting",
       code: null,
-      line: RESEARCH_COPY.waiting,
+      line: REQUEST_COPY.waiting,
     });
     expect(body.research.needs).toEqual([
       {
@@ -622,16 +623,16 @@ describe("research 필드의 정해진 문구", () => {
     const qid = await doneQuestion();
     const rid = (await (await request(qid)).json<{ id: number }>()).id;
     const cases: [string, string | null, string][] = [
-      ["waiting", null, RESEARCH_COPY.waiting],
-      ["working", null, RESEARCH_COPY.waiting],
-      ["done", "found", RESEARCH_COPY.found],
-      ["done", "recent", RESEARCH_COPY.recent],
-      ["none", "paused", RESEARCH_COPY.paused],
-      ["none", "empty", RESEARCH_COPY.none],
-      ["none", "timeout", RESEARCH_COPY.none],
-      ["none", "error", RESEARCH_COPY.none],
-      ["none", "not_allowed", RESEARCH_COPY.none],
-      ["none", "gone", RESEARCH_COPY.none],
+      ["waiting", null, REQUEST_COPY.waiting],
+      ["working", null, REQUEST_COPY.waiting],
+      ["done", "found", REQUEST_COPY.found],
+      ["done", "recent", REQUEST_COPY.recent],
+      ["none", "paused", REQUEST_COPY.paused],
+      ["none", "empty", REQUEST_COPY.none],
+      ["none", "timeout", REQUEST_COPY.none],
+      ["none", "error", REQUEST_COPY.none],
+      ["none", "not_allowed", REQUEST_COPY.none],
+      ["none", "gone", REQUEST_COPY.none],
     ];
     for (const [status, code, line] of cases) {
       setRequest(rid, status, code);

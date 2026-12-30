@@ -28,7 +28,7 @@ export default defineConfig({
             {
               name: "small-shared",
               includeDependenciesRecursively: false,
-              test: /[\\/]src[\\/](components[\\/](Screen|Chip|Notice|motion|ChipRadioGroup|notesIcons|NoteRow|QueryError|ConfirmDialog)\.tsx|lib[\\/](motionCopy|dateFormat|highlight)\.ts|features[\\/]feedback[\\/]context\.ts|features[\\/]library[\\/](ScrollRegion|VerifyBadge|LoadError)\.tsx|lib[\\/]logs[\\/]keys\.ts|lib[\\/]logs[\\/]ids\.ts)$/,
+              test: /[\\/]shared[\\/]feedback-enums\.ts$|[\\/]src[\\/](components[\\/](Screen|Chip|Notice|motion|ChipRadioGroup|notesIcons|NoteRow|QueryError|ConfirmDialog)\.tsx|lib[\\/](motionCopy|dateFormat|highlight)\.ts|features[\\/]feedback[\\/]context\.ts|features[\\/]library[\\/](ScrollRegion|VerifyBadge|LoadError)\.tsx|lib[\\/]logs[\\/]keys\.ts|lib[\\/]logs[\\/]ids\.ts)$/,
             },
             {
               // 가족 화면의 작은 공용 조각(홈·이정표·알림장 상세가 함께 쓴다).

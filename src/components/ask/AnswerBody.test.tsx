@@ -189,9 +189,10 @@ describe("근거 보이기(A4)", () => {
     const unread = basis(source("excerpt", { ...QUOTE, status: "unconfirmed" }));
     expect(unread).toHaveTextContent("관리자가 확인하지 않은 자료 · 받아온 날");
     expect(unread).not.toHaveTextContent("확인한 날");
-    // 나중에 확인해도 저장된 날짜는 받아온 날이다
+    // 확인한 자료의 날짜는 확인한 날인지 알 수 없어 보이지 않는다
     const read = basis(source("excerpt", { ...QUOTE, status: "confirmed" }));
-    expect(read).toHaveTextContent("관리자가 읽고 확인한 자료 · 받아온 날");
+    expect(read).toHaveTextContent("관리자가 읽고 확인한 자료");
+    expect(read).not.toHaveTextContent("2020-01-10");
     const br = basis(source("brief", QUOTE));
     expect(br).toHaveTextContent("모델이 옮긴 말");
     expect(br.querySelector("blockquote")).toBeNull();
@@ -328,5 +329,111 @@ describe("확인하지 않은 자료의 설명 줄과 point 앞머리", () => {
       "답할 때 관리자가 확인하지 않은 자료: 합성 근거",
     );
     expect(notes(c)).toHaveLength(1);
+  });
+});
+
+describe("새로 찾은 내용(T-U3)", () => {
+  const URL = "https://www.cdc.gov/synthetic/found";
+  const full: AnswerSource = {
+    ref: "NEW-1",
+    mode: "full",
+    status: "unconfirmed",
+    org: "합성 기관",
+    url: URL,
+  };
+  const excerpt: AnswerSource = { ...full, mode: "excerpt", quote: "Synthetic found line." };
+  const card = (own: AnswerSource): Answer => ({
+    ...BASE,
+    tryNow: [{ action: "합성 할 일", basis: "REF-1" }],
+    evidence: [{ ref: own.ref, point: "확인 전 자료: 합성 새 내용" }],
+    sources: [own],
+  });
+  const SHOWN = [
+    { ref: "NEW-1", tag: "관리자가 확인하지 않은 자료 · 합성 기관", url: URL, quote: null },
+  ];
+  const show = (answer: Answer, o: { sources?: typeof SHOWN; full?: boolean } = {}) =>
+    render(<AnswerBody answer={answer} level={5} sources={SHOWN} {...o} />).container;
+  const section = (c: HTMLElement) => c.querySelector("[data-testid='ask-found-content']");
+
+  it("full 은 요약을 꼬리표·열기와 함께 할 일 앞에 보이고 설명 줄은 거기 한 번이다", () => {
+    const c = show(card(full));
+    expect(order(c).indexOf("새로 찾은 내용")).toBe(order(c).indexOf("지금 해 볼 것") - 1);
+    expect(section(c)?.querySelector(".ask-src-point")?.textContent).toBe("합성 새 내용");
+    expect(section(c)).toHaveTextContent("관리자가 확인하지 않은 자료 · 합성 기관 · 열기");
+    expect(section(c)?.querySelector("a")?.getAttribute("aria-label")).toBe("합성 기관 열기");
+    const notes = c.querySelectorAll("[data-testid='ask-unread-note']");
+    expect(notes).toHaveLength(1);
+    expect(section(c)?.contains(notes[0] ?? null)).toBe(true);
+  });
+
+  it("excerpt 는 원문 발췌만 보인다", () => {
+    const s = section(show(card(excerpt)));
+    expect(s?.querySelector("blockquote")).toHaveTextContent("Synthetic found line.");
+    expect(s).not.toHaveTextContent("합성 새 내용");
+  });
+
+  it("링크 자료(다·버림·숨김)·첫 답·할 일에 쓴 자료·전체 보기에는 구획이 없다", () => {
+    const link: AnswerSource = { ...full, mode: "link" };
+    const hidden = SHOWN.map((s) => ({ ...s, url: null as unknown as string }));
+    const used = { ...card(full), tryNow: [{ action: "합성 할 일", basis: "NEW-1" }] };
+    for (const c of [
+      show(card(link)),
+      show(card(full), { sources: hidden }),
+      show(card(full), { sources: [] }),
+      show(used),
+      show(card(full), { full: true }),
+      show({ ...card(full), evidence: [] }),
+    ])
+      expect(section(c)).toBeNull();
+  });
+
+  it("CDC 이용 조건 글은 보이고, 꼬리표에 든 NHS 글은 한 번만이다", () => {
+    const cdc = section(show(card({ ...full, license: "합성 CDC 이용 조건" })));
+    expect(cdc?.querySelector(".ask-src-license")?.textContent).toBe("합성 CDC 이용 조건");
+    const two = section(
+      show(
+        {
+          ...card({ ...full, license: "합성 CDC 이용 조건" }),
+          evidence: ["NEW-1", "NEW-2"].map((ref) => ({ ref, point: `확인 전 자료: ${ref} 내용` })),
+          sources: ["NEW-1", "NEW-2"].map((ref) => ({
+            ...full,
+            ref,
+            license: "합성 CDC 이용 조건",
+          })),
+        },
+        { sources: ["NEW-1", "NEW-2"].flatMap((ref) => SHOWN.map((s) => ({ ...s, ref }))) },
+      ),
+    );
+    expect(two?.querySelectorAll("li")).toHaveLength(2);
+    expect(two?.querySelectorAll(".ask-src-license")).toHaveLength(1);
+    const license = "Synthetic open licence.";
+    const nhs = section(
+      show(card({ ...full, license }), {
+        sources: SHOWN.map((s) => ({ ...s, tag: `관리자가 확인하지 않은 자료 · ${license}` })),
+      }),
+    );
+    expect(nhs?.textContent.split(license)).toHaveLength(2);
+  });
+
+  it("첫 답의 할 일 옆 발췌는 정식 DB 가 아니면 상태 꼬리표를 함께 보인다", () => {
+    const now = (status: AnswerSource["status"]) => {
+      const answer = card({ ...excerpt, status });
+      const c = draw({ ...answer, tryNow: [{ action: "합성 할 일", basis: "NEW-1" }] });
+      return need(c, "[data-sec='now']");
+    };
+    const line = (el: Element) => need(el, ".ask-src-org").textContent;
+    const unread = now("unconfirmed");
+    expect(line(unread)).toBe("관리자가 확인하지 않은 자료 · 합성 기관 · 열기");
+    expect(unread.querySelector("[data-testid='ask-unread-note']")).not.toBeNull();
+    expect(line(now("confirmed"))).toBe("관리자가 읽고 확인한 자료 · 합성 기관 · 열기");
+    expect(line(now("sealed"))).toBe("합성 기관 · 열기");
+  });
+
+  it("날짜는 정식 DB 는 확인한 날, 확인 전은 받아온 날, 확인한 자료는 없다", () => {
+    const line = (status: AnswerSource["status"]) =>
+      need(show(card({ ...full, status, checkedAt: "2020-01-10" })), ".ask-src-status").textContent;
+    expect(line("sealed")).toBe("정식 DB · 확인한 날 2020-01-10");
+    expect(line("unconfirmed")).toBe("관리자가 확인하지 않은 자료 · 받아온 날 2020-01-10");
+    expect(line("confirmed")).toBe("관리자가 읽고 확인한 자료");
   });
 });

@@ -209,6 +209,14 @@ function readRevisions(x: unknown): Revision[] {
 }
 
 export const askKey = ["ask"] as const;
+const detailKey = (id: number) => [...askKey, "detail", id];
+
+/** 질문 하나가 바뀐 뒤 다시 볼 것: 상세·목록·홈 요약. */
+function refreshAsk(qc: ReturnType<typeof useQueryClient>, id: number) {
+  void qc.invalidateQueries({ queryKey: detailKey(id) });
+  void qc.invalidateQueries({ queryKey: [...askKey, "list"] });
+  void qc.invalidateQueries({ queryKey: overviewKey });
+}
 
 export function useAskList() {
   return useInfiniteQuery({
@@ -282,7 +290,7 @@ export function useAskFeedback(id: number) {
   return useMutation({
     mutationFn: (v: { by: string; note: string; version?: number }) =>
       api("POST", `/ask/${String(id)}/feedback`, { body: v }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [...askKey, "detail", id] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: detailKey(id) }),
   });
 }
 
@@ -293,9 +301,7 @@ export function useAskVote(id: number) {
     mutationFn: (v: { by: string; helpful: boolean | null; reason?: string; version?: number }) =>
       api("PUT", `/ask/${String(id)}/vote`, { body: v, schema: votesSchema }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: [...askKey, "detail", id] });
-      void qc.invalidateQueries({ queryKey: [...askKey, "list"] });
-      void qc.invalidateQueries({ queryKey: overviewKey });
+      refreshAsk(qc, id);
     },
   });
 }
@@ -307,9 +313,7 @@ export function useAskVote(id: number) {
 export function useAskReask(id: number) {
   const qc = useQueryClient();
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: [...askKey, "detail", id] });
-    void qc.invalidateQueries({ queryKey: [...askKey, "list"] });
-    void qc.invalidateQueries({ queryKey: overviewKey });
+    refreshAsk(qc, id);
   };
   return useMutation({
     mutationFn: (v: {
@@ -352,12 +356,10 @@ export function useAskTurn(id: number) {
     mutationFn: (v: { body: string; askedBy: string }) =>
       api("POST", `/ask/${String(id)}/turn`, { body: v, schema: turnCreatedSchema }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: [...askKey, "detail", id] });
-      void qc.invalidateQueries({ queryKey: [...askKey, "list"] });
-      void qc.invalidateQueries({ queryKey: overviewKey });
+      refreshAsk(qc, id);
     },
     onError: (e) => {
-      if (isTurnConflict(e)) void qc.invalidateQueries({ queryKey: [...askKey, "detail", id] });
+      if (isTurnConflict(e)) void qc.invalidateQueries({ queryKey: detailKey(id) });
     },
   });
 }
