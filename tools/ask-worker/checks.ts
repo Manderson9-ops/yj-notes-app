@@ -8,9 +8,11 @@ import {
   ASK_LIMITS,
   ModelAnswerSchema,
   ModelFollowupSchema,
+  ASK_TURN_REPLY_MAX,
   GENERAL_BASIS,
   type Followup,
 } from "../../shared/ask-schema.ts";
+import { RESEARCH_COPY } from "../../shared/research-consts.ts";
 import {
   ISSUE_CATEGORIES,
   type Answer,
@@ -275,6 +277,76 @@ export function stripAxisTags<T>(v: T): T {
   return v;
 }
 
+// ── 내부 표시를 가족 말로 ──────────────────────────────────
+
+/** 「미확인된 자료」처럼 낱말 가운데는 두고, 앞의 「관리자가」는 겹치지 않게 함께 바꾼다. */
+const INSIDE_MARKS = [
+  {
+    re: /(?<![가-힣])(?:관리자가\s*)?확인\s*전\s*자료/g,
+    // 뒤의 것일수록 짧다. 마지막 말은 「확인 전 자료」보다 길지 않아 꽉 찬 칸에도 들어간다
+    words: [
+      RESEARCH_COPY.unconfirmed,
+      RESEARCH_COPY.unconfirmed.replace("관리자가 ", ""),
+      "미확인 자료",
+    ],
+  },
+  {
+    re: /(?<![가-힣])(?:관리자가\s*)?확인된\s*자료/g,
+    words: [RESEARCH_COPY.confirmed, RESEARCH_COPY.confirmed.replace("관리자가 읽고 ", "")],
+  },
+];
+
+/** 길이 상한을 넘으면 서버가 답을 거절하므로, 들어가는 말을 고르고 없으면 그대로 둔다. */
+function familyWords(text: string, max: number): string {
+  let out = text;
+  for (const { re, words } of INSIDE_MARKS) {
+    const next = words.map((w) => out.replace(re, w)).find((s) => s.length <= max);
+    out = next ?? out;
+  }
+  return out;
+}
+
+/** 첫 답의 글 칸. 근거(point·ref)·basis 와 그날 글을 옮긴 fromRecords 는 두고 바꾼다. */
+function familyAnswer<T extends Answer>(a: T): T {
+  const f = familyWords;
+  const L = ASK_LIMITS;
+  return {
+    ...a,
+    summary: f(a.summary, L.summary),
+    levelReason: f(a.levelReason, L.levelReason),
+    ...(a.oneLine !== undefined && { oneLine: f(a.oneLine, L.oneLine) }),
+    tryNow: a.tryNow.map((t) => ({
+      ...t,
+      action: f(t.action, L.tryAction),
+      ...(t.say !== undefined && { say: f(t.say, L.tryNowSay) }),
+      ...(t.why !== undefined && { why: f(t.why, L.tryWhy) }),
+    })),
+    avoid: a.avoid.map((s) => f(s, L.avoidItem)),
+    ...(a.observe && {
+      observe: {
+        what: f(a.observe.what, 100),
+        howLong: f(a.observe.howLong, 40),
+        how: f(a.observe.how, 200),
+      },
+    }),
+    upIf: a.upIf.map((s) => f(s, L.signalItem)),
+    downIf: a.downIf.map((s) => f(s, L.signalItem)),
+    forAsker: f(a.forAsker, 160),
+    ...(a.limits !== undefined && { limits: f(a.limits, L.limits) }),
+  };
+}
+
+function familyFollowup<T extends Followup>(r: T): T {
+  const f = familyWords;
+  return {
+    ...r,
+    reply: f(r.reply, ASK_TURN_REPLY_MAX),
+    ...(r.say !== undefined && { say: f(r.say, ASK_LIMITS.tryNowSay) }),
+    cardUpdate: { ...r.cardUpdate, reason: f(r.cardUpdate.reason, 160) },
+    ...(r.limits !== undefined && { limits: f(r.limits, ASK_LIMITS.limits) }),
+  };
+}
+
 // ── 작성자·장소 대조 ──────────────────────────────────────
 
 interface Meta {
@@ -490,7 +562,7 @@ export function checkAnswer(
     return done(null);
   }
   // 축 꼬리표는 지우고, levelTitle 은 정규 문구로 고정하며, 해 볼 것이 틀의 최대 개수를 넘으면 앞쪽만 남긴다.
-  const stripped = stripAxisTags(parsed.data);
+  const stripped = stripAxisTags(familyAnswer(parsed.data));
   const maxTry = LEVEL_TEMPLATES[stripped.level]?.tryNow[1] ?? stripped.tryNow.length;
   const answer: Answer = markResearch(
     {
@@ -901,7 +973,7 @@ export function checkFollowup(
     return done(null);
   }
   const reply: Followup = {
-    ...parsed.data,
+    ...familyFollowup(parsed.data),
     evidence: markResearchPoints(
       trimRefs(parsed.data.evidence),
       info.research,
