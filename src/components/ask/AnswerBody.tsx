@@ -177,7 +177,7 @@ function SourceView({ source, point }: { source: AnswerSource; point?: string | 
         <span className="meta ask-src-status">
           {STATUS_WORD[source.status]}
           {dated
-            ? ` · ${source.status === "unconfirmed" ? "받아온 날" : "확인한 날"} ${String(source.checkedAt)}`
+            ? ` · ${source.status === "sealed" ? "확인한 날" : "받아온 날"} ${String(source.checkedAt)}`
             : ""}
         </span>
       )}

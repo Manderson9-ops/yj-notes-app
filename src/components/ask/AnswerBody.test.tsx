@@ -187,8 +187,11 @@ describe("근거 보이기(A4)", () => {
     expect(e).not.toHaveTextContent("모델이 옮긴 말");
     expect(e).toHaveTextContent("Synthetic quote line.");
     const unread = basis(source("excerpt", { ...QUOTE, status: "unconfirmed" }));
-    expect(unread).toHaveTextContent("관리자가 아직 확인하지 않은 자료 · 받아온 날");
+    expect(unread).toHaveTextContent("관리자가 확인하지 않은 자료 · 받아온 날");
     expect(unread).not.toHaveTextContent("확인한 날");
+    // 나중에 확인해도 저장된 날짜는 받아온 날이다
+    const read = basis(source("excerpt", { ...QUOTE, status: "confirmed" }));
+    expect(read).toHaveTextContent("관리자가 읽고 확인한 자료 · 받아온 날");
     const br = basis(source("brief", QUOTE));
     expect(br).toHaveTextContent("모델이 옮긴 말");
     expect(br.querySelector("blockquote")).toBeNull();
@@ -199,7 +202,7 @@ describe("근거 보이기(A4)", () => {
     const l = basis(source("link", { ...QUOTE, status: "unconfirmed" }));
     expect(l).not.toHaveTextContent("모델이 옮긴 말");
     expect(l.querySelector("blockquote")).toBeNull();
-    expect(l).toHaveTextContent("관리자가 아직 확인하지 않은 자료");
+    expect(l).toHaveTextContent("관리자가 확인하지 않은 자료");
     const ci = basis(source("cite", { ...QUOTE, title: "합성 제목" }));
     expect(ci.querySelector("blockquote")).toBeNull();
     expect(ci).toHaveTextContent("합성 기관 · 합성 제목");
@@ -257,10 +260,10 @@ describe("찾은 자료에 기댄 NHS 할 일", () => {
 });
 
 describe("확인하지 않은 자료의 설명 줄과 point 앞머리", () => {
-  const UNREAD = "관리자가 아직 확인하지 않은 자료";
+  const UNREAD = "관리자가 확인하지 않은 자료";
   const READ = "관리자가 읽고 확인한 자료";
   const NOTE =
-    "공식 기관이 올린 글이에요. 관리자가 읽고 확인한 표시가 없을 뿐, 틀렸다는 뜻은 아니에요.";
+    "공식 기관이 올린 글이에요. 관리자가 읽고 확인하지 않았다고 틀린 자료라는 뜻은 아니에요.";
   const src = (ref: string, status: AnswerSource["status"], org = "합성 기관"): AnswerSource => ({
     ref,
     mode: status === "unconfirmed" ? "link" : "brief",
@@ -315,7 +318,7 @@ describe("확인하지 않은 자료의 설명 줄과 point 앞머리", () => {
       evidence: [{ ref: "REF-1", point: "확인된 자료: 확인 전 자료: 합성 근거" }],
       sources: undefined,
     });
-    expect(line(bare)).toBe(`${READ}: 합성 근거`);
+    expect(line(bare)).toBe(`답할 때 ${READ}: 합성 근거`);
     expect(notes(bare)).toHaveLength(0);
   });
 

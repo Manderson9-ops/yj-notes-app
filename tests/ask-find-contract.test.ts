@@ -457,7 +457,7 @@ describe("동시에 시작한다", () => {
     expect(after.find).toMatchObject({
       status: "found",
       line: "자료를 찾았어요",
-      links: [{ url: CDC, tag: "관리자가 아직 확인하지 않은 자료" }],
+      links: [{ url: CDC, tag: "관리자가 확인하지 않은 자료" }],
     });
     expect(after.answer?.answer).toEqual(before.answer?.answer);
   });
@@ -1482,7 +1482,7 @@ describe("찾은 자료로 답 고치기", () => {
       {
         version: 2,
         changed: [NEW_ACTION],
-        sources: [{ url: CDC, tag: "관리자가 아직 확인하지 않은 자료 · CDC" }],
+        sources: [{ url: CDC, tag: "관리자가 확인하지 않은 자료 · CDC" }],
       },
     ]);
     expect(reviseRows()).toEqual([{ status: "done", code: "ok", attempts: 1 }]);

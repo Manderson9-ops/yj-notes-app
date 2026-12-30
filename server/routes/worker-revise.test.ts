@@ -273,7 +273,7 @@ describe("올리기 전이(A11)", () => {
         sources: [
           {
             ref: REF,
-            tag: "관리자가 아직 확인하지 않은 자료 · 합성 보건 기관",
+            tag: "관리자가 확인하지 않은 자료 · 합성 보건 기관",
             url: URL_A,
             quote: null,
           },
@@ -424,7 +424,7 @@ describe("서버 검사(A2·A10)", () => {
     const [r] = (await detail(id)).revisions;
     expect(r).toMatchObject({ lines: ["빈 부분을 채웠어요"], changed: [] });
     expect(r?.sources[0]).toMatchObject({
-      tag: `관리자가 아직 확인하지 않은 자료 · ${NHS_LICENSE}`,
+      tag: `관리자가 확인하지 않은 자료 · ${NHS_LICENSE}`,
       quote: "A synthetic quote.",
     });
   });

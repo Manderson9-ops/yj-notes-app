@@ -110,7 +110,7 @@ describe("답 카드의 자료 구역", () => {
       url: "https://www.cdc.gov/synthetic/x",
       host: "www.cdc.gov",
       state: "unconfirmed",
-      tag: "관리자가 아직 확인하지 않은 자료",
+      tag: "관리자가 확인하지 않은 자료",
     }));
     routes["GET /ask/7"] = () => json(200, detail(block({ found })));
     renderAsk();
@@ -182,7 +182,7 @@ describe("답 카드의 자료 구역", () => {
                 url: "https://www.example.org/a",
                 host: "www.example.org",
                 state: "unconfirmed",
-                tag: "관리자가 아직 확인하지 않은 자료",
+                tag: "관리자가 확인하지 않은 자료",
               },
             ],
           }),
@@ -196,7 +196,7 @@ describe("답 카드의 자료 구역", () => {
     expect(a).toHaveAttribute("href", "https://www.example.org/a");
     expect(a).toHaveAttribute("rel", "noopener noreferrer");
     expect(within(list).getByText(/www\.example\.org/)).toBeInTheDocument();
-    expect(within(list).getByText(/관리자가 아직 확인하지 않은 자료/)).toBeInTheDocument();
+    expect(within(list).getByText(/관리자가 확인하지 않은 자료/)).toBeInTheDocument();
   });
 
   it("아직 안 읽은 자료가 있으면 목록 아래 설명 한 번, 확인한 자료뿐이면 없다", async () => {
@@ -206,7 +206,7 @@ describe("답 카드의 자료 구역", () => {
       org: "합성 기관",
       url: `https://www.cdc.gov/synthetic/${String(id)}`,
       host: "www.cdc.gov",
-      state: tag === "관리자가 아직 확인하지 않은 자료" ? "unconfirmed" : "confirmed",
+      state: tag === "관리자가 확인하지 않은 자료" ? "unconfirmed" : "confirmed",
       tag,
     });
     routes["GET /ask/7"] = () =>
@@ -214,10 +214,7 @@ describe("답 카드의 자료 구역", () => {
         200,
         detail(
           block({
-            found: [
-              row(1, "관리자가 아직 확인하지 않은 자료"),
-              row(2, "관리자가 아직 확인하지 않은 자료"),
-            ],
+            found: [row(1, "관리자가 확인하지 않은 자료"), row(2, "관리자가 확인하지 않은 자료")],
           }),
         ),
       );
@@ -345,7 +342,7 @@ describe("질문 상세: 찾은 자료 검토 시트(관리자 기기)", () => {
     url: "https://www.example.org/x",
     host: "www.example.org",
     state: "unconfirmed" as const,
-    tag: "관리자가 아직 확인하지 않은 자료",
+    tag: "관리자가 확인하지 않은 자료",
   });
   const withFound = () => detail(block({ found: [found(5)] }));
   const openMenu = async (item: string) => {
@@ -431,7 +428,7 @@ describe("찾은 자료로 고친 답(T-K5, A14·A15)", () => {
         sources: [
           {
             ref: "합성 안내 하나",
-            tag: "관리자가 아직 확인하지 않은 자료 · 합성 기관",
+            tag: "관리자가 확인하지 않은 자료 · 합성 기관",
             url: "https://www.cdc.gov/synthetic/one",
             quote: "A synthetic <b>quote</b> sentence.",
           },
@@ -463,7 +460,7 @@ describe("찾은 자료로 고친 답(T-K5, A14·A15)", () => {
     expect(within(card).getByText("할 일이 바뀌었어요")).toBeInTheDocument();
     const sources = within(card).getAllByTestId("ask-source");
     expect(sources.map((s) => s.textContent)).toEqual([
-      " 관리자가 아직 확인하지 않은 자료 · 합성 기관 · 열기",
+      " 관리자가 확인하지 않은 자료 · 합성 기관 · 열기",
       ` 관리자가 읽고 확인한 자료 · ${NHS} · 열기`,
     ]);
     expect(within(card).getAllByRole("link", { name: "열기" })[0]).toHaveAttribute(
@@ -502,7 +499,7 @@ describe("찾은 자료로 고친 답(T-K5, A14·A15)", () => {
               ...(v2?.sources ?? []),
               {
                 ref: "합성 안내 셋",
-                tag: "관리자가 아직 확인하지 않은 자료 · 셋째 기관",
+                tag: "관리자가 확인하지 않은 자료 · 셋째 기관",
                 url: "https://www.cdc.gov/synthetic/three",
                 quote: null,
               },
@@ -517,9 +514,9 @@ describe("찾은 자료로 고친 답(T-K5, A14·A15)", () => {
         .getAllByTestId("ask-source")
         .map((s) => s.textContent),
     ).toEqual([
-      " 관리자가 아직 확인하지 않은 자료 · 합성 기관 · 열기",
+      " 관리자가 확인하지 않은 자료 · 합성 기관 · 열기",
       ` 관리자가 읽고 확인한 자료 · ${NHS} · 열기`,
-      " 관리자가 아직 확인하지 않은 자료 · 셋째 기관 · 열기",
+      " 관리자가 확인하지 않은 자료 · 셋째 기관 · 열기",
     ]);
   });
 

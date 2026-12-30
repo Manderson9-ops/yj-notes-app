@@ -46,7 +46,7 @@ export function pointText(point: string, tagged = false): string {
   if (mark === undefined) return point;
   const rest = point.slice(mark.length);
   if (tagged) return rest;
-  return `${RESEARCH_COPY[unreadPoint(point) ? "unconfirmedThen" : "confirmed"]}: ${rest}`;
+  return `${RESEARCH_COPY[unreadPoint(point) ? "unconfirmedThen" : "confirmedThen"]}: ${rest}`;
 }
 
 /** 저장된 근거 문장이 확인 전 자료의 것인가. */

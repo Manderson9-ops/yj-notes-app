@@ -139,9 +139,10 @@ export const RESEARCH_COPY = {
   none: "이번엔 찾지 못했어요",
   paused: "오늘은 더 찾을 수 없어요",
   limit: "오늘은 더 찾아볼 수 없어요",
-  unconfirmed: "관리자가 아직 확인하지 않은 자료",
+  unconfirmed: "관리자가 확인하지 않은 자료",
   // 지금 상태를 다시 보지 않는 자리(짧은 답·공유 글)의 말. 나중에 확인해도 틀리지 않게 때를 밝힌다.
   unconfirmedThen: "답할 때 관리자가 확인하지 않은 자료",
+  confirmedThen: "답할 때 관리자가 읽고 확인한 자료",
   confirmed: "관리자가 읽고 확인한 자료",
   removed: "관리자가 뺀 자료",
 } as const;

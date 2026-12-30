@@ -62,7 +62,7 @@ const detailOf = (status: FindBlock["status"], line: string, i: number): AskDeta
     find: {
       status,
       line,
-      missing: "찾는 내용: 이 나이에 흔한가",
+      missing: "부족했던 내용: 이 나이에 흔한가",
       links: status === "found" ? [link] : [],
       places: status === "none" ? "찾아본 곳: cdc.gov" : null,
       ask:
