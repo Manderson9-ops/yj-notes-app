@@ -3,10 +3,12 @@
 import type { ReactNode } from "react";
 import { GENERAL_BASIS, type Answer, type AnswerSource } from "../../../shared/ask-schema";
 import { NHS_LICENSE } from "../../../shared/research-hosts";
+import { RESEARCH_COPY } from "../../../shared/research-consts";
 import type { Revision } from "../../../shared/research-view";
-import { evidenceLabel } from "../../lib/ask/evidence";
+import { evidenceLabel, pointText, unreadPoint } from "../../lib/ask/evidence";
 import { CallLine } from "./CrisisCard";
 import { LevelBadge } from "./LevelBadge";
+import { UnreadNote } from "./UnreadNote";
 
 /** 품질 검사 기준(워커 목표 점수와 같다). 이보다 낮게 게시된 답에는 참고용 안내를 붙인다. */
 export const ASK_QUALITY_TARGET = 9.5;
@@ -21,9 +23,37 @@ export type CardSources = Revision["sources"];
 
 const STATUS_WORD = {
   sealed: "정식 DB",
-  confirmed: "관리자 확인",
-  unconfirmed: "확인 전",
+  confirmed: RESEARCH_COPY.confirmed,
+  unconfirmed: RESEARCH_COPY.unconfirmed,
 } as const;
+
+/** 서버가 만든 고친 답 꼬리표(「상태 · 기관」·「관리자가 뺀 자료」)의 앞머리. */
+const STATE_TAGS = [RESEARCH_COPY.unconfirmed, RESEARCH_COPY.confirmed, RESEARCH_COPY.removed];
+
+/** 「지금 해 볼 것」에 아직 확인하지 않은 자료 꼬리표가 보이는가(TryNowList 가 그리는 꼬리표와 같은 규칙). */
+function unreadInTryNow(answer: Answer, sources: CardSources): boolean {
+  return answer.tryNow.some((t) => {
+    const revised = sources.find((s) => s.ref === t.basis);
+    if (!revised) return false;
+    const own = answer.sources?.find((s) => s.ref === t.basis);
+    return own?.url
+      ? own.status === "unconfirmed"
+      : revised.tag.startsWith(RESEARCH_COPY.unconfirmed);
+  });
+}
+
+/** 「근거와 한계」 목록에 아직 확인하지 않은 자료 표시가 보이는가. */
+function unreadInEvidence(answer: Answer, sources: CardSources): boolean {
+  const own = answer.sources ?? [];
+  return (
+    own.some((s) => s.status === "unconfirmed" && s.org !== RESEARCH_COPY.removed) ||
+    answer.evidence.some((e) => {
+      if (own.some((s) => s.ref === e.ref)) return false;
+      const tag = sources.find((s) => s.ref === e.ref)?.tag;
+      return tag ? tag.startsWith(RESEARCH_COPY.unconfirmed) : unreadPoint(e.point);
+    })
+  );
+}
 
 /** 기록 출처를 묶는 이름과 순서. */
 const RECORD_GROUPS = [
@@ -143,10 +173,14 @@ function SourceView({ source, point }: { source: AnswerSource; point?: string | 
           <span className="meta ask-src-org">{org}</span>
         </>
       ) : null}
-      <span className="meta ask-src-status">
-        {STATUS_WORD[source.status]}
-        {dated ? ` · 확인한 날 ${String(source.checkedAt)}` : ""}
-      </span>
+      {org === RESEARCH_COPY.removed ? null : (
+        <span className="meta ask-src-status">
+          {STATUS_WORD[source.status]}
+          {dated
+            ? ` · ${source.status === "sealed" ? "확인한 날" : "받아온 날"} ${String(source.checkedAt)}`
+            : ""}
+        </span>
+      )}
       {source.url ? <OpenLink url={source.url} name={`${org} 열기`} /> : null}
     </>
   );
@@ -159,16 +193,16 @@ function Evidence({ answer, sources }: { answer: Answer; sources: CardSources })
     <ul className="ask-list">
       {answer.evidence.map((e, i) => {
         const source = own.find((s) => s.ref === e.ref);
+        const tag = sources.find((s) => s.ref === e.ref)?.tag;
+        const tagged = STATE_TAGS.some((word) => tag?.startsWith(word));
         return (
           <li key={`${e.ref}-${String(i)}`}>
             {source ? (
-              <SourceView source={source} point={e.point} />
+              <SourceView source={source} point={pointText(e.point, true)} />
             ) : (
               <>
-                <span className="ask-src-point">{e.point}</span>
-                <span className="meta ask-src-org">
-                  {sources.find((s) => s.ref === e.ref)?.tag ?? evidenceLabel(e.ref)}
-                </span>
+                <span className="ask-src-point">{pointText(e.point, tagged)}</span>
+                <span className="meta ask-src-org">{tag ?? evidenceLabel(e.ref)}</span>
               </>
             )}
             {e.grade ? <span className="meta ask-src-status">근거 등급 {e.grade}</span> : null}
@@ -270,10 +304,14 @@ export function AnswerBody({
       ) : null}
     </>
   );
+  // 설명 줄은 한 답에 한 번: 할 일 목록에 있으면 거기, 근거 목록에만 있으면 거기
+  const noteAtTry = unreadInTryNow(answer, sources);
+  const noteAtBasis = !noteAtTry && unreadInEvidence(answer, sources);
   const tryNow = (
     <section className="ask-act" data-sec="now">
       <h3>지금 해 볼 것</h3>
       <TryNowList answer={answer} sources={sources} />
+      {noteAtTry ? <UnreadNote /> : null}
     </section>
   );
   const avoid = (
@@ -328,6 +366,7 @@ export function AnswerBody({
     <details className="ask-basis" open={full}>
       <summary data-fb="ask-detail.sources">근거와 한계</summary>
       <Evidence answer={answer} sources={sources} />
+      {noteAtBasis ? <UnreadNote /> : null}
       {answer.limits ? <p className="meta">{answer.limits}</p> : null}
     </details>
   );

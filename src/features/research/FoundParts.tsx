@@ -86,6 +86,9 @@ export function FoundItem({
       {error !== null && error !== undefined && movable && (
         <Notice tone="warn">{errorLine(error)}</Notice>
       )}
+      {status === "unconfirmed" && item.quotes.length === 0 && (
+        <p className="meta">링크만 두는 자료라 확인 표시를 못 해요.</p>
+      )}
       {!movable && note !== undefined && <p className="meta">{note}</p>}
       {done !== undefined && (
         <p className="ask-ok-line" role="status">

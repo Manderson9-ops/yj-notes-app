@@ -89,7 +89,7 @@ export const researchBlockSchema = z.object({
       url: z.string(),
       host: z.string(),
       state: z.enum(["unconfirmed", "confirmed"]),
-      /** 꼬리표 문구(「확인 전」·「관리자 확인」). */
+      /** 꼬리표 문구(RESEARCH_COPY 의 unconfirmed·confirmed). */
       tag: z.string(),
     }),
   ),

@@ -4,6 +4,7 @@
 import { levelInfo } from "../../../shared/ask-levels";
 import type { Answer } from "../../../shared/ask-schema";
 import { seoulDateOf } from "../dateFormat";
+import { pointText } from "./evidence";
 
 /** 공유 글 길이 상한(메신저 한 통에 들어가는 길이, UTF-16 길이 기준). */
 export const SHARE_MAX = 3000;
@@ -97,7 +98,7 @@ function evidenceLines(a: Answer): string[] {
     const s = a.sources?.find((x) => x.ref === e.ref);
     if (s?.mode === "link" || s?.mode === "excerpt")
       return [`- ${s.org}${s.url ? ` ${s.url}` : ""}`];
-    const line = `- ${e.point}${s?.url ? ` ${s.url}` : ""}`;
+    const line = `- ${pointText(e.point)}${s?.url ? ` ${s.url}` : ""}`;
     return s?.mode === "full" && s.license ? [line, `  ${s.license}`] : [line];
   });
 }

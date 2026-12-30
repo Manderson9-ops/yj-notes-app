@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evidenceLabel, replyParagraphs } from "./evidence";
+import { evidenceLabel, replyParagraphs, pointText } from "./evidence";
 
 describe("evidenceLabel(T-CX2)", () => {
   const cases: [string, string][] = [
@@ -26,8 +26,8 @@ describe("evidenceLabel(T-CX2)", () => {
   it("접두가 기관 이름 판별보다 먼저다(제목에 ' · ' 가 있어도)", () => {
     expect(evidenceLabel("guide:SYN · x")).toBe("가이드");
   });
-  it("기관 이름만 나오고 「확인 전」은 붙지 않는다", () => {
-    expect(evidenceLabel("예시기관 · 예시 안내문")).not.toContain("확인 전");
+  it("기관 이름만 나오고 상태 꼬리표는 붙지 않는다", () => {
+    expect(evidenceLabel("예시기관 · 예시 안내문")).not.toContain("관리자가 확인하지 않은 자료");
   });
 });
 
@@ -43,5 +43,18 @@ describe("replyParagraphs", () => {
   });
   it("빈 줄이 없으면 한 문단(줄바꿈 하나는 유지)", () => {
     expect(replyParagraphs("가\n나")).toEqual(["가\n나"]);
+  });
+});
+
+describe("pointText", () => {
+  it.each([
+    ["확인 전 자료: 가", false, "답할 때 관리자가 확인하지 않은 자료: 가"],
+    ["확인 전 자료 ： 가", false, "답할 때 관리자가 확인하지 않은 자료: 가"],
+    ["확인된 자료: 가", false, "답할 때 관리자가 읽고 확인한 자료: 가"],
+    ["확인 전 자료: 확인 전 자료:가", false, "답할 때 관리자가 확인하지 않은 자료: 가"],
+    ["확인 전 자료: 확인된 자료: 가", true, "가"],
+    ["앞머리 없는 확인 전 자료: 가", false, "앞머리 없는 확인 전 자료: 가"],
+  ])("%s (tagged=%s)", (point, tagged, out) => {
+    expect(pointText(point, tagged)).toBe(out);
   });
 });

@@ -186,6 +186,12 @@ describe("근거 보이기(A4)", () => {
     const e = basis(source("excerpt", QUOTE));
     expect(e).not.toHaveTextContent("모델이 옮긴 말");
     expect(e).toHaveTextContent("Synthetic quote line.");
+    const unread = basis(source("excerpt", { ...QUOTE, status: "unconfirmed" }));
+    expect(unread).toHaveTextContent("관리자가 확인하지 않은 자료 · 받아온 날");
+    expect(unread).not.toHaveTextContent("확인한 날");
+    // 나중에 확인해도 저장된 날짜는 받아온 날이다
+    const read = basis(source("excerpt", { ...QUOTE, status: "confirmed" }));
+    expect(read).toHaveTextContent("관리자가 읽고 확인한 자료 · 받아온 날");
     const br = basis(source("brief", QUOTE));
     expect(br).toHaveTextContent("모델이 옮긴 말");
     expect(br.querySelector("blockquote")).toBeNull();
@@ -196,7 +202,7 @@ describe("근거 보이기(A4)", () => {
     const l = basis(source("link", { ...QUOTE, status: "unconfirmed" }));
     expect(l).not.toHaveTextContent("모델이 옮긴 말");
     expect(l.querySelector("blockquote")).toBeNull();
-    expect(l).toHaveTextContent("확인 전");
+    expect(l).toHaveTextContent("관리자가 확인하지 않은 자료");
     const ci = basis(source("cite", { ...QUOTE, title: "합성 제목" }));
     expect(ci.querySelector("blockquote")).toBeNull();
     expect(ci).toHaveTextContent("합성 기관 · 합성 제목");
@@ -244,9 +250,83 @@ describe("찾은 자료에 기댄 NHS 할 일", () => {
     const c = render(
       <AnswerBody answer={answer} level={5} sources={[{ ref, tag: "합성", url, quote: null }]} />,
     ).container;
-    expect(need(c, "[data-testid='ask-source']").textContent).toContain(`관리자 확인 · ${license}`);
+    expect(need(c, "[data-testid='ask-source']").textContent).toContain(
+      `관리자가 읽고 확인한 자료 · ${license}`,
+    );
     const line = need(c, ".ask-basis li");
     expect(line.querySelector(".ask-src-org")?.textContent).toBe("NHS");
     expect(line.textContent.split(license)).toHaveLength(2);
+  });
+});
+
+describe("확인하지 않은 자료의 설명 줄과 point 앞머리", () => {
+  const UNREAD = "관리자가 확인하지 않은 자료";
+  const READ = "관리자가 읽고 확인한 자료";
+  const NOTE =
+    "공식 기관이 올린 글이에요. 관리자가 읽고 확인하지 않았다고 틀린 자료라는 뜻은 아니에요.";
+  const src = (ref: string, status: AnswerSource["status"], org = "합성 기관"): AnswerSource => ({
+    ref,
+    mode: status === "unconfirmed" ? "link" : "brief",
+    status,
+    org,
+  });
+  const card = (status: AnswerSource["status"]): Answer => ({
+    ...BASE,
+    tryNow: [{ action: "합성 할 일", basis: "REF-1" }],
+    evidence: [{ ref: "REF-1", point: "확인 전 자료: 합성 근거" }],
+    sources: [src("REF-1", status)],
+  });
+  const TAG = [{ ref: "REF-1", tag: `${UNREAD} · 합성 기관`, url: null, quote: null }];
+  const notes = (c: HTMLElement) => c.querySelectorAll("[data-testid='ask-unread-note']");
+
+  it("할 일과 근거 목록 모두에 있어도 할 일 목록 아래에 한 번만", () => {
+    const c = render(<AnswerBody answer={card("unconfirmed")} level={5} sources={TAG} />).container;
+    expect(notes(c)).toHaveLength(1);
+    expect(notes(c)[0]).toHaveTextContent(NOTE);
+    expect(need(c, "[data-sec='now']").contains(notes(c)[0] ?? null)).toBe(true);
+  });
+
+  it("근거 목록에만 있으면 그 목록 아래에 한 번", () => {
+    const c = draw(card("unconfirmed"));
+    expect(notes(c)).toHaveLength(1);
+    expect(need(c, ".ask-basis").contains(notes(c)[0] ?? null)).toBe(true);
+  });
+
+  it("정식 DB·확인한 자료뿐이면 없다", () => {
+    for (const status of ["sealed", "confirmed"] as const)
+      expect(notes(draw(card(status)))).toHaveLength(0);
+  });
+
+  it("관리자가 뺀 자료에는 설명도 상태 낱말도 없다", () => {
+    const c = draw({
+      ...card("unconfirmed"),
+      sources: [src("REF-1", "unconfirmed", "관리자가 뺀 자료")],
+    });
+    expect(notes(c)).toHaveLength(0);
+    expect(c).not.toHaveTextContent(UNREAD);
+  });
+
+  it("같은 줄에 꼬리표가 있으면 앞머리를 떼고, 없으면 지금 말로 바꾼다", () => {
+    const line = (c: HTMLElement) => need(c, ".ask-basis .ask-src-point").textContent;
+    expect(line(draw(card("confirmed")))).toBe("합성 근거");
+    const byTag = render(
+      <AnswerBody answer={{ ...card("sealed"), sources: undefined }} level={5} sources={TAG} />,
+    ).container;
+    expect(line(byTag)).toBe("합성 근거");
+    const bare = draw({
+      ...BASE,
+      evidence: [{ ref: "REF-1", point: "확인된 자료: 확인 전 자료: 합성 근거" }],
+      sources: undefined,
+    });
+    expect(line(bare)).toBe(`답할 때 ${READ}: 합성 근거`);
+    expect(notes(bare)).toHaveLength(0);
+  });
+
+  it("출처가 없는 옛 답도 앞머리가 확인 전이면 때를 밝힌 말과 설명을 한 번 보인다", () => {
+    const c = draw({ ...card("sealed"), sources: undefined });
+    expect(need(c, ".ask-basis .ask-src-point").textContent).toBe(
+      "답할 때 관리자가 확인하지 않은 자료: 합성 근거",
+    );
+    expect(notes(c)).toHaveLength(1);
   });
 });

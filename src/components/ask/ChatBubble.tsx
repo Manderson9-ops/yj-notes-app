@@ -3,10 +3,11 @@ import type { Ref } from "react";
 import { splitReaskReason } from "../../../shared/ask-schema";
 import type { AskTurn } from "../../lib/ask/api";
 import { COPY } from "../../lib/ask/copy";
-import { evidenceLabel, replyParagraphs } from "../../lib/ask/evidence";
+import { evidenceLabel, pointText, replyParagraphs, unreadPoint } from "../../lib/ask/evidence";
 import { STATUS_LINE, cardChangeLine, whenKo } from "../../lib/ask/format";
 import { Notice } from "../Notice";
 import { CrisisCard } from "./CrisisCard";
+import { UnreadNote } from "./UnreadNote";
 
 /** 카드 상태·진행 줄(라이브 영역 안: 바뀌면 스크린리더가 읽는다). 짧은 답이 이미 보인 뒤의 카드 단계도 여기서 보인다. */
 function TurnState({
@@ -109,13 +110,14 @@ export function TurnBubble({
               <ul className="ask-list ask-bubble-list">
                 {reply.evidence.map((e, i) => (
                   <li key={`${e.ref}-${String(i)}`}>
-                    {e.point}
+                    {pointText(e.point)}
                     <br />
                     <span className="meta">{evidenceLabel(e.ref)}</span>
                   </li>
                 ))}
               </ul>
             )}
+            {reply.evidence.some((e) => unreadPoint(e.point)) && <UnreadNote />}
             {reply.limits !== undefined && <p className="meta">{reply.limits}</p>}
           </>
         )}

@@ -3,7 +3,8 @@
 // 글은 정해진 목록(COPY·서버가 정해 둔 상태 줄·NEED_LABELS)과 서버가 정리해 준 제목·기관 이름뿐이고, 모두 글자로만 그린다.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
-import { REASK_NEW_MATERIAL } from "../../../shared/research-consts";
+import { REASK_NEW_MATERIAL, RESEARCH_COPY } from "../../../shared/research-consts";
+import { UnreadNote } from "../../components/ask/UnreadNote";
 import { ChevronIcon } from "../../components/icons";
 import { Notice } from "../../components/Notice";
 import { api, errorLine } from "../../lib/api";
@@ -120,6 +121,7 @@ export function ResearchSection({
           ))}
         </ul>
       )}
+      {items.some((f) => f.tag === RESEARCH_COPY.unconfirmed) && <UnreadNote />}
       {auto?.places && <p className="meta">{auto.places}</p>}
       {auto?.ask && <p>{auto.ask}</p>}
       {(found || block.canReask) && auto?.status !== "revising" && (

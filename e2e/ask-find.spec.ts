@@ -30,6 +30,8 @@ for (const [status, id, line] of STATES) {
     if (status === "found" || status === "none") {
       await expect(capsule.locator('a[href$="synthetic-example-find"]')).toBeVisible();
     }
+    // 목업의 찾은 자료에는 아직 안 읽은 것이 있다: 링크가 둘이어도 설명 줄은 한 번
+    await expect(capsule.getByTestId("ask-unread-note")).toHaveCount(1);
     if (status === "none") await expect(capsule).toContainText("육아종합지원센터에 물어봐요");
   });
 }
@@ -45,7 +47,9 @@ test("고친 답은 바뀐 줄과 함께 제자리에 한 번만 놓이고 이�
   await expect(third).toHaveCount(1);
   await expect(second).toContainText("할 일이 바뀌었어요");
   await expect(second.getByTestId("ask-revised")).toContainText("반만 먹어도 그날은 그대로 두어요");
-  await expect(second.getByTestId("ask-source")).toContainText("확인 전 · 합성 기관");
+  await expect(second.getByTestId("ask-source")).toContainText(
+    "관리자가 확인하지 않은 자료 · 합성 기관",
+  );
   await expect(second.getByRole("link", { name: "열기" })).toHaveAttribute(
     "href",
     /synthetic-example-revise$/,

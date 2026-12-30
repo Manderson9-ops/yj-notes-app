@@ -529,7 +529,12 @@ function findBlockFor(req: IncomingMessage, q: Q) {
     status,
     line: FIND_COPY[status],
     missing: `${FIND_COPY.missing}이 나이에 흔한가`,
-    links: status === "found" ? [link("확인 전")] : status === "none" ? [link(FIND_COPY.seen)] : [],
+    links:
+      status === "found"
+        ? [link(foundTag("unconfirmed"))]
+        : status === "none"
+          ? [link(FIND_COPY.seen)]
+          : [],
     places: null,
     ask: status === "none" ? FIND_COPY.ask : null,
     updatedAt: "2020-01-15T08:00:00.000Z",

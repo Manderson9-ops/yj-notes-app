@@ -76,7 +76,19 @@ describe("TurnBubble 후속 답(T-CX2)", () => {
     expect(text).toContain("예시기관");
     expect(text).toContain("발달 관찰 기록");
     expect(text).toContain("연구 근거");
-    expect(text).not.toContain("확인 전");
+    expect(text).not.toContain("관리자가 확인하지 않은 자료");
+  });
+
+  it("저장된 앞머리는 지금 말로 바꿔 보인다(겹친 것은 맨 앞 것 하나)", () => {
+    const evidence = [
+      { ref: "guide:SYN-05", point: "확인 전 자료: 확인된 자료: 합성 겹침" },
+      { ref: "guide:SYN-06", point: "확인된 자료: 합성 확인" },
+    ];
+    const { container } = render(<TurnBubble turn={turn("결론이에요", evidence)} change={null} />);
+    expect(container).toHaveTextContent("답할 때 관리자가 확인하지 않은 자료: 합성 겹침");
+    expect(container).toHaveTextContent("답할 때 관리자가 읽고 확인한 자료: 합성 확인");
+    expect(container.textContent).not.toMatch(/확인 전 자료|확인된 자료/);
+    expect(screen.getAllByTestId("ask-unread-note")).toHaveLength(1);
   });
 
   it("A3: 기록에 link 가 보인다", () => {

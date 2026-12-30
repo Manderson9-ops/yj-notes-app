@@ -208,8 +208,8 @@ describe("상세의 find(A4·A5·A16)", () => {
     expect(d.find).toMatchObject({
       status: "found",
       line: "자료를 찾았어요",
-      missing: `아직 확인하지 못했어요: ${GAP_KINDS[1]}`,
-      links: [{ url: KDCA, tag: "확인 전" }],
+      missing: `부족했던 내용: ${GAP_KINDS[1]}`,
+      links: [{ url: KDCA, tag: "관리자가 확인하지 않은 자료" }],
       places: null,
       ask: null,
     });
