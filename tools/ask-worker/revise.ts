@@ -3,7 +3,7 @@
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { ASK_LIMITS, type Answer } from "../../shared/ask-schema.ts";
 import type { HoldCode, ReviseSource } from "../../shared/research-schema.ts";
-import { checkRevised, collectStrings, ILLNESS } from "./checks.ts";
+import { checkRevised, collectStrings, familyWords, ILLNESS } from "./checks.ts";
 import type { ClaudeRunner } from "./claude.ts";
 import { sameMethod } from "./family.ts";
 import type { KnowledgeRow } from "./find-plan.ts";
@@ -371,6 +371,36 @@ export function applyReview(
   return { passed, earlier, holds };
 }
 
+/** 초안의 글을 가족 말로(T-U4). 검토가 화면에 나갈 글을 보도록 검사보다 먼저 한다. 근거의 point 는 코드가 표시를 붙인다. */
+function familyDraft(d: Draft): Draft {
+  const f = familyWords;
+  const L = ASK_LIMITS;
+  const link = (v: Draft["summary"], max: number) => v && { ...v, text: f(v.text, max) };
+  return {
+    ...d,
+    tryNow: d.tryNow.map((t) => ({
+      ...t,
+      action: f(t.action, L.tryAction),
+      say: t.say === null ? null : f(t.say, L.tryNowSay),
+    })),
+    avoid: d.avoid.map((l) => ({ ...l, text: f(l.text, L.avoidItem) })),
+    upIf: d.upIf.map((l) => ({ ...l, text: f(l.text, L.signalItem) })),
+    summary: link(d.summary, L.summary),
+    levelReason: link(d.levelReason, L.levelReason),
+    limits: link(d.limits, L.limits),
+    observe: d.observe && {
+      ...d.observe,
+      what: f(d.observe.what, 100),
+      howLong: f(d.observe.howLong, 40),
+      how: f(d.observe.how, 200),
+    },
+    downIf: d.downIf && {
+      ...d.downIf,
+      items: d.downIf.items.map((s) => f(s, L.signalItem)),
+    },
+  };
+}
+
 /** 사용량 한도·로그인 만료 같은 호출 실패는 그대로 던진다. */
 export async function reviseAnswer(
   input: ReviseInput,
@@ -387,17 +417,18 @@ export async function reviseAnswer(
     },
     signal,
   );
-  const draft = draftSchema.safeParse(draftRun.output);
+  const parsed = draftSchema.safeParse(draftRun.output);
   const draftModel = draftRun.model;
-  if (!draft.success) return { result: "failed", code: "shape", holds: [] };
-  const units = preDrop(draft.data, input, open);
+  if (!parsed.success) return { result: "failed", code: "shape", holds: [] };
+  const draft = familyDraft(parsed.data);
+  const units = preDrop(draft, input, open);
   if (!units.some((u) => u.source !== null))
     return { result: "kept", code: "no_passed", holds: [] };
 
   const checked = await deps.runClaude(
     {
       model: deps.reviewModel,
-      prompt: reviewPrompt(input, units, draft.data.level),
+      prompt: reviewPrompt(input, units, draft.level),
       systemPromptFile: deps.prompts.review,
       schemaJson: REVIEW_JSON_SCHEMA,
     },
@@ -413,7 +444,7 @@ export async function reviseAnswer(
   const refs = new Map(input.sources.map((s) => [s.id, s.ref]));
   const placed = new Set<string>();
   const merge = (linking: boolean, raise: boolean) =>
-    mergeRevision(input.base, draft.data, passed, {
+    mergeRevision(input.base, draft, passed, {
       refOf: (id) => refs.get(id),
       confirmed: input.confirmed,
       earlier,

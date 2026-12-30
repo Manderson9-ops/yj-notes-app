@@ -12,7 +12,6 @@ import {
   GENERAL_BASIS,
   type Followup,
 } from "../../shared/ask-schema.ts";
-import { RESEARCH_COPY } from "../../shared/research-consts.ts";
 import {
   ISSUE_CATEGORIES,
   type Answer,
@@ -279,40 +278,34 @@ export function stripAxisTags<T>(v: T): T {
 
 // ── 내부 표시를 가족 말로 ──────────────────────────────────
 
-/** 「미확인된 자료」처럼 낱말 가운데는 두고, 앞의 「관리자가」는 겹치지 않게 함께 바꾼다. */
-const INSIDE_MARKS = [
-  {
-    re: /(?<![가-힣])(?:관리자가\s*)?확인\s*전\s*자료/g,
-    // 뒤의 것일수록 짧다. 마지막 말은 「확인 전 자료」보다 길지 않아 꽉 찬 칸에도 들어간다
-    words: [
-      RESEARCH_COPY.unconfirmed,
-      RESEARCH_COPY.unconfirmed.replace("관리자가 ", ""),
-      "미확인 자료",
-    ],
-  },
-  {
-    re: /(?<![가-힣])(?:관리자가\s*)?확인된\s*자료/g,
-    words: [RESEARCH_COPY.confirmed, RESEARCH_COPY.confirmed.replace("관리자가 읽고 ", "")],
-  },
-];
+/**
+ * 「(확인 전) 자료」「확인 전인 자료」「확인 전 기관 안내」까지 본다. 앞말 「관리자가」「사람」「아직」은 겹치지 않게 함께 바꾼다.
+ * 「확인된 자료」는 「알려진 근거」라는 보통 말로도 쓰여 바꾸면 하지 않은 확인을 했다는 뜻이 되므로 두고, 지시문만 막는다.
+ */
+const UNCHECKED_WORDS =
+  /(?<![가-힣])(?:(?:관리자|사람)[이가]?[ \t]*)?(?:아직[ \t]*)?(?:\([ \t]*확인[ \t]*전[ \t]*\)|「[ \t]*확인[ \t]*전[ \t]*」|확인[ \t]*전(?:인)?)([ \t]*)(?=자료|기관[ \t]*(?:안내|자료)|안내(?:[)예이]|$))/g;
+/** 뒤의 것일수록 짧다. 마지막 말은 「확인 전」보다 길지 않아 꽉 찬 칸에도 들어간다. */
+const UNCHECKED_FAMILY = ["관리자가 확인하지 않은", "확인하지 않은", "미확인"];
 
-/** 길이 상한을 넘으면 서버가 답을 거절하므로, 들어가는 말을 고르고 없으면 그대로 둔다. */
-function familyWords(text: string, max: number): string {
-  let out = text;
-  for (const { re, words } of INSIDE_MARKS) {
-    const next = words.map((w) => out.replace(re, w)).find((s) => s.length <= max);
-    out = next ?? out;
+/** 길이 상한을 넘으면 서버가 답을 거절하므로, 들어가는 말을 고른다. */
+export function familyWords(text: string, max: number): string {
+  for (const w of UNCHECKED_FAMILY) {
+    const next = text.replace(UNCHECKED_WORDS, (_, gap: string) => w + (gap || " "));
+    if (next.length <= max) return next;
   }
-  return out;
+  return text.replace(UNCHECKED_WORDS, (_, gap: string) => `미확인${gap}`);
 }
 
-/** 첫 답의 글 칸. 근거(point·ref)·basis 와 그날 글을 옮긴 fromRecords 는 두고 바꾼다. */
+/** 첫 답의 글 칸. 근거의 point·ref, basis 와 그날 글을 옮긴 fromRecords 는 두고 바꾼다. 근거 등급 칸에 등급 대신 확인 여부를 쓴 것은 지운다. */
 function familyAnswer<T extends Answer>(a: T): T {
   const f = familyWords;
   const L = ASK_LIMITS;
   return {
     ...a,
     summary: f(a.summary, L.summary),
+    evidence: a.evidence.map(({ grade, ...e }) =>
+      grade === undefined || /확인\s*전/.test(grade) ? e : { ...e, grade },
+    ),
     levelReason: f(a.levelReason, L.levelReason),
     ...(a.oneLine !== undefined && { oneLine: f(a.oneLine, L.oneLine) }),
     tryNow: a.tryNow.map((t) => ({

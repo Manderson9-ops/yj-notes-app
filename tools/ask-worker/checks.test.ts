@@ -2,8 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { ASK_LIMITS, FollowupSchema, ModelAnswerSchema } from "../../shared/ask-schema.ts";
-import { RESEARCH_COPY } from "../../shared/research-consts.ts";
-import { checkAnswer, checkFollowup } from "./checks.ts";
+import { checkAnswer, checkFollowup, familyWords } from "./checks.ts";
 import { goodAnswer, goodFollowup, PACK } from "./fixtures.ts";
 import { levelTitle } from "./levels.ts";
 
@@ -529,7 +528,7 @@ describe("A-4 의 날짜로 쓴 fromRecords(T-K8 A17)", () => {
 });
 
 describe("내부 표시 「확인 전 자료」를 가족 말로", () => {
-  const { unconfirmed, confirmed } = RESEARCH_COPY;
+  const NEW = "관리자가 확인하지 않은";
 
   it("첫 답의 글 칸을 바꾸고 막거나 감점하지 않는다", () => {
     const base = goodAnswer();
@@ -538,20 +537,33 @@ describe("내부 표시 「확인 전 자료」를 가족 말로", () => {
         oneLine: "확인 전 자료예요.",
         limits: "확인전 자료라서 더 살펴봐요",
         upIf: ["확인 전  자료와 달리 체중이 줄면 소아과에 물어봐요"],
-        downIf: ["확인된 자료처럼 잘 먹어요"],
-        avoid: ["관리자가 확인된 자료만 믿지 않아요"],
-        forAsker: "엄마께: 미확인된 자료는 두고 함께 앉아 먹어요",
+        forAsker: "엄마께: 미확인 전 자료는 두고 함께 앉아 먹어요",
       }),
       PACK,
       false,
     );
-    expect(r.answer?.oneLine).toBe(`${unconfirmed}예요.`);
-    expect(r.answer?.limits).toBe(`${unconfirmed}라서 더 살펴봐요`);
-    expect(r.answer?.upIf).toEqual([`${unconfirmed}와 달리 체중이 줄면 소아과에 물어봐요`]);
-    expect(r.answer?.downIf).toEqual([`${confirmed}처럼 잘 먹어요`]);
-    expect(r.answer?.avoid).toEqual([`${confirmed}만 믿지 않아요`]);
-    expect(r.answer?.forAsker).toBe("엄마께: 미확인된 자료는 두고 함께 앉아 먹어요");
+    expect(r.answer?.oneLine).toBe(`${NEW} 자료예요.`);
+    expect(r.answer?.limits).toBe(`${NEW} 자료라서 더 살펴봐요`);
+    expect(r.answer?.upIf).toEqual([`${NEW} 자료와 달리 체중이 줄면 소아과에 물어봐요`]);
+    expect(r.answer?.forAsker).toBe("엄마께: 미확인 전 자료는 두고 함께 앉아 먹어요");
     expect(r.items).toEqual(checkAnswer(base, PACK, false).items);
+  });
+
+  it.each([
+    ["(확인 전) 자료예요", `${NEW} 자료예요`],
+    ["「확인 전」 자료예요", `${NEW} 자료예요`],
+    ["확인 전인 자료예요", `${NEW} 자료예요`],
+    ["확인 전 기관 안내예요", `${NEW} 기관 안내예요`],
+    ["많다고 해요(확인 전 안내).", `많다고 해요(${NEW} 안내).`],
+    ["사람 확인 전 자료예요", `${NEW} 자료예요`],
+    ["관리자가 아직 확인 전 자료예요", `${NEW} 자료예요`],
+    ["확인전자료예요", `${NEW} 자료예요`],
+    ["아직 확인 전\n\n자료를 보면", "아직 확인 전\n\n자료를 보면"],
+    ["소아과 진료 확인 전에는 기다려요", "소아과 진료 확인 전에는 기다려요"],
+    ["얼마나 자주 깨는지 알려 주는 확인된 자료는 없어요", null],
+    ["연구로 확인된 자료예요", null],
+  ])("%s", (from, to) => {
+    expect(familyWords(from, 600)).toBe(to ?? from);
   });
 
   it("짧은 답의 reply·say·limits 도 바꾼다", () => {
@@ -564,11 +576,19 @@ describe("내부 표시 「확인 전 자료」를 가족 말로", () => {
       PACK,
     );
     expect(r.reply?.reply).toBe(
-      `${unconfirmed}지만 간식은 밥 시간과 떨어뜨려요.\n\n첫째, ${confirmed}예요.`,
+      `${NEW} 자료지만 간식은 밥 시간과 떨어뜨려요.\n\n첫째, 확인된 자료예요.`,
     );
-    expect(r.reply?.say).toBe(`${unconfirmed}래`);
-    expect(r.reply?.limits).toBe(`${unconfirmed}예요`);
+    expect(r.reply?.say).toBe(`${NEW} 자료래`);
+    expect(r.reply?.limits).toBe(`${NEW} 자료예요`);
     expect(r.issues).toEqual([]);
+  });
+
+  it("근거 등급 칸에 확인 여부를 쓰면 그 칸만 지운다", () => {
+    const e = { ref: "SYN-IV-01", point: "일과가 도움이 돼요" };
+    const grades = (grade: string) =>
+      checkAnswer(goodAnswer({ evidence: [{ ...e, grade }] }), PACK, false).answer?.evidence;
+    expect(grades("확인 전")).toEqual([e]);
+    expect(grades("높음")).toEqual([{ ...e, grade: "높음" }]);
   });
 
   it("evidence point 표시와 그날 글(fromRecords)은 그대로다", () => {
@@ -598,7 +618,7 @@ describe("내부 표시 「확인 전 자료」를 가족 말로", () => {
         oneLine: full(ASK_LIMITS.oneLine),
         summary: full(ASK_LIMITS.summary),
         limits: full(ASK_LIMITS.limits - 3),
-        forAsker: "확인된 자료".padEnd(160, "가"),
+        forAsker: "확인전자료".padEnd(160, "가"),
       }),
       PACK,
       false,
@@ -606,7 +626,7 @@ describe("내부 표시 「확인 전 자료」를 가족 말로", () => {
     expect(answer?.oneLine).toBe("미확인 자료".padEnd(ASK_LIMITS.oneLine - 1, "가"));
     expect(answer?.summary.startsWith("미확인 자료")).toBe(true);
     expect(answer?.limits?.startsWith("확인하지 않은 자료")).toBe(true);
-    expect(answer?.forAsker.startsWith("확인한 자료")).toBe(true);
+    expect(answer?.forAsker).toBe("미확인자료".padEnd(160, "가"));
     expect(ModelAnswerSchema.safeParse(answer).error).toBeUndefined();
     const reply = checkFollowup(
       goodFollowup({ reply: full(600), say: full(ASK_LIMITS.tryNowSay) }),
@@ -624,6 +644,10 @@ describe("내부 표시 「확인 전 자료」를 가족 말로", () => {
     for (const name of ["system", "followup"]) {
       const text = readFileSync(new URL(`./prompts/${name}.md`, import.meta.url), "utf8");
       expect(text, name).toContain("확인 여부 표시는 코드가 앞에 붙여요");
+    }
+    for (const name of ["review", "review-followup"]) {
+      const text = readFileSync(new URL(`./prompts/${name}.md`, import.meta.url), "utf8");
+      expect(text, name).toContain("고칠 말을 권할 때도 「확인 전」이라고 쓰지 않고");
     }
   });
 });

@@ -526,6 +526,18 @@ describe("검토 지적", () => {
     expect(calls[1]?.prompt).not.toContain("tryNow.1 (");
   });
 
+  it("초안에 든 내부 표시 「확인 전 자료」는 검토 전에 가족 말이 된다(T-U4)", async () => {
+    const written = {
+      ...action(PLAIN),
+      summary: { text: "확인 전 자료를 보고 고쳤어요", uses: ["tryNow.1"] },
+    };
+    const { calls, deps } = fake(written, review(["tryNow.1", "summary"]));
+    const out = await reviseAnswer(input(), deps, new AbortController().signal);
+    if (out.result !== "revised") throw new Error(out.result);
+    expect(out.answer.summary).toBe("관리자가 확인하지 않은 자료를 보고 고쳤어요");
+    expect(calls[1]?.prompt).toContain("관리자가 확인하지 않은 자료를 보고 고쳤어요");
+  });
+
   it("검토 답에 같은 번호가 두 번 오면 실패다", async () => {
     const twice = review(["tryNow.1"]);
     twice.units.unshift({ id: "tryNow.1", support: "no", conflict: "none", harm: "none" });
