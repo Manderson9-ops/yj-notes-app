@@ -35,20 +35,22 @@ export function evidenceLabel(ref: string): string {
 }
 
 // 집 PC 워커가 point 앞에 붙여 저장한 자료 표시(tools/ask-worker/checks.ts). 겹쳐 붙은 것도 있다.
-const MARKS = /^\s*(?:(?:확인 전|확인된) 자료:\s*)+/;
+const MARKS = /^\s*(?:(?:확인 전|확인된) 자료\s*[:：]\s*)+/;
 
 /**
  * 화면·공유 글에 보일 근거 문장. 저장값은 그대로 둔다.
- * tagged(같은 줄에 상태 꼬리표가 보임)면 앞머리를 떼고, 아니면 지금 말로 바꾼다(맨 앞 표시가 가장 나중에 붙은 것).
+ * tagged(같은 줄에 상태 꼬리표가 보임)면 앞머리를 떼고, 아니면 답할 때의 상태를 밝힌 말로 바꾼다(맨 앞 표시가 가장 나중에 붙은 것).
  */
 export function pointText(point: string, tagged = false): string {
   const mark = MARKS.exec(point)?.[0];
   if (mark === undefined) return point;
   const rest = point.slice(mark.length);
   if (tagged) return rest;
-  const state = mark.trimStart().startsWith("확인된") ? "confirmed" : "unconfirmed";
-  return `${RESEARCH_COPY[state]}: ${rest}`;
+  return `${RESEARCH_COPY[unreadPoint(point) ? "unconfirmedThen" : "confirmed"]}: ${rest}`;
 }
+
+/** 저장된 근거 문장이 확인 전 자료의 것인가. */
+export const unreadPoint = (point: string) => /^\s*확인 전 자료\s*[:：]/.test(point);
 
 /** 후속 답 본문을 빈 줄 기준 문단으로 나눈다. 빈 줄이 없는 옛 답은 한 문단. */
 export function replyParagraphs(reply: string): string[] {

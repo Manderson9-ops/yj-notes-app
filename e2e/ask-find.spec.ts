@@ -48,7 +48,7 @@ test("고친 답은 바뀐 줄과 함께 제자리에 한 번만 놓이고 이�
   await expect(second).toContainText("할 일이 바뀌었어요");
   await expect(second.getByTestId("ask-revised")).toContainText("반만 먹어도 그날은 그대로 두어요");
   await expect(second.getByTestId("ask-source")).toContainText(
-    "관리자가 아직 읽지 않은 자료 · 합성 기관",
+    "관리자가 아직 확인하지 않은 자료 · 합성 기관",
   );
   await expect(second.getByRole("link", { name: "열기" })).toHaveAttribute(
     "href",

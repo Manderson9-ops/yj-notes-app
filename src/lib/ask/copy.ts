@@ -135,7 +135,7 @@ export const COPY = {
   resReview: "바로 검토하기",
   resOpen: "열기",
   srcOfficial: "공식 기관이 올린 글이에요.",
-  srcUnread1: "관리자가 아직 읽지 않았을 뿐,",
+  srcUnread1: "관리자가 읽고 확인한 표시가 없을 뿐,",
   srcUnread2: "틀렸다는 뜻은 아니에요.",
   revNone: "아직 검토할 자료가 없어요.",
   revUsed: "이미 답에 쓰였어요.",

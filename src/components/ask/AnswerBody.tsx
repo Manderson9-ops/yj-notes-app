@@ -5,7 +5,7 @@ import { GENERAL_BASIS, type Answer, type AnswerSource } from "../../../shared/a
 import { NHS_LICENSE } from "../../../shared/research-hosts";
 import { RESEARCH_COPY } from "../../../shared/research-consts";
 import type { Revision } from "../../../shared/research-view";
-import { evidenceLabel, pointText } from "../../lib/ask/evidence";
+import { evidenceLabel, pointText, unreadPoint } from "../../lib/ask/evidence";
 import { CallLine } from "./CrisisCard";
 import { LevelBadge } from "./LevelBadge";
 import { UnreadNote } from "./UnreadNote";
@@ -30,7 +30,7 @@ const STATUS_WORD = {
 /** 서버가 만든 고친 답 꼬리표(「상태 · 기관」·「관리자가 뺀 자료」)의 앞머리. */
 const STATE_TAGS = [RESEARCH_COPY.unconfirmed, RESEARCH_COPY.confirmed, RESEARCH_COPY.removed];
 
-/** 「지금 해 볼 것」에 아직 안 읽은 자료 꼬리표가 보이는가(TryNowList 가 그리는 꼬리표와 같은 규칙). */
+/** 「지금 해 볼 것」에 아직 확인하지 않은 자료 꼬리표가 보이는가(TryNowList 가 그리는 꼬리표와 같은 규칙). */
 function unreadInTryNow(answer: Answer, sources: CardSources): boolean {
   return answer.tryNow.some((t) => {
     const revised = sources.find((s) => s.ref === t.basis);
@@ -42,16 +42,16 @@ function unreadInTryNow(answer: Answer, sources: CardSources): boolean {
   });
 }
 
-/** 「근거와 한계」 목록에 아직 안 읽은 자료 꼬리표가 보이는가. */
+/** 「근거와 한계」 목록에 아직 확인하지 않은 자료 표시가 보이는가. */
 function unreadInEvidence(answer: Answer, sources: CardSources): boolean {
   const own = answer.sources ?? [];
   return (
     own.some((s) => s.status === "unconfirmed" && s.org !== RESEARCH_COPY.removed) ||
-    answer.evidence.some(
-      (e) =>
-        !own.some((s) => s.ref === e.ref) &&
-        sources.find((s) => s.ref === e.ref)?.tag.startsWith(RESEARCH_COPY.unconfirmed),
-    )
+    answer.evidence.some((e) => {
+      if (own.some((s) => s.ref === e.ref)) return false;
+      const tag = sources.find((s) => s.ref === e.ref)?.tag;
+      return tag ? tag.startsWith(RESEARCH_COPY.unconfirmed) : unreadPoint(e.point);
+    })
   );
 }
 
