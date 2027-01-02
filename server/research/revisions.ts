@@ -1,6 +1,7 @@
 // GET /api/ask/:id 의 `revisions`(찾은 자료로 고친 답, T-K5 · docs/05).
 import { parseCard } from "../ask/turns";
 import { discardedAmong } from "./discarded";
+import { urlState } from "./hide-sources";
 import { REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { showUnconfirmed } from "./settings";
@@ -75,33 +76,37 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
     .bind(questionId)
     .all<Row>();
   if (results.length === 0) return [];
-  const confirmed = new Set(
-    (
-      await db
-        .prepare("SELECT DISTINCT url FROM evidence_found WHERE status = 'confirmed'")
-        .all<{ url: string }>()
-    ).results.map((r) => r.url),
+  const urls = results.flatMap((r) =>
+    list(r.sources)
+      .filter(stored)
+      .map((s) => s.url),
   );
+  const { results: found } = await db
+    .prepare(
+      `SELECT url, status, quotes, fetched_at FROM evidence_found
+       WHERE status != 'discarded' AND url IN (SELECT value FROM json_each(?1)) ORDER BY id`,
+    )
+    .bind(JSON.stringify(urls))
+    .all<{ url: string; status: string; quotes: string; fetched_at: string }>();
+  const state = (url: string) =>
+    urlState(
+      url,
+      found.filter((r) => r.url === url),
+    );
   // 올라간 뒤 관리자가 버린 자료: 꼬리표를 바꾸고 링크·발췌를 숨긴다(이어받은 판도 같다)
-  const removed = await discardedAmong(
-    db,
-    results.flatMap((r) =>
-      list(r.sources)
-        .filter(stored)
-        .map((s) => s.url),
-    ),
-  );
+  const removed = await discardedAmong(db, urls);
   // 「확인 전 자료 숨기기」를 켜면 확인 전 출처는 꼬리표만 남긴다(hide-sources.ts 와 같은 규칙)
   const hide = !(await showUnconfirmed(db));
   const shown = (s: Stored) => {
     if (removed.has(s.url)) return { ref: s.ref, tag: REVISE_COPY.removed, url: null, quote: null };
-    if (hide && !confirmed.has(s.url)) return { ref: s.ref, tag: tag(s), url: null, quote: null };
-    return { ref: s.ref, tag: tag(s), url: s.url, quote: s.quote };
+    const { allConfirmed, noExcerpt } = state(s.url);
+    if (hide && !allConfirmed) return { ref: s.ref, tag: tag(s), url: null, quote: null };
+    return { ref: s.ref, tag: tag(s), url: s.url, quote: noExcerpt ? null : s.quote };
   };
   const tag = (s: Stored) => {
     const host = hostOf(s.url);
     const org = host === "nhs.uk" || host.endsWith(".nhs.uk") ? NHS_LICENSE : s.org;
-    return `${confirmed.has(s.url) ? REVISE_COPY.confirmed : REVISE_COPY.unconfirmed} · ${org}`;
+    return `${state(s.url).allConfirmed ? REVISE_COPY.confirmed : REVISE_COPY.unconfirmed} · ${org}`;
   };
   // 앞 판에서 넣은 웹 할 일은 뒤 판에 그대로 남는다: 그 판의 답이 아직 쓰는 출처를 이어받는다
   const answers = await db

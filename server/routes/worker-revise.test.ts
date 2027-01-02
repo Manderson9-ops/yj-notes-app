@@ -932,15 +932,62 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
     expect((await allShown(c.id))[0]).toEqual(c.link);
   });
 
+  const twoRows = (url: string) => {
+    seedFound(url, { quotes: ["읽지 않은 합성 인용"] });
+    seedFound(url, { quotes: ["읽은 합성 인용"], gap: GAP_KINDS[2], status: "confirmed" });
+  };
+
   it.each(["https://www.who.int/synthetic/mix", "https://www.nhs.uk/synthetic/mix"])(
-    "한 주소에 읽은 행과 읽지 않은 행이 있으면 읽은 행의 인용만 「읽고 확인한 자료」로 나간다: %s",
+    "한 주소에 읽지 않은 행이 남아 있으면 확인 표시가 없던 자료는 확인 전이고 숨기기에도 걸린다: %s",
     async (url) => {
-      seedFound(url, { quotes: ["읽지 않은 합성 인용"] });
-      seedFound(url, { quotes: ["읽은 합성 인용"], gap: GAP_KINDS[2], status: "confirmed" });
+      twoRows(url);
       const { id, shown } = await linkShown(url, "읽지 않은 합성 인용");
-      expect(shown).toMatchObject({ status: "confirmed", quote: "읽은 합성 인용" });
+      expect(shown).toMatchObject({ status: "unconfirmed", quote: "읽지 않은 합성 인용" });
+      const revision = async () => (await detail(id)).revisions[0]?.sources[0];
+      expect((await revision())?.tag).toContain("확인하지 않은");
       hideUnconfirmed();
-      expect(JSON.stringify(await allShown(id))).not.toContain("읽지 않은 합성 인용");
+      expect((await allShown(id))[0]).not.toHaveProperty("url");
+      expect(await revision()).toMatchObject({ url: null, quote: null });
+    },
+  );
+
+  it("확인 표시로 저장한 자료는 확인한 행이 하나라도 있으면 그 행의 인용으로 확인이다", async () => {
+    const url = "https://www.nhs.uk/synthetic/mix-stored";
+    twoRows(url);
+    const link = { ...source("unconfirmed"), status: "confirmed" as const, url };
+    const id = await upload([link]);
+    expect((await allShown(id))[0]).toMatchObject({
+      status: "confirmed",
+      quote: "읽은 합성 인용",
+    });
+  });
+
+  it.each([
+    ["「다」 호스트가 된 주소", "https://www.healthychildren.org/synthetic/regrade", []],
+    ["나중 행에 인용이 없는 주소", "https://www.who.int/synthetic/regrade", [[QUOTE], []]],
+  ])("저장해 둔 옛 발췌는 %s 에서 링크만 남는다", async (_name, url, quotes) => {
+    quotes.forEach((q, i) => seedFound(url, { quotes: q, gap: String(GAP_KINDS[i + 1]) }));
+    const link = { ...source("unconfirmed"), url };
+    const id = await upload([{ ...link, mode: "excerpt", quote: QUOTE, quoteLang: "ko" }]);
+    expect((await allShown(id))[0]).toEqual(link);
+  });
+
+  it("고친 답 목록의 옛 발췌도 나중 행에 인용이 없으면 뺀다", async () => {
+    const url = "https://www.who.int/synthetic/regrade-list";
+    seedFound(url);
+    const { id } = await linkShown(url, QUOTE);
+    expect((await detail(id)).revisions[0]?.sources[0]?.quote).toBe(QUOTE);
+    seedFound(url, { quotes: [], gap: GAP_KINDS[2] });
+    expect((await detail(id)).revisions[0]?.sources[0]).toMatchObject({ url, quote: null });
+  });
+
+  it.each(["감정 상태를 살피는 합성 문장", "아이의 안정 상태를 보는 합성 문장"])(
+    "낱말 사이를 붙여야만 판정 낱말이 되는 인용은 되살린다: %s",
+    async (quote) => {
+      const url = "https://www.nhs.uk/synthetic/spaced";
+      seedFound(url, { quotes: [quote] });
+      const { shown } = await linkShown(url);
+      expect(shown).toMatchObject({ mode: "full", quote });
     },
   );
 

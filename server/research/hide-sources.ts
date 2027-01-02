@@ -3,13 +3,14 @@
 // 발췌를 뺀 링크 모양만 남긴다(항목째 빼면 화면이 근거 줄의 요약을 보인다).
 // 링크만 저장된 자료는 조사 기록(evidence_found)에 글이 있으면 인용을 되살린다. 글을 저장하지 않는 「다」는 링크 그대로다.
 // 되살린 인용은 붙는 꼬리표와 맞아야 한다: 확인한 자료는 관리자가 읽은 행의 것, 아니면 그 답을 고칠 때 쓴 것이다.
+// 저장한 답에 확인 표시가 없던 자료는 그 주소의 버리지 않은 행을 모두 확인해야 「확인」이다.
 // 정식 DB(sealed) 항목은 건드리지 않는다(같은 주소를 버려도 근거는 남는다).
 import { discardedAmong } from "./discarded";
 import { REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { showUnconfirmed } from "./settings";
 import type { Answer, AnswerSource } from "../../shared/ask-schema";
-import { hasJudgmentWord } from "../../shared/research-clean";
+import { hasJudgmentWordShown } from "../../shared/research-clean";
 import { hostClass, linkOnly } from "../../shared/research-hosts";
 import { clipQuote, licenseOf, quoteLangOf } from "../../shared/source-quote";
 
@@ -34,6 +35,23 @@ function quotesOf(json: string): string[] {
   }
 }
 
+/** 한 주소의 버리지 않은 행(id 순)으로 본 지금 상태. `noExcerpt` 면 저장해 둔 발췌도 보이지 않는다. */
+export function urlState(
+  url: string,
+  rows: readonly Pick<FoundRow, "status" | "quotes" | "fetched_at">[] = [],
+) {
+  const confirmed = rows.filter((r) => r.status === "confirmed").length;
+  const latest = rows.reduce<(typeof rows)[number] | undefined>(
+    (a, r) => (a && a.fetched_at > r.fetched_at ? a : r),
+    undefined,
+  );
+  return {
+    anyConfirmed: confirmed > 0,
+    allConfirmed: confirmed > 0 && confirmed === rows.length,
+    noExcerpt: linkOnly(url) || (latest !== undefined && quotesOf(latest.quotes).length === 0),
+  };
+}
+
 /** 링크만인 출처에 인용을 붙인다. 확실하지 않으면 받은 그대로(링크) 돌려준다. */
 function withContent(
   s: AnswerSource,
@@ -52,7 +70,7 @@ function withContent(
   const full = cls === "가" || rows.every((r) => r.summary !== null);
   const own = rows.filter((r) => r.status === s.status).flatMap((r) => quotesOf(r.quotes));
   const usable = full || s.status === "confirmed" ? own : revised ? [revised] : [];
-  const quote = clipQuote(usable.find((q) => !hasJudgmentWord(q)) ?? "");
+  const quote = clipQuote(usable.find((q) => !hasJudgmentWordShown(q)) ?? "");
   if (quote === "") return s;
   const license = full ? licenseOf(host) : undefined;
   return {
@@ -107,10 +125,11 @@ export async function hideDiscardedSources(
   const revised = await revisedQuotes(db, questionId);
   const rows = new Map<string, FoundRow[]>();
   for (const r of results) rows.set(r.url, [...(rows.get(r.url) ?? []), r]);
-  const confirmed = new Set(results.filter((r) => r.status === "confirmed").map((r) => r.url));
   const recheck = (s: AnswerSource): AnswerSource => {
     if (!s.url) return s;
-    if (confirmed.has(s.url)) return { ...s, status: "confirmed" };
+    const state = urlState(s.url, rows.get(s.url));
+    if (s.status === "confirmed" ? state.anyConfirmed : state.allConfirmed)
+      return { ...s, status: "confirmed" };
     if (s.status === "unconfirmed") return s;
     // 확인이 거둬진 자료는 확인 전 규칙(링크만)으로
     return { ref: s.ref, mode: "link", status: "unconfirmed", org: s.org, url: s.url };
@@ -120,9 +139,13 @@ export async function hideDiscardedSources(
     if (s.url && removed.has(s.url))
       return { ref: s.ref, mode: "link", status: s.status, org: REVISE_COPY.removed };
     const next = recheck(s);
-    return hide && next.status === "unconfirmed"
-      ? { ref: next.ref, mode: "link", status: next.status, org: next.org }
-      : withContent(next, rows.get(next.url ?? ""), revised.get(next.url ?? ""));
+    if (hide && next.status === "unconfirmed")
+      return { ref: next.ref, mode: "link", status: next.status, org: next.org };
+    // 등급이 「다」로 바뀐 자료: 답에 저장해 둔 옛 발췌를 빼고 링크만 남긴다
+    const excerpted = next.mode === "full" || next.mode === "excerpt";
+    if (excerpted && next.url && urlState(next.url, rows.get(next.url)).noExcerpt)
+      return { ref: next.ref, mode: "link", status: next.status, org: next.org, url: next.url };
+    return withContent(next, rows.get(next.url ?? ""), revised.get(next.url ?? ""));
   };
   return (answer) => (answer.sources ? { ...answer, sources: answer.sources.map(now) } : answer);
 }
