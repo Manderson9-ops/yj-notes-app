@@ -3,7 +3,7 @@
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { ASK_LIMITS, type Answer } from "../../shared/ask-schema.ts";
 import type { HoldCode, ReviseSource } from "../../shared/research-schema.ts";
-import { checkRevised, collectStrings, familyWords, ILLNESS } from "./checks.ts";
+import { checkRevised, collectStrings, familyWords, ILLNESS, saysUnchecked } from "./checks.ts";
 import type { ClaudeRunner } from "./claude.ts";
 import { sameMethod } from "./family.ts";
 import type { KnowledgeRow } from "./find-plan.ts";
@@ -118,8 +118,9 @@ const rowLine = (r: KnowledgeRow): string =>
     .filter(Boolean)
     .join(" / ");
 
-const material = (s: ReviseMaterial): string[] => [
+const material = (s: ReviseMaterial, confirmed: ReadonlySet<string>): string[] => [
   `[자료 ${s.id}] 등급 ${s.grade}${s.use === "brief" ? "(근거 줄에만)" : ""}`,
+  `확인 여부: 관리자가 ${confirmed.has(s.ref) ? "확인함" : "확인하지 않음"}`,
   `기관: ${sanitize(s.org)}`,
   `제목: ${sanitize(s.title)}`,
   `대상 나이 구절: ${sanitize(s.ageText)}`,
@@ -157,7 +158,7 @@ export function writePrompt(input: ReviseInput, open: ReadonlySet<number>): stri
     ...(input.failed.length > 0 ? input.failed.map((f) => `- ${f}`) : ["(없음)"]),
     "새 자료:",
     WEB_OPEN,
-    ...input.sources.flatMap(material),
+    ...input.sources.flatMap((s) => material(s, input.confirmed)),
     WEB_CLOSE,
   ].join("\n");
 }
@@ -254,13 +255,24 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
   // 한계 줄은 자료의 대상 나이를 말해도 된다(지시문이 거기에 적게 한다)
   const ages = new Set(numbers(input.sources.map((s) => s.ageText).join(" ")));
   const seen = new Set<string>();
-  return unitsOf(draft, input.base.level).filter((u) => {
+  const all = unitsOf(draft, input.base.level);
+  // 확인한 자료에만 기댄 문장이 「확인하지 않았다」고 하면 거짓말이다. 기댄 데를 모르면 이번 자료 전부로 본다
+  const onlyConfirmed = (u: Unit): boolean => {
+    const ids =
+      u.source === null
+        ? all.flatMap((x) => (x.source !== null && u.uses.includes(x.id) ? [x.source] : []))
+        : [u.source];
+    const rests = ids.length > 0 ? ids.map((id) => byId.get(id)) : input.sources;
+    return rests.every((s) => s !== undefined && input.confirmed.has(s.ref));
+  };
+  return all.filter((u) => {
     if (seen.has(u.id)) return false;
     seen.add(u.id);
     const [name, num] = u.id.split(".");
     if (name === "tryNow" && !open.has(Number(num))) return false;
     if (medHit(u.text) || ILLNESS.test(u.text) || hasForbiddenWord(u.text)) return false;
     if (tooLong(draft, u.id)) return false;
+    if (saysUnchecked(u.text) && onlyConfirmed(u)) return false;
     // 위험 행동은 「해 볼 것」에서만 본다(「피할 것」은 그 행동의 이름을 적는 칸이다)
     if (name === "tryNow" && hazardHit(u.text)) return false;
     if (u.source === null)
@@ -299,7 +311,7 @@ export function reviewPrompt(
     "정식 DB의 같은 주제 줄:",
     ...(input.rows.length > 0 ? input.rows.map(rowLine) : ["(없음)"]),
     WEB_OPEN,
-    ...input.sources.filter((s) => used.has(s.id)).flatMap(material),
+    ...input.sources.filter((s) => used.has(s.id)).flatMap((s) => material(s, input.confirmed)),
     "[문장]",
     ...units.map(
       (u) =>

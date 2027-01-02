@@ -287,6 +287,11 @@ const UNCHECKED_WORDS =
 /** 뒤의 것일수록 짧다. 마지막 말은 「확인 전」보다 길지 않아 꽉 찬 칸에도 들어간다. */
 const UNCHECKED_FAMILY = ["관리자가 확인하지 않은", "확인하지 않은", "미확인"];
 
+/** 「관리자가 확인하지 않았다」는 말(familyWords 가 줄여 쓴 말까지). 「온도를 확인하지 않은 음식」 같은 보통 말은 아니다. */
+const SAYS_UNCHECKED =
+  /(?:관리자|사람)[이가은는]?\s*(?:아직\s*)?확인(?:하지\s*않|\s*안\s*[한된했])|(?:확인하지\s*않은|미확인)\s*(?=자료|기관\s*(?:안내|자료)|안내)/;
+export const saysUnchecked = (text: string): boolean => SAYS_UNCHECKED.test(text);
+
 /** 길이 상한을 넘으면 서버가 답을 거절하므로, 들어가는 말을 고른다. */
 export function familyWords(text: string, max: number): string {
   for (const w of UNCHECKED_FAMILY) {
