@@ -1,4 +1,4 @@
-// 화면에 그대로 보일 정해진 문구를 만든다(docs/11 §3-11). 글은 shared/research-consts.ts 의 목록에서만 가져온다.
+// 화면에 그대로 보일 정해진 문구를 만든다(docs/11 §3-11). 화면도 쓰는 글은 shared/research-consts.ts 에 있다.
 import {
   DOMAIN_LABELS,
   NEED_LABELS,
@@ -11,10 +11,20 @@ import {
   type TopicDomain,
 } from "../../shared/research-consts.ts";
 
+/** 찾기 요청의 상태 줄·한도 글(서버만 쓴다). */
+export const REQUEST_COPY = {
+  waiting: "찾아보는 중이에요. 집 PC 가 켜져 있을 때 찾아요",
+  found: "찾았어요",
+  recent: "최근에 찾아 둔 자료가 있어요",
+  none: "이번엔 찾지 못했어요",
+  paused: "오늘은 더 찾을 수 없어요",
+  limit: "오늘은 더 찾아볼 수 없어요",
+} as const;
+
 export function requestLine(status: ResearchStatus, code: ResearchCode | null): string {
-  if (status === "waiting" || status === "working") return RESEARCH_COPY.waiting;
-  if (status === "done") return code === "recent" ? RESEARCH_COPY.recent : RESEARCH_COPY.found;
-  return code === "paused" ? RESEARCH_COPY.paused : RESEARCH_COPY.none;
+  if (status === "waiting" || status === "working") return REQUEST_COPY.waiting;
+  if (status === "done") return code === "recent" ? REQUEST_COPY.recent : REQUEST_COPY.found;
+  return code === "paused" ? REQUEST_COPY.paused : REQUEST_COPY.none;
 }
 
 export function needLabel(domain: TopicDomain, gapKind: GapKind, status: NeedStatus): string {

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NHS_LICENSE } from "../../shared/research-hosts";
 import { GAP_KINDS, type FindReport } from "../../shared/research-schema";
+import { CDC_LICENSE } from "../../shared/source-quote";
 import {
   rows,
   sessionCall,
@@ -822,6 +823,336 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
         quoteLang: "ko",
       },
     ]);
-    expect(await allShown(id)).toEqual([source("unconfirmed")]);
+    // 상태는 확인 전으로 돌아가고, 조사 기록에 인용이 있어 내용은 되살린 것만 보인다
+    expect(await allShown(id)).toEqual([revived]);
+  });
+
+  const QUOTE = "합성 인용 문장이에요.";
+  const revived = {
+    ...source("unconfirmed"),
+    mode: "full",
+    quote: QUOTE,
+    quoteLang: "ko",
+    license: CDC_LICENSE,
+  };
+  const seedFound = (
+    url: string,
+    o: {
+      quotes?: string[];
+      summary?: string | null;
+      gap?: string;
+      status?: string;
+      fetched?: string;
+    } = {},
+  ) =>
+    sql(
+      `INSERT INTO evidence_found (research_id, url, title, org, domain, gap_kind, quotes, summary, status, fetched_at, created_at)
+       VALUES (0, ?1, '합성 안내문', '합성 보건 기관', 'feeding', ?2, ?3, ?4, ?5, ?6, '2030-01-01T00:00:00.000Z')`,
+      url,
+      o.gap ?? GAP_KINDS[1],
+      JSON.stringify(o.quotes ?? [QUOTE]),
+      o.summary ?? null,
+      o.status ?? "unconfirmed",
+      o.fetched ?? "2030-01-01T00:00:00.000Z",
+    );
+  /** 링크만 저장된 옛 답 한 건을 올리고 지금 보이는 출처를 돌려준다. quote 는 그 답을 고칠 때 쓴 「나」 발췌다. */
+  const linkShown = async (url: string, quote: string | null = null, mine = true) => {
+    const link = { ...source("unconfirmed"), ref: "E-SYN-L", url };
+    const id = await upload([link]);
+    sql(
+      `INSERT INTO ask_revise (find_id, question_id, status, version, change, sources, created_at, updated_at)
+       VALUES (?1, ?2, 'done', 2, 'fill', ?3, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`,
+      9000 + id,
+      id,
+      JSON.stringify([{ ref: link.ref, org: link.org, url, quote }]),
+    );
+    if (mine) {
+      // 심어 둔 행을 이 질문의 조사가 저장한 것으로 만든다
+      sql(
+        "UPDATE evidence_found SET created_at = (SELECT updated_at FROM ask_find WHERE question_id = ?1) WHERE url = ?2",
+        id,
+        url,
+      );
+      sql("DELETE FROM ask_find_link");
+      sql(
+        `INSERT INTO ask_find_link (find_id, seq, kind, url, title, org, evidence_id)
+         SELECT f.id, ROW_NUMBER() OVER (ORDER BY e.id), 'usable', e.url, e.title, e.org, e.id
+         FROM ask_find f, evidence_found e WHERE f.question_id = ?1 AND e.url = ?2`,
+        id,
+        url,
+      );
+    }
+    return { id, link, shown: (await allShown(id))[0] };
+  };
+
+  it("링크만 저장된 옛 답은 「가」 호스트면 요약·인용·이용 조건을 되살린다", async () => {
+    const url = "https://www.nhs.uk/synthetic/old";
+    seedFound(url, { quotes: ["Synthetic old quote."] });
+    const { link, shown } = await linkShown(url);
+    expect(shown).toEqual({
+      ...link,
+      mode: "full",
+      quote: "Synthetic old quote.",
+      quoteLang: "en",
+      license: NHS_LICENSE,
+    });
+  });
+
+  it("「가」를 확신할 수 없는 호스트는 요약이 없으면 발췌, 모두 있으면 요약까지", async () => {
+    const url = "https://www.who.int/synthetic/a";
+    seedFound(url, { quotes: ["다른 질문에서 저장한 옛 인용"] });
+    const a = await linkShown(url, QUOTE);
+    // 저장된 행의 옛 인용이 아니라 이 답을 고칠 때 쓴 발췌다
+    expect(a.shown).toEqual({ ...a.link, mode: "excerpt", quote: QUOTE, quoteLang: "ko" });
+    sql("UPDATE evidence_found SET summary = '합성 요약' WHERE url = ?", url);
+    expect((await allShown(a.id))[0]).toMatchObject({ mode: "full" });
+    seedFound(url, { gap: GAP_KINDS[2] });
+    expect((await allShown(a.id))[0]).toMatchObject({ mode: "excerpt" });
+  });
+
+  it.each([
+    ["「다」 호스트", "https://www.healthychildren.org/synthetic/b", [[QUOTE]]],
+    ["인용이 빈 행", "https://www.who.int/synthetic/c", [[]]],
+    ["행 없음", "https://www.who.int/synthetic/d", []],
+    ["여러 행 가운데 하나가 빈 인용", "https://www.who.int/synthetic/e", [[QUOTE], []]],
+    ["금지어가 든 인용뿐", "https://www.who.int/synthetic/f", [["발달 지연 합성 문장"]]],
+  ])("%s 이면 링크 그대로다", async (_name, url, quotes) => {
+    quotes.forEach((q, i) => seedFound(url, { quotes: q, gap: String(GAP_KINDS[i + 1]) }));
+    const { link, shown } = await linkShown(url, quotes[0]?.[0] ?? null);
+    expect(shown).toEqual(link);
+  });
+
+  it("등급을 모르는 옛 행, 고칠 때 「다」였던 글, 정식 자료와 달라 보류한 행은 링크 그대로다", async () => {
+    const old = "https://www.who.int/synthetic/old-row";
+    seedFound(old, { summary: "합성 요약", fetched: "2026-12-20T00:00:00.000Z" });
+    const a = await linkShown(old, QUOTE);
+    expect(a.shown).toEqual(a.link);
+    const regraded = "https://www.who.int/synthetic/regraded";
+    seedFound(regraded);
+    const b = await linkShown(regraded);
+    expect(b.shown).toEqual(b.link);
+    const heldUrl = "https://www.nhs.uk/synthetic/held";
+    seedFound(heldUrl);
+    const c = await linkShown(heldUrl);
+    expect(c.shown).toMatchObject({ mode: "full" });
+    const hold = (code: string) =>
+      sql(
+        `INSERT OR REPLACE INTO evidence_hold (evidence_id, code, created_at)
+         SELECT id, ?1, '2030-01-01T00:00:00.000Z' FROM evidence_found WHERE url = ?2`,
+        code,
+        heldUrl,
+      );
+    hold("earlier_consult");
+    expect((await allShown(c.id))[0]).toMatchObject({ mode: "full" });
+    hold("conflict");
+    expect((await allShown(c.id))[0]).toEqual(c.link);
+  });
+
+  const twoRows = (url: string) => {
+    seedFound(url, { quotes: ["읽지 않은 합성 인용"] });
+    seedFound(url, { quotes: ["읽은 합성 인용"], gap: GAP_KINDS[2], status: "confirmed" });
+  };
+
+  it.each(["https://www.who.int/synthetic/mix", "https://www.nhs.uk/synthetic/mix"])(
+    "한 주소에 읽지 않은 행이 남아 있으면 확인 표시가 없던 자료는 확인 전이고 숨기기에도 걸린다: %s",
+    async (url) => {
+      twoRows(url);
+      const { id, shown } = await linkShown(url, "읽지 않은 합성 인용");
+      expect(shown).toMatchObject({ status: "unconfirmed", quote: "읽지 않은 합성 인용" });
+      const revision = async () => (await detail(id)).revisions[0]?.sources[0];
+      expect((await revision())?.tag).toContain("확인하지 않은");
+      hideUnconfirmed();
+      expect((await allShown(id))[0]).not.toHaveProperty("url");
+      expect(await revision()).toMatchObject({ url: null, quote: null });
+    },
+  );
+
+  it.each(["https://www.who.int/synthetic/both", "https://www.nhs.uk/synthetic/both"])(
+    "확인 표시로 저장한 자료는 새로 찾은 내용의 꼬리표도 근거와 같은 확인이다: %s",
+    async (url) => {
+      twoRows(url);
+      const link = { ...source("unconfirmed"), status: "confirmed" as const, url };
+      const id = await upload([link]);
+      sql(
+        `INSERT INTO ask_answer_history (question_id, version, level, answer_json, created_at)
+         SELECT question_id, 1, level, answer_json, created_at FROM ask_answer`,
+      );
+      sql(
+        `INSERT INTO ask_revise (find_id, question_id, status, version, change, sources, created_at, updated_at)
+         VALUES (?1, ?2, 'done', 2, 'fill', ?3, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`,
+        9000 + id,
+        id,
+        JSON.stringify([{ ref: link.ref, org: link.org, url, quote: "읽지 않은 합성 인용" }]),
+      );
+      hideUnconfirmed();
+      expect((await allShown(id))[0]).toMatchObject({ status: "confirmed", url });
+      const revision = (await detail(id)).revisions[0]?.sources[0];
+      expect(revision?.tag).toContain("읽고 확인한");
+      expect(revision?.url).toBe(url);
+      // 고칠 때 쓴 발췌는 읽지 않은 행의 것일 수 있다
+      expect(revision?.quote).toBeNull();
+    },
+  );
+
+  it.each([
+    ["unconfirmed", "https://www.nhs.uk/synthetic/two-unread"],
+    ["confirmed", "https://www.nhs.uk/synthetic/two-read"],
+  ])(
+    "같은 상태(%s)의 행이 여럿이면 어느 인용인지 알 수 없어 링크 그대로다",
+    async (status, url) => {
+      seedFound(url, { quotes: ["다른 질문의 합성 인용"], status });
+      seedFound(url, { quotes: ["이번 질문의 합성 인용"], gap: GAP_KINDS[2], status });
+      const { shown } = await linkShown(url);
+      expect(shown).not.toHaveProperty("quote");
+      expect(shown).toMatchObject({ mode: "link", status, url });
+    },
+  );
+
+  it("확인하지 않은 「가」 인용은 이 질문의 조사가 저장한 것만 보이고, 확인한 행은 다른 질문에도 보인다", async () => {
+    const url = "https://www.nhs.uk/synthetic/first-find";
+    const found = (quote: string) => ({
+      sources: [
+        {
+          kind: "usable" as const,
+          url,
+          title: "합성 안내문",
+          org: "합성 보건 기관",
+          gapKind: GAP_KINDS[1],
+          quotes: [quote],
+          summary: null,
+          fetchedAt: "2030-01-01T00:00:00.000Z",
+          useClass: "가" as const,
+        },
+      ],
+    });
+    const link = { ...source("unconfirmed"), url };
+    const asked = async (quote: string) => {
+      const id = await ask();
+      expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+      const body = workerAnswerBody(5, { sources: [link] });
+      await workerCall(h, "POST", `/api/worker/ask/${String(id)}/answer`, body);
+      await report(id, found(quote));
+      return id;
+    };
+    const first = await asked("첫 질문의 합성 인용");
+    const second = await asked("둘째 질문의 합성 인용");
+    expect((await allShown(first))[0]).toMatchObject({ quote: "첫 질문의 합성 인용" });
+    expect((await allShown(second))[0]).toEqual(link);
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", url);
+    expect((await allShown(second))[0]).toMatchObject({ quote: "첫 질문의 합성 인용" });
+  });
+
+  it("다른 질문이 먼저 저장한 「가」 인용은 이 답을 고칠 때 쓴 발췌가 있을 때만 그 발췌를 보인다", async () => {
+    const url = "https://www.nhs.uk/synthetic/other-first";
+    seedFound(url, { quotes: ["다른 질문의 합성 인용"] });
+    const { shown } = await linkShown(url, QUOTE, false);
+    expect(shown).toMatchObject({ mode: "full", quote: QUOTE });
+  });
+
+  it("한 행에 인용이 여럿이면 첫 인용을 쓴다", async () => {
+    const url = "https://www.nhs.uk/synthetic/one-row";
+    seedFound(url, { quotes: [QUOTE, "둘째 합성 인용"] });
+    const { shown } = await linkShown(url);
+    expect(shown).toMatchObject({ mode: "full", quote: QUOTE });
+  });
+
+  it.each(["https://www.who.int/synthetic/rejected", "https://www.nhs.uk/synthetic/rejected"])(
+    "확인 표시가 없던 자료는 같은 주소의 한 행을 버리고 다른 행을 확인해도 확인이 되지 않고 내용을 되살리지 않는다: %s",
+    async (url) => {
+      twoRows(url);
+      const { id, link } = await linkShown(url, "읽지 않은 합성 인용");
+      sql(
+        "UPDATE evidence_found SET status = 'discarded' WHERE url = ?1 AND status != 'confirmed'",
+        url,
+      );
+      expect((await allShown(id))[0]).toEqual(link);
+      expect((await detail(id)).revisions[0]?.sources[0]?.tag).toContain("확인하지 않은");
+    },
+  );
+
+  it("확인 표시로 저장한 자료는 같은 주소의 버린 행이 있어도 확인한 행의 인용을 보인다", async () => {
+    const url = "https://www.nhs.uk/synthetic/rejected-stored";
+    seedFound(url, { quotes: [], status: "discarded" });
+    seedFound(url, { quotes: ["읽은 합성 인용"], gap: GAP_KINDS[2], status: "confirmed" });
+    const id = await upload([{ ...source("unconfirmed"), status: "confirmed" as const, url }]);
+    expect((await allShown(id))[0]).toMatchObject({
+      status: "confirmed",
+      mode: "full",
+      quote: "읽은 합성 인용",
+    });
+  });
+
+  it("확인 표시로 저장한 자료는 확인한 행이 하나라도 있으면 그 행의 인용으로 확인이다", async () => {
+    const url = "https://www.nhs.uk/synthetic/mix-stored";
+    twoRows(url);
+    const link = { ...source("unconfirmed"), status: "confirmed" as const, url };
+    const id = await upload([link]);
+    expect((await allShown(id))[0]).toMatchObject({
+      status: "confirmed",
+      quote: "읽은 합성 인용",
+    });
+  });
+
+  it.each([
+    ["「다」 호스트가 된 주소", "https://www.healthychildren.org/synthetic/regrade", []],
+    ["나중 행에 인용이 없는 주소", "https://www.who.int/synthetic/regrade", [[QUOTE], []]],
+  ])("저장해 둔 옛 발췌는 %s 에서 링크만 남는다", async (_name, url, quotes) => {
+    quotes.forEach((q, i) => seedFound(url, { quotes: q, gap: String(GAP_KINDS[i + 1]) }));
+    const link = { ...source("unconfirmed"), url };
+    const id = await upload([{ ...link, mode: "excerpt", quote: QUOTE, quoteLang: "ko" }]);
+    expect((await allShown(id))[0]).toEqual(link);
+  });
+
+  it("고친 답 목록의 옛 발췌도 나중 행에 인용이 없으면 뺀다", async () => {
+    const url = "https://www.who.int/synthetic/regrade-list";
+    seedFound(url);
+    const { id } = await linkShown(url, QUOTE);
+    expect((await detail(id)).revisions[0]?.sources[0]?.quote).toBe(QUOTE);
+    seedFound(url, { quotes: [], gap: GAP_KINDS[2] });
+    expect((await detail(id)).revisions[0]?.sources[0]).toMatchObject({ url, quote: null });
+  });
+
+  it.each(["감정 상태를 살피는 합성 문장", "아이의 안정 상태를 보는 합성 문장"])(
+    "낱말 사이를 붙여야만 판정 낱말이 되는 인용은 되살린다: %s",
+    async (quote) => {
+      const url = "https://www.nhs.uk/synthetic/spaced";
+      seedFound(url, { quotes: [quote] });
+      const { shown } = await linkShown(url);
+      expect(shown).toMatchObject({ mode: "full", quote });
+    },
+  );
+
+  it.each(["발달 지 연 합성 문장", "Synthetic developmental delay."])(
+    "띄어 쓰거나 영어로 쓴 판정 낱말이 든 인용도 되살리지 않는다: %s",
+    async (quote) => {
+      const url = "https://www.nhs.uk/synthetic/word";
+      seedFound(url, { quotes: [quote] });
+      const { link, shown } = await linkShown(url);
+      expect(shown).toEqual(link);
+    },
+  );
+
+  it("금지어가 없는 첫 인용을 고르고, 확인한 뒤에도 내용이 남는다", async () => {
+    const url = "https://www.who.int/synthetic/g";
+    seedFound(url, { quotes: ["발달 지연 합성 문장", QUOTE] });
+    const { id } = await linkShown(url, QUOTE);
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", url);
+    expect((await allShown(id))[0]).toMatchObject({
+      status: "confirmed",
+      mode: "excerpt",
+      quote: QUOTE,
+    });
+  });
+
+  it("버린 자료와 「확인 전 자료 숨기기」는 되살릴 글이 있어도 하나도 내보내지 않는다", async () => {
+    const url = "https://www.who.int/synthetic/h";
+    seedFound(url, { quotes: ["숨길 합성 인용"] });
+    const { id } = await linkShown(url, "숨길 합성 인용");
+    hideUnconfirmed();
+    expect(JSON.stringify(await allShown(id))).not.toContain("숨길 합성 인용");
+    sql("UPDATE app_setting SET value = '1' WHERE key = 'research_show_unconfirmed'");
+    expect(JSON.stringify(await allShown(id))).toContain("숨길 합성 인용");
+    sql("UPDATE evidence_found SET status = 'discarded' WHERE url = ?", url);
+    expect(JSON.stringify(await allShown(id))).not.toContain("숨길 합성 인용");
   });
 });

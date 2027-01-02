@@ -13,7 +13,6 @@ export const COPY = {
   pickWho: "질문하는 사람을 골라 주세요.",
   none: "아직 질문이 없어요.",
   redBadge: "위급 신호",
-  noteLabel: "해 봤어요 메모",
   noteHint: "예: 안아 주니 금방 그쳤어요",
   noteGuide: "해 본 방법과 결과를 적으면 다음 답변에 반영돼요",
   voteUp: "도움이 됐어요",
@@ -46,7 +45,6 @@ export const COPY = {
   reaskLine2: "조금만 기다려 주세요.",
   reaskPending: "다시 작성을 기다리는 중이에요.",
   reaskReview: "다시 쓴 답을 검토하는 중이에요.",
-  oldAnswerN: "이전 답변",
   shareCopied: "복사했어요.",
   shareWarn: "공유한 글은 앱 밖으로 나가요.",
   shareWarn2: "앱 링크는 가족 PIN이 있어야 열려요.",
@@ -66,7 +64,6 @@ export const COPY = {
   // 대화(T-Q5)
   // 대화(T-Q5)
   chatLabel: "이어서 궁금한 것",
-  chatHint: "예: 밤에도 같은 방법을 써도 될까요?",
   chatSent: "보냈어요. 집 PC가 곧 답해요.",
   chatOffline: "집 PC가 켜지면 답변해요.",
   lockFirst: "답이 나온 뒤에 이어서 물어볼 수 있어요",
@@ -141,8 +138,6 @@ export const COPY = {
   revUsed: "이미 답에 쓰였어요.",
   revConfirmed: "근거로 넣었어요.",
   revDiscarded: "버렸어요.",
-  revSummary: "요약",
-  revQuote: "인용",
   revSettings: "모아서 보려면 설정의 찾은 자료로 가세요.",
 } as const;
 

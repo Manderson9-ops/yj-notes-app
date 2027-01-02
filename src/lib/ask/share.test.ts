@@ -355,3 +355,30 @@ describe("근거 줄의 저장된 앞머리", () => {
     expect(t).not.toContain("확인 전");
   });
 });
+
+describe("되살아난 full 자료(T-U3)", () => {
+  it("답할 때 확인 전이었다는 말과 이용 조건 글이 함께 나간다", () => {
+    const t = buildShareText({
+      ...base,
+      mode: "full",
+      answer: {
+        ...answer,
+        evidence: [{ ref: "SYN-N-01", point: "확인 전 자료: 합성 새 내용" }],
+        sources: [
+          {
+            ref: "SYN-N-01",
+            mode: "full",
+            status: "unconfirmed",
+            org: "합성 기관",
+            url: "https://www.cdc.gov/synthetic/found",
+            quote: "Synthetic found line.",
+            license: "합성 이용 조건 글",
+          },
+        ],
+      },
+    });
+    expect(t).toContain(
+      "- 답할 때 관리자가 확인하지 않은 자료: 합성 새 내용 https://www.cdc.gov/synthetic/found\n  합성 이용 조건 글",
+    );
+  });
+});
