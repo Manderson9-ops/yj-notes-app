@@ -856,7 +856,7 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
       o.fetched ?? "2030-01-01T00:00:00.000Z",
     );
   /** 링크만 저장된 옛 답 한 건을 올리고 지금 보이는 출처를 돌려준다. quote 는 그 답을 고칠 때 쓴 「나」 발췌다. */
-  const linkShown = async (url: string, quote: string | null = null) => {
+  const linkShown = async (url: string, quote: string | null = null, mine = true) => {
     const link = { ...source("unconfirmed"), ref: "E-SYN-L", url };
     const id = await upload([link]);
     sql(
@@ -866,6 +866,22 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
       id,
       JSON.stringify([{ ref: link.ref, org: link.org, url, quote }]),
     );
+    if (mine) {
+      // 심어 둔 행을 이 질문의 조사가 저장한 것으로 만든다
+      sql(
+        "UPDATE evidence_found SET created_at = (SELECT updated_at FROM ask_find WHERE question_id = ?1) WHERE url = ?2",
+        id,
+        url,
+      );
+      sql("DELETE FROM ask_find_link");
+      sql(
+        `INSERT INTO ask_find_link (find_id, seq, kind, url, title, org, evidence_id)
+         SELECT f.id, ROW_NUMBER() OVER (ORDER BY e.id), 'usable', e.url, e.title, e.org, e.id
+         FROM ask_find f, evidence_found e WHERE f.question_id = ?1 AND e.url = ?2`,
+        id,
+        url,
+      );
+    }
     return { id, link, shown: (await allShown(id))[0] };
   };
 
@@ -991,6 +1007,47 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
       expect(shown).toMatchObject({ mode: "link", status, url });
     },
   );
+
+  it("확인하지 않은 「가」 인용은 이 질문의 조사가 저장한 것만 보이고, 확인한 행은 다른 질문에도 보인다", async () => {
+    const url = "https://www.nhs.uk/synthetic/first-find";
+    const found = (quote: string) => ({
+      sources: [
+        {
+          kind: "usable" as const,
+          url,
+          title: "합성 안내문",
+          org: "합성 보건 기관",
+          gapKind: GAP_KINDS[1],
+          quotes: [quote],
+          summary: null,
+          fetchedAt: "2030-01-01T00:00:00.000Z",
+          useClass: "가" as const,
+        },
+      ],
+    });
+    const link = { ...source("unconfirmed"), url };
+    const asked = async (quote: string) => {
+      const id = await ask();
+      expect((await workerCall(h, "POST", "/api/worker/ask/claim")).status).toBe(200);
+      const body = workerAnswerBody(5, { sources: [link] });
+      await workerCall(h, "POST", `/api/worker/ask/${String(id)}/answer`, body);
+      await report(id, found(quote));
+      return id;
+    };
+    const first = await asked("첫 질문의 합성 인용");
+    const second = await asked("둘째 질문의 합성 인용");
+    expect((await allShown(first))[0]).toMatchObject({ quote: "첫 질문의 합성 인용" });
+    expect((await allShown(second))[0]).toEqual(link);
+    sql("UPDATE evidence_found SET status = 'confirmed' WHERE url = ?", url);
+    expect((await allShown(second))[0]).toMatchObject({ quote: "첫 질문의 합성 인용" });
+  });
+
+  it("다른 질문이 먼저 저장한 「가」 인용은 이 답을 고칠 때 쓴 발췌가 있을 때만 그 발췌를 보인다", async () => {
+    const url = "https://www.nhs.uk/synthetic/other-first";
+    seedFound(url, { quotes: ["다른 질문의 합성 인용"] });
+    const { shown } = await linkShown(url, QUOTE, false);
+    expect(shown).toMatchObject({ mode: "full", quote: QUOTE });
+  });
 
   it("한 행에 인용이 여럿이면 첫 인용을 쓴다", async () => {
     const url = "https://www.nhs.uk/synthetic/one-row";
