@@ -24,6 +24,8 @@ interface FoundRow {
   summary: string | null;
   fetched_at: string;
   held: number;
+  /** 이 질문의 조사가 행을 만들며 인용을 저장했는가(그 뒤 인용은 덮지 않는다). */
+  mine: number;
 }
 
 function quotesOf(json: string): string[] {
@@ -86,7 +88,9 @@ function withContent(
   // 답에는 어느 행의 자료인지가 없다: 그 상태의 행이 하나일 때만 인용이 확실하다
   const [row, ...others] = kept.filter((r) => r.status === s.status);
   const own = row && others.length === 0 ? quotesOf(row.quotes) : [];
-  const usable = full || s.status === "confirmed" ? own : revised ? [revised] : [];
+  // (주소, 빈칸 종류)마다 한 행이라 확인 전 행의 인용은 다른 질문이 먼저 저장한 것일 수 있다
+  const ownUsable = s.status === "confirmed" || (full && row?.mine === 1);
+  const usable = ownUsable ? own : revised ? [revised] : [];
   const quote = clipQuote(usable.find((q) => !hasJudgmentWordShown(q)) ?? "");
   if (quote === "") return s;
   const license = full ? licenseOf(host) : undefined;
@@ -133,11 +137,13 @@ export async function hideDiscardedSources(
   const { results } = await db
     .prepare(
       `SELECT url, status, quotes, summary, fetched_at,
-         EXISTS (SELECT 1 FROM evidence_hold h WHERE h.evidence_id = evidence_found.id AND h.code = 'conflict') AS held
+         EXISTS (SELECT 1 FROM evidence_hold h WHERE h.evidence_id = evidence_found.id AND h.code = 'conflict') AS held,
+         EXISTS (SELECT 1 FROM ask_find f JOIN ask_find_link l ON l.find_id = f.id
+           WHERE f.question_id = ?2 AND l.evidence_id = evidence_found.id AND f.updated_at = evidence_found.created_at) AS mine
        FROM evidence_found
        WHERE url IN (SELECT value FROM json_each(?1)) ORDER BY id`,
     )
-    .bind(JSON.stringify(urls))
+    .bind(JSON.stringify(urls), questionId)
     .all<FoundRow>();
   const revised = await revisedQuotes(db, questionId);
   const rows = new Map<string, FoundRow[]>();
