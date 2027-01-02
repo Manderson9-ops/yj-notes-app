@@ -27,16 +27,29 @@ export function cleanWeb(s: string, max: number): string {
 
 const EN_JUDGMENT = /disorder|delay|autis|abnormal|disabilit|deficit|impair/i;
 
+const judged = (folded: string, joined: string): boolean =>
+  hasForbiddenWord(folded) ||
+  hasForbiddenWord(joined) ||
+  EN_JUDGMENT.test(joined) ||
+  /\d\s*건/.test(folded);
+
 /** 판정 어휘가 있는가. NFKC 로 정규화하고 공백·보이지 않는 글자를 없앤 사본으로 본다(「자(보이지 않는 글자)폐」·전각 「ＡＤＨＤ」 우회를 막는다). */
 export function hasJudgmentWord(text: string): boolean {
   const folded = text.normalize("NFKC");
-  const packed = folded.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, "");
-  return (
-    hasForbiddenWord(folded) ||
-    hasForbiddenWord(packed) ||
-    EN_JUDGMENT.test(packed) ||
-    /\d\s*건/.test(folded)
-  );
+  return judged(folded, folded.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ""));
+}
+
+/**
+ * 화면에 되살리는 인용용. 낱말 사이의 빈칸은 붙이지 않는다(「감정 상태」는 판정 낱말이 아니다).
+ * 보이지 않는 글자는 없애고, 한 글자씩 띄어 쓴 것만 붙여 본다(「지 연」).
+ */
+export function hasJudgmentWordShown(text: string): boolean {
+  const folded = text.normalize("NFKC");
+  const joined = folded
+    .replace(/\p{Cf}|(?!\s)\p{Cc}/gu, "")
+    .replace(/[\p{Zl}\p{Zp}\s]+/gu, " ")
+    .replace(/(?<=(?<![\p{L}\p{N}])\p{L}) (?=\p{L}(?![\p{L}\p{N}]))/gu, "");
+  return judged(folded, joined);
 }
 
 export const TITLE_MAX = 90;

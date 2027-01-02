@@ -7,7 +7,14 @@ import type { AppEnv } from "../app";
 import { errorResponse, jsonResponse } from "../http/errors";
 import { deviceInfo, deviceTagOf } from "../research/admin";
 import { isLevelTen } from "../research/find-block";
-import { domainChoices, foundTag, needLabel, requestLine, REVISE_COPY } from "../research/labels";
+import {
+  domainChoices,
+  foundTag,
+  needLabel,
+  REQUEST_COPY,
+  requestLine,
+  REVISE_COPY,
+} from "../research/labels";
 import { checkUrl, hostOf } from "../research/sanitize";
 import { researchEnabled, showUnconfirmed } from "../research/settings";
 import { ASK_REASK_MAX } from "../../shared/ask-schema";
@@ -19,7 +26,6 @@ import {
   DOMAIN_LABELS,
   EVIDENCE_STATES,
   RESEARCH_ADMIN_LIMIT_24H,
-  RESEARCH_COPY,
   RESEARCH_DEVICE_LIMIT_24H,
   RESEARCH_FOUND_LIST_LIMIT,
   RESEARCH_TOTAL_LIMIT_24H,
@@ -41,7 +47,7 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const notFound = () => errorResponse(404, "not_found", "찾을 수 없어요.");
 const invalid = () => errorResponse(422, "validation_error", "입력을 확인해 주세요.");
 const notAdmin = () => errorResponse(403, "not_admin", "관리자 기기에서만 할 수 있어요.");
-const limitReached = () => errorResponse(429, "research_limit", RESEARCH_COPY.limit);
+const limitReached = () => errorResponse(429, "research_limit", REQUEST_COPY.limit);
 
 /** 본문이 아예 없으면 `{}`, JSON 이 아니면 undefined. */
 async function readOptionalJson(req: Request): Promise<unknown> {

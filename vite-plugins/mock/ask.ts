@@ -8,6 +8,7 @@ import {
   REVISE_COPY,
   requestLine,
 } from "../../server/research/labels.ts";
+import { CDC_LICENSE } from "../../shared/source-quote.ts";
 import type { MockContext, MockModule } from "./index.ts";
 import { researchMode } from "./research.ts";
 
@@ -397,12 +398,37 @@ function conversationSeeds(mk: Mk): Q[] {
 /**
  * 동시에 찾기(T-K4)의 다섯 상태와 「고치는 중」(T-K5) 합성 질문(번호 101~106). 저장소·목록에는 넣지 않고
  * 그 번호를 열 때만 만든다. 107 은 찾은 자료로 두 번 고친 답(1번째 답 → 2번째 → 짧은 답 아래 3번째)이다.
+ * 108 은 찾은 자료로 빈 부분을 채운 답(새로 찾은 내용 구획).
  */
 const FIND_DEMO = ["searching", "found", "none", "deferred", "failed", "revising"] as const;
 const FIND_DEMO_BASE = 101;
 const REVISED_DEMO = 107;
 const REVISED_ACTION = "반만 먹어도 그날은 그대로 두어요";
 const REVISED_FILL = "날마다 먹는 양이 다를 수 있어요";
+/** 108: 할 일은 같고 근거만 채운 고친 답. 「가」(요약까지)와 「다」(링크만) 확인 전 자료가 하나씩. */
+const FOUND_DEMO = 108;
+const FOUND_OPEN = {
+  ref: "합성 가 안내문",
+  org: "합성 기관",
+  url: "https://www.cdc.gov/synthetic-example-open",
+};
+const FOUND_LINK = {
+  ref: "합성 다 안내문",
+  org: "합성 다른 기관",
+  url: "https://www.healthychildren.org/synthetic-example-link",
+};
+
+function foundContentDemo(): Q {
+  return {
+    ...seedBlank(FOUND_DEMO, "점심을 반만 먹어요 (합성 예시)", "엄마"),
+    status: "done",
+    level: 5,
+    polls: 99,
+    listed: false,
+    history: [{ version: 1, level: 5, createdAt: "2020-01-15T06:00:00.000Z" }],
+    answerAt: "2020-01-15T09:00:00.000Z",
+  };
+}
 
 function revisedDemo(): Q {
   const q: Q = {
@@ -473,6 +499,26 @@ function sourced(answer: ReturnType<typeof answerFor>) {
 function demoAnswer(q: Q, version: number, level: number) {
   const base = answerFor(level, q.askedBy);
   const answer = SOURCED_DEMO.has(q.id) ? sourced(base) : base;
+  if (q.id === FOUND_DEMO && version >= 2)
+    return {
+      ...answer,
+      evidence: [
+        ...answer.evidence,
+        { ref: FOUND_OPEN.ref, point: `확인 전 자료: ${REVISED_FILL} (합성)` },
+        { ref: FOUND_LINK.ref, point: "확인 전 자료: 링크 자료의 요약은 보이지 않아요 (합성)" },
+      ],
+      sources: [
+        {
+          ...FOUND_OPEN,
+          mode: "full",
+          status: "unconfirmed",
+          quote: "Children may eat less on some days (synthetic).",
+          quoteLang: "en",
+          license: CDC_LICENSE,
+        },
+        { ...FOUND_LINK, mode: "link", status: "unconfirmed" },
+      ],
+    };
   if (q.id !== REVISED_DEMO || version < 2) return answer;
   return {
     ...answer,
@@ -482,6 +528,21 @@ function demoAnswer(q: Q, version: number, level: number) {
 }
 
 function revisionsFor(q: Q) {
+  if (q.id === FOUND_DEMO)
+    return [
+      {
+        version: 2,
+        afterTurnId: null,
+        lines: [REVISE_COPY.fill],
+        changed: [],
+        sources: [FOUND_OPEN, FOUND_LINK].map((s) => ({
+          ref: s.ref,
+          tag: `${REVISE_COPY.unconfirmed} · ${s.org}`,
+          url: s.url,
+          quote: null,
+        })),
+      },
+    ];
   if (q.id !== REVISED_DEMO) return [];
   const sources = [sourceOf("합성 안내문", "Children may eat less on some days (synthetic).")];
   return [
@@ -504,6 +565,7 @@ function revisionsFor(q: Q) {
 
 function findDemo(id: number): Q | undefined {
   if (id === REVISED_DEMO) return revisedDemo();
+  if (id === FOUND_DEMO) return foundContentDemo();
   if (FIND_DEMO[id - FIND_DEMO_BASE] === undefined) return undefined;
   return {
     ...seedBlank(id, "점심을 반만 먹어요 (합성 예시)", "엄마"),

@@ -1,17 +1,11 @@
 // 답의 출처 붙이기(T-K6 A4·A6·A7). 합성 자료만.
+import { CDC_LICENSE, clipQuote } from "../../shared/source-quote.ts";
 import { describe, expect, it } from "vitest";
 import { AnswerSchema, type AnswerSource, type Followup } from "../../shared/ask-schema.ts";
 import { NHS_LICENSE } from "../../shared/research-hosts.ts";
 import { checkAnswer } from "./checks.ts";
 import { goodAnswer, PACK } from "./fixtures.ts";
-import {
-  attachSources,
-  CDC_LICENSE,
-  clipQuote,
-  foundSource,
-  gradeOfHost,
-  hideReplyPoints,
-} from "./sources.ts";
+import { attachSources, foundSource, gradeOfHost, hideReplyPoints } from "./sources.ts";
 
 const card = (over: Partial<AnswerSource> = {}): AnswerSource => ({
   ref: "SYN-IV-01",

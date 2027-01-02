@@ -126,19 +126,8 @@ export const DEVICE_TAG_RE = /^[0-9a-f]{12}$/;
 /** 「새 자료로 다시 답 받기」 — 다시 답변 이유 값(기존 REASK_CHOICES 와 따로 둔다: 이유 선택 시트에는 나오지 않는다). */
 export const REASK_NEW_MATERIAL = "새 자료로 다시 답 받기";
 
-/** 화면에 보이는 정해진 문구(docs/11 §3-11). 이 밖의 글은 서버가 준 제목·기관 이름뿐이다. */
+/** 화면이 그리는 정해진 문구(docs/11 §3-11). 서버만 쓰는 문구는 server/research/labels.ts 에 둔다. */
 export const RESEARCH_COPY = {
-  find: "자료 찾아보기",
-  reask: "새 자료로 다시 답 받기",
-  confirm: "근거로 넣기",
-  discard: "버리기",
-  fetch: "찾아오기",
-  waiting: "찾아보는 중이에요. 집 PC 가 켜져 있을 때 찾아요",
-  found: "찾았어요",
-  recent: "최근에 찾아 둔 자료가 있어요",
-  none: "이번엔 찾지 못했어요",
-  paused: "오늘은 더 찾을 수 없어요",
-  limit: "오늘은 더 찾아볼 수 없어요",
   unconfirmed: "관리자가 확인하지 않은 자료",
   // 지금 상태를 다시 보지 않는 자리(짧은 답·공유 글)의 말. 나중에 확인해도 틀리지 않게 때를 밝힌다.
   unconfirmedThen: "답할 때 관리자가 확인하지 않은 자료",

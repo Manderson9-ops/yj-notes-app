@@ -323,7 +323,7 @@ askRoutes.get("/api/ask/:id", async (c) => {
     const parsed = read(h.answer_json);
     return parsed ? [{ ...h, parsed }] : [];
   });
-  const shown = await hideDiscardedSources(db, [
+  const shown = await hideDiscardedSources(db, id, [
     ...(now ? [now] : []),
     ...past.map((h) => h.parsed),
   ]);
