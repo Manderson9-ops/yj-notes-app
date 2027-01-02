@@ -58,6 +58,12 @@ export function urlState(
   };
 }
 
+/** 지금 「확인」인가. `stored` 는 답에 저장한 상태: 확인으로 저장한 자료는 확인한 행이 하나라도 있으면 유지한다. */
+export const confirmedNow = (
+  stored: AnswerSource["status"] | undefined,
+  state: ReturnType<typeof urlState>,
+) => (stored === "confirmed" ? state.anyConfirmed : state.allConfirmed);
+
 /** 링크만인 출처에 인용을 붙인다. 확실하지 않으면 받은 그대로(링크) 돌려준다. */
 function withContent(
   s: AnswerSource,
@@ -77,7 +83,9 @@ function withContent(
   if (kept.some(doubtful)) return s;
   // 「나」는 요약을 저장하지 않는다: 호스트가 「가」이거나 요약이 모두 있을 때만 요약까지 보인다
   const full = cls === "가" || kept.every((r) => r.summary !== null);
-  const own = kept.filter((r) => r.status === s.status).flatMap((r) => quotesOf(r.quotes));
+  // 답에는 어느 행의 자료인지가 없다: 그 상태의 행이 하나일 때만 인용이 확실하다
+  const [row, ...others] = kept.filter((r) => r.status === s.status);
+  const own = row && others.length === 0 ? quotesOf(row.quotes) : [];
   const usable = full || s.status === "confirmed" ? own : revised ? [revised] : [];
   const quote = clipQuote(usable.find((q) => !hasJudgmentWordShown(q)) ?? "");
   if (quote === "") return s;
@@ -136,8 +144,7 @@ export async function hideDiscardedSources(
   for (const r of results) rows.set(r.url, [...(rows.get(r.url) ?? []), r]);
   const recheck = (s: AnswerSource): AnswerSource => {
     if (!s.url) return s;
-    const state = urlState(s.url, rows.get(s.url));
-    if (s.status === "confirmed" ? state.anyConfirmed : state.allConfirmed)
+    if (confirmedNow(s.status, urlState(s.url, rows.get(s.url))))
       return { ...s, status: "confirmed" };
     if (s.status === "unconfirmed") return s;
     // 확인이 거둬진 자료는 확인 전 규칙(링크만)으로
