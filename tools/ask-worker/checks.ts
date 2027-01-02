@@ -287,18 +287,36 @@ const UNCHECKED_WORDS =
 /** 뒤의 것일수록 짧다. 마지막 말은 「확인 전」보다 길지 않아 꽉 찬 칸에도 들어간다. */
 const UNCHECKED_FAMILY = ["관리자가 확인하지 않은", "확인하지 않은", "미확인"];
 
-/** 「관리자가 확인하지 않았다」는 말(familyWords 가 줄여 쓴 말까지). 「온도를 확인하지 않은 음식」 같은 보통 말은 아니다. */
+/**
+ * 「관리자가 확인하지 않았다」는 말(familyWords 가 줄여 쓴 말까지)이거나 자료·안내를 두고 한 말.
+ * 「온도를 확인하지 않은 음식」「돌보는 사람이 확인하지 않은 장난감」 같은 보통 말은 아니다.
+ */
 const SAYS_UNCHECKED =
-  /(?:관리자|사람)[이가은는]?\s*(?:아직\s*)?확인(?:하지\s*않|\s*안\s*[한된했])|(?:확인하지\s*않은|미확인)\s*(?=자료|기관\s*(?:안내|자료)|안내)/;
+  /관리자[이가은는]?\s*(?:아직\s*)?확인(?:하지\s*않|\s*안\s*[한된했])|(?:확인하지\s*않은|확인\s*안\s*[한된]|미확인)\s*(?=자료|기관\s*(?:안내|자료)|안내)|(?:자료|안내)(?:[은는도]\s*(?:아직\s*)?(?:사람[이가은는]?\s*)?|[을를]?\s*(?:아직\s*)?사람[이가은는]\s*)(?:아직\s*)?확인(?:하지\s*않|\s*안\s*[한된했])/;
 export const saysUnchecked = (text: string): boolean => SAYS_UNCHECKED.test(text);
+
+/** 「확인 전」 앞에 띄어 써도 되는 말(조사·어미로 끝나는 말과 꾸미는 말). 그 밖의 말은 「소아과 확인」처럼 붙은 명사로 본다. */
+const FREE_BEFORE =
+  /(?:[은는을를에의로서고며면요만께던한]|에게|것이|것도|^(?:이|그|저|또|단|및|아직|해당|새|새로운|이런|그런|이건|그건|대신|아마))$/;
+
+/** 「소아과 확인 전 안내」는 소아과를 확인한다는 말이라 바꾸면 글이 깨진다. 괄호·낫표 표시는 늘 내부 표시다. */
+function afterNoun(text: string, at: number): boolean {
+  if (text[at] === "(" || text[at] === "「") return false;
+  const word = /([^ \t\n]*[가-힣A-Za-z0-9])[ \t]+$/.exec(text.slice(0, at))?.[1];
+  return word !== undefined && !FREE_BEFORE.test(word);
+}
 
 /** 길이 상한을 넘으면 서버가 답을 거절하므로, 들어가는 말을 고른다. */
 export function familyWords(text: string, max: number): string {
+  const swap = (say: (gap: string) => string) =>
+    text.replace(UNCHECKED_WORDS, (found, gap: string, at: number) =>
+      afterNoun(text, at) ? found : say(gap),
+    );
   for (const w of UNCHECKED_FAMILY) {
-    const next = text.replace(UNCHECKED_WORDS, (_, gap: string) => w + (gap || " "));
+    const next = swap((gap) => w + (gap || " "));
     if (next.length <= max) return next;
   }
-  return text.replace(UNCHECKED_WORDS, (_, gap: string) => `미확인${gap}`);
+  return swap((gap) => `미확인${gap}`);
 }
 
 /** 첫 답의 글 칸. 근거의 point·ref, basis 와 그날 글을 옮긴 fromRecords 는 두고 바꾼다. 근거 등급 칸에 등급 대신 확인 여부를 쓴 것은 지운다. */

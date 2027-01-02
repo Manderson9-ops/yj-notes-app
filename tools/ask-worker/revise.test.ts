@@ -589,6 +589,18 @@ describe("검토 지적", () => {
     expect(preDrop(d, i, new Set()).map((u) => u.id)).toEqual(["avoid.1", "avoid.2", "summary"]);
   });
 
+  it.each([
+    ["돌보는 사람이 확인하지 않은 장난감은 주지 않아요", false],
+    ["어른이 안내를 확인하지 않고 장난감을 주지 않아요", false],
+    ["이 자료는 사람이 아직 확인하지 않았어요", true],
+    ["사람이 확인 안 한 기관 안내예요", true],
+    ["관리자 확인 안 된 내용이에요", true],
+  ])("「%s」를 확인하지 않았다는 말로 보는지(T-U4): %s", (said, drops) => {
+    const d = draft({ ...action(PLAIN), avoid: [{ text: said, source: "N1" }] });
+    const ids = preDrop(d, input({ confirmed: new Set([REF]) }), new Set([1])).map((u) => u.id);
+    expect(ids).toEqual(drops ? ["tryNow.1"] : ["tryNow.1", "avoid.1"]);
+  });
+
   it("확인한 자료를 「확인 전 자료」라고 쓴 초안은 나가지 않는다(T-U4)", async () => {
     const written = {
       ...action(PLAIN),
