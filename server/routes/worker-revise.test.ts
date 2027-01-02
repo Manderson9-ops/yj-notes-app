@@ -951,6 +951,32 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
     },
   );
 
+  it.each(["https://www.who.int/synthetic/rejected", "https://www.nhs.uk/synthetic/rejected"])(
+    "확인 표시가 없던 자료는 같은 주소의 한 행을 버리고 다른 행을 확인해도 확인이 되지 않고 내용을 되살리지 않는다: %s",
+    async (url) => {
+      twoRows(url);
+      const { id, link } = await linkShown(url, "읽지 않은 합성 인용");
+      sql(
+        "UPDATE evidence_found SET status = 'discarded' WHERE url = ?1 AND status != 'confirmed'",
+        url,
+      );
+      expect((await allShown(id))[0]).toEqual(link);
+      expect((await detail(id)).revisions[0]?.sources[0]?.tag).toContain("확인하지 않은");
+    },
+  );
+
+  it("확인 표시로 저장한 자료는 같은 주소의 버린 행이 있어도 확인한 행의 인용을 보인다", async () => {
+    const url = "https://www.nhs.uk/synthetic/rejected-stored";
+    seedFound(url, { quotes: [], status: "discarded" });
+    seedFound(url, { quotes: ["읽은 합성 인용"], gap: GAP_KINDS[2], status: "confirmed" });
+    const id = await upload([{ ...source("unconfirmed"), status: "confirmed" as const, url }]);
+    expect((await allShown(id))[0]).toMatchObject({
+      status: "confirmed",
+      mode: "full",
+      quote: "읽은 합성 인용",
+    });
+  });
+
   it("확인 표시로 저장한 자료는 확인한 행이 하나라도 있으면 그 행의 인용으로 확인이다", async () => {
     const url = "https://www.nhs.uk/synthetic/mix-stored";
     twoRows(url);

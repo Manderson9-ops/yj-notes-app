@@ -84,7 +84,7 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
   const { results: found } = await db
     .prepare(
       `SELECT url, status, quotes, fetched_at FROM evidence_found
-       WHERE status != 'discarded' AND url IN (SELECT value FROM json_each(?1)) ORDER BY id`,
+       WHERE url IN (SELECT value FROM json_each(?1)) ORDER BY id`,
     )
     .bind(JSON.stringify(urls))
     .all<{ url: string; status: string; quotes: string; fetched_at: string }>();

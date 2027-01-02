@@ -3,7 +3,7 @@
 // 발췌를 뺀 링크 모양만 남긴다(항목째 빼면 화면이 근거 줄의 요약을 보인다).
 // 링크만 저장된 자료는 조사 기록(evidence_found)에 글이 있으면 인용을 되살린다. 글을 저장하지 않는 「다」는 링크 그대로다.
 // 되살린 인용은 붙는 꼬리표와 맞아야 한다: 확인한 자료는 관리자가 읽은 행의 것, 아니면 그 답을 고칠 때 쓴 것이다.
-// 저장한 답에 확인 표시가 없던 자료는 그 주소의 버리지 않은 행을 모두 확인해야 「확인」이다.
+// 저장한 답에 확인 표시가 없던 자료는 그 주소의 행을 모두 확인해야 「확인」이고, 버린 행이 있으면 내용도 되살리지 않는다.
 // 정식 DB(sealed) 항목은 건드리지 않는다(같은 주소를 버려도 근거는 남는다).
 import { discardedAmong } from "./discarded";
 import { REVISE_COPY } from "./labels";
@@ -35,13 +35,19 @@ function quotesOf(json: string): string[] {
   }
 }
 
-/** 한 주소의 버리지 않은 행(id 순)으로 본 지금 상태. `noExcerpt` 면 저장해 둔 발췌도 보이지 않는다. */
+const live = <T extends Pick<FoundRow, "status">>(rows: readonly T[]): T[] =>
+  rows.filter((r) => r.status !== "discarded");
+
+/**
+ * 한 주소의 모든 행(id 순)으로 본 지금 상태. 버린 행이 있으면 「모두 확인」이 아니다.
+ * `noExcerpt` 면 저장해 둔 발췌도 보이지 않는다(버리지 않은 행으로 본다).
+ */
 export function urlState(
   url: string,
   rows: readonly Pick<FoundRow, "status" | "quotes" | "fetched_at">[] = [],
 ) {
   const confirmed = rows.filter((r) => r.status === "confirmed").length;
-  const latest = rows.reduce<(typeof rows)[number] | undefined>(
+  const latest = live(rows).reduce<(typeof rows)[number] | undefined>(
     (a, r) => (a && a.fetched_at > r.fetched_at ? a : r),
     undefined,
   );
@@ -59,16 +65,19 @@ function withContent(
   revised: string | undefined,
 ): AnswerSource {
   if (s.mode !== "link" || !s.url || !rows || linkOnly(s.url)) return s;
+  const kept = live(rows);
+  // 확인 표시가 없던 답은 버린 행의 글로 쓴 것일 수 있다: 버린 행이 있으면 되살리지 않는다
+  if (s.status !== "confirmed" && kept.length < rows.length) return s;
   const host = hostOf(s.url);
   const cls = hostClass(host);
   const doubtful = (r: FoundRow) =>
     r.held === 1 ||
     quotesOf(r.quotes).length === 0 ||
     (cls === "page" && r.fetched_at < GRADED_SINCE);
-  if (rows.some(doubtful)) return s;
+  if (kept.some(doubtful)) return s;
   // 「나」는 요약을 저장하지 않는다: 호스트가 「가」이거나 요약이 모두 있을 때만 요약까지 보인다
-  const full = cls === "가" || rows.every((r) => r.summary !== null);
-  const own = rows.filter((r) => r.status === s.status).flatMap((r) => quotesOf(r.quotes));
+  const full = cls === "가" || kept.every((r) => r.summary !== null);
+  const own = kept.filter((r) => r.status === s.status).flatMap((r) => quotesOf(r.quotes));
   const usable = full || s.status === "confirmed" ? own : revised ? [revised] : [];
   const quote = clipQuote(usable.find((q) => !hasJudgmentWordShown(q)) ?? "");
   if (quote === "") return s;
@@ -118,7 +127,7 @@ export async function hideDiscardedSources(
       `SELECT url, status, quotes, summary, fetched_at,
          EXISTS (SELECT 1 FROM evidence_hold h WHERE h.evidence_id = evidence_found.id AND h.code = 'conflict') AS held
        FROM evidence_found
-       WHERE status != 'discarded' AND url IN (SELECT value FROM json_each(?1)) ORDER BY id`,
+       WHERE url IN (SELECT value FROM json_each(?1)) ORDER BY id`,
     )
     .bind(JSON.stringify(urls))
     .all<FoundRow>();
