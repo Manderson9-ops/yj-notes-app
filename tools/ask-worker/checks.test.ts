@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
-import { checkAnswer, checkFollowup } from "./checks.ts";
+import { ASK_LIMITS, FollowupSchema, ModelAnswerSchema } from "../../shared/ask-schema.ts";
+import { checkAnswer, checkFollowup, familyWords } from "./checks.ts";
 import { goodAnswer, goodFollowup, PACK } from "./fixtures.ts";
 import { levelTitle } from "./levels.ts";
 
@@ -522,5 +524,158 @@ describe("A-4 의 날짜로 쓴 fromRecords(T-K8 A17)", () => {
     const r = checkAnswer(answer, { ...PACK, pack: `${PACK.pack}\n${pack}` }, false);
     expect(r.items.filter((i) => i.text.includes("fromRecords"))).toEqual([]);
     expect(r.hard).toEqual([]);
+  });
+});
+
+describe("내부 표시 「확인 전 자료」를 가족 말로", () => {
+  const NEW = "관리자가 확인하지 않은";
+
+  it("첫 답의 글 칸을 바꾸고 막거나 감점하지 않는다", () => {
+    const base = goodAnswer();
+    const r = checkAnswer(
+      goodAnswer({
+        oneLine: "확인 전 자료예요.",
+        limits: "확인전 자료라서 더 살펴봐요",
+        upIf: ["확인 전  자료와 달리 체중이 줄면 소아과에 물어봐요"],
+        forAsker: "엄마께: 미확인 전 자료는 두고 함께 앉아 먹어요",
+      }),
+      PACK,
+      false,
+    );
+    expect(r.answer?.oneLine).toBe(`${NEW} 자료예요.`);
+    expect(r.answer?.limits).toBe(`${NEW} 자료라서 더 살펴봐요`);
+    expect(r.answer?.upIf).toEqual([`${NEW} 자료와 달리 체중이 줄면 소아과에 물어봐요`]);
+    expect(r.answer?.forAsker).toBe("엄마께: 미확인 전 자료는 두고 함께 앉아 먹어요");
+    expect(r.items).toEqual(checkAnswer(base, PACK, false).items);
+  });
+
+  it.each([
+    ["(확인 전) 자료예요", `${NEW} 자료예요`],
+    ["「확인 전」 자료예요", `${NEW} 자료예요`],
+    ["확인 전인 자료예요", `${NEW} 자료예요`],
+    ["확인 전 기관 안내예요", `${NEW} 기관 안내예요`],
+    ["많다고 해요(확인 전 안내).", `많다고 해요(${NEW} 안내).`],
+    ["사람 확인 전 자료예요", `${NEW} 자료예요`],
+    ["관리자가 아직 확인 전 자료예요", `${NEW} 자료예요`],
+    ["확인전자료예요", `${NEW} 자료예요`],
+    ["아직 확인 전\n\n자료를 보면", "아직 확인 전\n\n자료를 보면"],
+    ["소아과 진료 확인 전에는 기다려요", "소아과 진료 확인 전에는 기다려요"],
+    ["얼마나 자주 깨는지 알려 주는 확인된 자료는 없어요", null],
+    ["연구로 확인된 자료예요", null],
+    ["소아과 확인 전 안내예요", null],
+    ["병원 확인 전 자료는 챙겨 둬요", null],
+    ["체온 확인 전 자료를 적어 둬요", null],
+    ["온도 확인 전 자료예요", null],
+    ["의사 선생님 확인 전 안내예요", null],
+    ["약사 확인 전 안내예요", null],
+    ["내과 확인 전 안내예요", null],
+    ["검사 결과 확인 전 안내예요", null],
+    ["성분 확인 전 자료예요", null],
+    ...[
+      "모두",
+      "둘 다",
+      "지금",
+      "일부",
+      "다른",
+      "여러",
+      "아래",
+      "CDC",
+      "기관",
+      "효과",
+      "안내과",
+    ].map((w): [string, string] => [`${w} 확인 전 자료예요`, `${w} ${NEW} 자료예요`]),
+    ["이 확인 전 자료는 참고만 해요", `이 ${NEW} 자료는 참고만 해요`],
+    ["이건 확인 전 자료예요", `이건 ${NEW} 자료예요`],
+    ["새로 찾은 확인 전 자료예요", `새로 찾은 ${NEW} 자료예요`],
+    ["참고로 확인 전 자료예요", `참고로 ${NEW} 자료예요`],
+    ["소아과 (확인 전) 자료예요", `소아과 ${NEW} 자료예요`],
+    ["병원에서 본 것은 확인 전 안내예요", `병원에서 본 것은 ${NEW} 안내예요`],
+  ])("%s", (from, to) => {
+    expect(familyWords(from, 600)).toBe(to ?? from);
+  });
+
+  it("짧은 답의 reply·say·limits 도 바꾼다", () => {
+    const r = checkFollowup(
+      goodFollowup({
+        reply: "확인 전 자료지만 간식은 밥 시간과 떨어뜨려요.\n\n첫째, 확인된 자료예요.",
+        say: "확인 전 자료래",
+        limits: "확인 전 자료예요",
+      }),
+      PACK,
+    );
+    expect(r.reply?.reply).toBe(
+      `${NEW} 자료지만 간식은 밥 시간과 떨어뜨려요.\n\n첫째, 확인된 자료예요.`,
+    );
+    expect(r.reply?.say).toBe(`${NEW} 자료래`);
+    expect(r.reply?.limits).toBe(`${NEW} 자료예요`);
+    expect(r.issues).toEqual([]);
+  });
+
+  it("근거 등급 칸에 확인 여부를 쓰면 그 칸만 지운다", () => {
+    const e = { ref: "SYN-IV-01", point: "일과가 도움이 돼요" };
+    const grades = (grade: string) =>
+      checkAnswer(goodAnswer({ evidence: [{ ...e, grade }] }), PACK, false).answer?.evidence;
+    expect(grades("확인 전")).toEqual([e]);
+    expect(grades("높음")).toEqual([{ ...e, grade: "높음" }]);
+  });
+
+  it("evidence point 표시와 그날 글(fromRecords)은 그대로다", () => {
+    const fromRecords = [
+      {
+        date: "2020-03-02",
+        what: "확인 전 자료를 받았어요",
+        link: "확인된 자료 이야기와 이어져요",
+        source: "알림장" as const,
+      },
+    ];
+    const evidence = [{ ref: "SYN-IV-01", point: "일과가 도움이 돼요" }];
+    const info = { ...PACK, research: ["SYN-IV-01"] };
+    for (const r of [
+      checkAnswer(goodAnswer({ fromRecords, evidence }), info, false).answer,
+      checkFollowup(goodFollowup({ fromRecords, evidence }), info).reply,
+    ]) {
+      expect(r?.fromRecords).toEqual(fromRecords);
+      expect(r?.evidence[0]?.point).toBe("확인 전 자료: 일과가 도움이 돼요");
+    }
+  });
+
+  it("꽉 찬 칸은 더 짧은 말로 바꿔 길이 상한을 넘지 않는다", () => {
+    const full = (max: number) => "확인 전 자료".padEnd(max, "가");
+    const answer = checkAnswer(
+      goodAnswer({
+        oneLine: full(ASK_LIMITS.oneLine),
+        summary: full(ASK_LIMITS.summary),
+        limits: full(ASK_LIMITS.limits - 3),
+        forAsker: "확인전자료".padEnd(160, "가"),
+      }),
+      PACK,
+      false,
+    ).answer;
+    expect(answer?.oneLine).toBe("미확인 자료".padEnd(ASK_LIMITS.oneLine - 1, "가"));
+    expect(answer?.summary.startsWith("미확인 자료")).toBe(true);
+    expect(answer?.limits?.startsWith("확인하지 않은 자료")).toBe(true);
+    expect(answer?.forAsker).toBe("미확인자료".padEnd(160, "가"));
+    expect(ModelAnswerSchema.safeParse(answer).error).toBeUndefined();
+    const reply = checkFollowup(
+      goodFollowup({ reply: full(600), say: full(ASK_LIMITS.tryNowSay) }),
+      PACK,
+    ).reply;
+    expect(FollowupSchema.safeParse(reply).success).toBe(true);
+    expect(reply?.reply.startsWith("미확인 자료")).toBe(true);
+  });
+
+  it("지시문은 point 를 내부 표시로 시작하라고 하지 않는다", () => {
+    for (const name of ["system", "followup", "review", "review-followup"]) {
+      const text = readFileSync(new URL(`./prompts/${name}.md`, import.meta.url), "utf8");
+      expect(text, name).not.toMatch(/「확인(?: 전|된) 자료:」로(?:,)?\s*(?:아니면[^.]*)?시작/);
+    }
+    for (const name of ["system", "followup"]) {
+      const text = readFileSync(new URL(`./prompts/${name}.md`, import.meta.url), "utf8");
+      expect(text, name).toContain("확인 여부 표시는 코드가 앞에 붙여요");
+    }
+    for (const name of ["review", "review-followup"]) {
+      const text = readFileSync(new URL(`./prompts/${name}.md`, import.meta.url), "utf8");
+      expect(text, name).toContain("고칠 말을 권할 때도 「확인 전」이라고 쓰지 않고");
+    }
   });
 });

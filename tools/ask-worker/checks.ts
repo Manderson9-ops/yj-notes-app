@@ -8,6 +8,7 @@ import {
   ASK_LIMITS,
   ModelAnswerSchema,
   ModelFollowupSchema,
+  ASK_TURN_REPLY_MAX,
   GENERAL_BASIS,
   type Followup,
 } from "../../shared/ask-schema.ts";
@@ -275,6 +276,96 @@ export function stripAxisTags<T>(v: T): T {
   return v;
 }
 
+// ── 내부 표시를 가족 말로 ──────────────────────────────────
+
+/**
+ * 「(확인 전) 자료」「확인 전인 자료」「확인 전 기관 안내」까지 본다. 앞말 「관리자가」「사람」「아직」은 겹치지 않게 함께 바꾼다.
+ * 「확인된 자료」는 「알려진 근거」라는 보통 말로도 쓰여 바꾸면 하지 않은 확인을 했다는 뜻이 되므로 두고, 지시문만 막는다.
+ */
+const UNCHECKED_WORDS =
+  /(?<![가-힣])(?:(?:관리자|사람)[이가]?[ \t]*)?(?:아직[ \t]*)?(?:\([ \t]*확인[ \t]*전[ \t]*\)|「[ \t]*확인[ \t]*전[ \t]*」|확인[ \t]*전(?:인)?)([ \t]*)(?=자료|기관[ \t]*(?:안내|자료)|안내(?:[)예이]|$))/g;
+/** 뒤의 것일수록 짧다. 마지막 말은 「확인 전」보다 길지 않아 꽉 찬 칸에도 들어간다. */
+const UNCHECKED_FAMILY = ["관리자가 확인하지 않은", "확인하지 않은", "미확인"];
+
+/**
+ * 「관리자가 확인하지 않았다」는 말(familyWords 가 줄여 쓴 말까지)이거나 자료·안내를 두고 한 말.
+ * 「온도를 확인하지 않은 음식」「돌보는 사람이 확인하지 않은 장난감」 같은 보통 말은 아니다.
+ */
+const SAYS_UNCHECKED =
+  /관리자[이가은는]?\s*(?:아직\s*)?확인(?:하지\s*않|\s*안\s*[한된했])|(?:확인하지\s*않은|확인\s*안\s*[한된]|미확인)\s*(?=자료|기관\s*(?:안내|자료)|안내)|사람[이가은는]?\s*(?:아직\s*)?확인하지\s*않았|(?:자료|안내)(?:[은는도]\s*(?:아직\s*)?(?:사람[이가은는]?\s*)?|[을를]?\s*(?:아직\s*)?사람[이가은는]\s*)(?:아직\s*)?확인(?:하지\s*않|\s*안\s*[한된했])/;
+export const saysUnchecked = (text: string): boolean => SAYS_UNCHECKED.test(text);
+
+/**
+ * 바로 앞에 띄어 붙으면 「확인 전」이 그것을 확인한다는 말이 되는 말: 확인하는 사람·곳과 확인받는 것.
+ * 「…과」는 진료과만 적는다(「모두」「효과」「안내과」와 헷갈리지 않게). 그 밖의 말 뒤에서는 바꾼다.
+ */
+const CHECKED_BEFORE =
+  /(?:(?:소아|소아청소년|이비인후|산부인|피부|정형외)과|(?<![가-힣])(?:내|외|치|안)과|병원|의원|의사|약사|선생님|체온|온도|결과|성분)$/;
+
+/** 「소아과 확인 전 안내」는 소아과를 확인한다는 말이라 바꾸면 글이 깨진다. 괄호·낫표 표시는 늘 내부 표시다. */
+function afterNoun(text: string, at: number): boolean {
+  if (text[at] === "(" || text[at] === "「") return false;
+  const word = /([^ \t\n]*[가-힣A-Za-z0-9])[ \t]+$/.exec(text.slice(0, at))?.[1];
+  return word !== undefined && CHECKED_BEFORE.test(word);
+}
+
+/** 길이 상한을 넘으면 서버가 답을 거절하므로, 들어가는 말을 고른다. */
+export function familyWords(text: string, max: number): string {
+  const swap = (say: (gap: string) => string) =>
+    text.replace(UNCHECKED_WORDS, (found, gap: string, at: number) =>
+      afterNoun(text, at) ? found : say(gap),
+    );
+  for (const w of UNCHECKED_FAMILY) {
+    const next = swap((gap) => w + (gap || " "));
+    if (next.length <= max) return next;
+  }
+  return swap((gap) => `미확인${gap}`);
+}
+
+/** 첫 답의 글 칸. 근거의 point·ref, basis 와 그날 글을 옮긴 fromRecords 는 두고 바꾼다. 근거 등급 칸에 등급 대신 확인 여부를 쓴 것은 지운다. */
+function familyAnswer<T extends Answer>(a: T): T {
+  const f = familyWords;
+  const L = ASK_LIMITS;
+  return {
+    ...a,
+    summary: f(a.summary, L.summary),
+    evidence: a.evidence.map(({ grade, ...e }) =>
+      grade === undefined || /확인\s*전/.test(grade) ? e : { ...e, grade },
+    ),
+    levelReason: f(a.levelReason, L.levelReason),
+    ...(a.oneLine !== undefined && { oneLine: f(a.oneLine, L.oneLine) }),
+    tryNow: a.tryNow.map((t) => ({
+      ...t,
+      action: f(t.action, L.tryAction),
+      ...(t.say !== undefined && { say: f(t.say, L.tryNowSay) }),
+      ...(t.why !== undefined && { why: f(t.why, L.tryWhy) }),
+    })),
+    avoid: a.avoid.map((s) => f(s, L.avoidItem)),
+    ...(a.observe && {
+      observe: {
+        what: f(a.observe.what, 100),
+        howLong: f(a.observe.howLong, 40),
+        how: f(a.observe.how, 200),
+      },
+    }),
+    upIf: a.upIf.map((s) => f(s, L.signalItem)),
+    downIf: a.downIf.map((s) => f(s, L.signalItem)),
+    forAsker: f(a.forAsker, 160),
+    ...(a.limits !== undefined && { limits: f(a.limits, L.limits) }),
+  };
+}
+
+function familyFollowup<T extends Followup>(r: T): T {
+  const f = familyWords;
+  return {
+    ...r,
+    reply: f(r.reply, ASK_TURN_REPLY_MAX),
+    ...(r.say !== undefined && { say: f(r.say, ASK_LIMITS.tryNowSay) }),
+    cardUpdate: { ...r.cardUpdate, reason: f(r.cardUpdate.reason, 160) },
+    ...(r.limits !== undefined && { limits: f(r.limits, ASK_LIMITS.limits) }),
+  };
+}
+
 // ── 작성자·장소 대조 ──────────────────────────────────────
 
 interface Meta {
@@ -490,7 +581,7 @@ export function checkAnswer(
     return done(null);
   }
   // 축 꼬리표는 지우고, levelTitle 은 정규 문구로 고정하며, 해 볼 것이 틀의 최대 개수를 넘으면 앞쪽만 남긴다.
-  const stripped = stripAxisTags(parsed.data);
+  const stripped = stripAxisTags(familyAnswer(parsed.data));
   const maxTry = LEVEL_TEMPLATES[stripped.level]?.tryNow[1] ?? stripped.tryNow.length;
   const answer: Answer = markResearch(
     {
@@ -901,7 +992,7 @@ export function checkFollowup(
     return done(null);
   }
   const reply: Followup = {
-    ...parsed.data,
+    ...familyFollowup(parsed.data),
     evidence: markResearchPoints(
       trimRefs(parsed.data.evidence),
       info.research,

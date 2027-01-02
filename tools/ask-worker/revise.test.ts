@@ -526,6 +526,95 @@ describe("검토 지적", () => {
     expect(calls[1]?.prompt).not.toContain("tryNow.1 (");
   });
 
+  it("초안에 든 내부 표시 「확인 전 자료」는 검토 전에 가족 말이 된다(T-U4)", async () => {
+    const written = {
+      ...action(PLAIN),
+      summary: { text: "확인 전 자료를 보고 고쳤어요", uses: ["tryNow.1"] },
+    };
+    const { calls, deps } = fake(written, review(["tryNow.1", "summary"]));
+    const out = await reviseAnswer(input(), deps, new AbortController().signal);
+    if (out.result !== "revised") throw new Error(out.result);
+    expect(out.answer.summary).toBe("관리자가 확인하지 않은 자료를 보고 고쳤어요");
+    expect(calls[1]?.prompt).toContain("관리자가 확인하지 않은 자료를 보고 고쳤어요");
+  });
+
+  it("쓰기·검토 입력에 자료마다 확인 여부를 적는다(T-U4)", () => {
+    const first = input().sources[0]!;
+    const i = input({
+      sources: [first, { ...first, id: "N2", ref: "둘째 자료" }],
+      confirmed: new Set([REF]),
+    });
+    const units = unitsOf(
+      draft({ avoid: ["N1", "N2"].map((source) => ({ text: PLAIN, source })) }),
+    );
+    for (const prompt of [writePrompt(i, new Set([1])), reviewPrompt(i, units)]) {
+      expect(prompt.match(/^확인 여부: .*$/gm)).toEqual([
+        "확인 여부: 관리자가 확인함",
+        "확인 여부: 관리자가 확인하지 않음",
+      ]);
+    }
+  });
+
+  it.each([
+    "관리자가 확인하지 않은 기관 안내예요",
+    "관리자가 아직 확인하지 않았어요",
+    "확인하지 않은 자료예요",
+    "미확인 기관 안내예요",
+  ])("확인한 자료의 문장이 「%s」라고 하면 검토 전에 뺀다(T-U4)", (said) => {
+    const d = draft({
+      ...action(PLAIN),
+      avoid: [{ text: said, source: "N1" }],
+      summary: { text: said, uses: ["tryNow.1"] },
+      limits: { text: said, uses: [] },
+    });
+    const ids = (confirmed: string[]) =>
+      preDrop(d, input({ confirmed: new Set(confirmed) }), new Set([1])).map((u) => u.id);
+    expect(ids([REF])).toEqual(["tryNow.1"]);
+    expect(ids([])).toEqual(["tryNow.1", "avoid.1", "summary", "limits"]);
+  });
+
+  it("확인하지 않은 자료에 기댄 잇는 문장과 보통 말 「확인하지 않은」은 둔다(T-U4)", () => {
+    const first = input().sources[0]!;
+    const i = input({
+      sources: [first, { ...first, id: "N2", ref: "둘째 자료" }],
+      confirmed: new Set([REF]),
+    });
+    const d = draft({
+      avoid: [
+        { text: "온도를 확인하지 않은 음식은 주지 않아요", source: "N1" },
+        { text: PLAIN, source: "N2" },
+      ],
+      summary: { text: "관리자가 확인하지 않은 기관 안내예요", uses: ["avoid.2"] },
+    });
+    expect(preDrop(d, i, new Set()).map((u) => u.id)).toEqual(["avoid.1", "avoid.2", "summary"]);
+  });
+
+  it.each([
+    ["돌보는 사람이 확인하지 않은 장난감은 주지 않아요", false],
+    ["어른이 안내를 확인하지 않고 장난감을 주지 않아요", false],
+    ["이 자료는 사람이 아직 확인하지 않았어요", true],
+    ["사람이 아직 확인하지 않았어요", true],
+    ["사람이 확인 안 한 기관 안내예요", true],
+    ["관리자 확인 안 된 내용이에요", true],
+  ])("「%s」를 확인하지 않았다는 말로 보는지(T-U4): %s", (said, drops) => {
+    const d = draft({ ...action(PLAIN), avoid: [{ text: said, source: "N1" }] });
+    const ids = preDrop(d, input({ confirmed: new Set([REF]) }), new Set([1])).map((u) => u.id);
+    expect(ids).toEqual(drops ? ["tryNow.1"] : ["tryNow.1", "avoid.1"]);
+  });
+
+  it("확인한 자료를 「확인 전 자료」라고 쓴 초안은 나가지 않는다(T-U4)", async () => {
+    const written = {
+      ...action(PLAIN),
+      summary: { text: "확인 전 자료를 보고 고쳤어요", uses: ["tryNow.1"] },
+    };
+    const { calls, deps } = fake(written, review(["tryNow.1", "summary"]));
+    const i = input({ confirmed: new Set([REF]) });
+    const out = await reviseAnswer(i, deps, new AbortController().signal);
+    if (out.result !== "revised") throw new Error(out.result);
+    expect(out.answer.summary).toBe(i.base.summary);
+    expect(calls[1]?.prompt).not.toContain("summary (");
+  });
+
   it("검토 답에 같은 번호가 두 번 오면 실패다", async () => {
     const twice = review(["tryNow.1"]);
     twice.units.unshift({ id: "tryNow.1", support: "no", conflict: "none", harm: "none" });

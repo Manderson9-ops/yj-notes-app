@@ -13,7 +13,7 @@
 | `tools/ask-worker/prompts/system.md` | 작성 규칙(10단계·금지어·인용 규칙) |
 | `tools/ask-worker/prompts/review.md` | 검토 채점표(10점) |
 | `tools/ask-worker/answer.schema.json` | 답변 JSON 스키마(draft 2020-12). 앱의 `shared/ask-schema.ts` 와 같은 내용 |
-| `tools/ask-worker/checks.ts` | 결정적 검사(스키마·금지어·redFlag→10·ref/날짜 실재) |
+| `tools/ask-worker/checks.ts` | 결정적 검사(스키마·금지어·redFlag→10·ref/날짜 실재). 내부 표시 「확인 전」을 가족 말로 바꾸는 일도 한다(`familyWords`, `11` §3-11) |
 | `tools/ask-worker/scheduler.ts` | 작업 스케줄러 등록/삭제/상태 |
 | `tools/ask-worker/research*.ts`, `prompts/research-*.md` | 근거 빈칸 조사(§9): 흐름·받아오기·글 처리·저장 |
 | `tools/ask-worker/eval.ts` | 골든 세트 평가(멀티턴 `--thread`·`--prompt followup` 포함) |

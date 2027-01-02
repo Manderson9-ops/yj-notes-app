@@ -3,7 +3,7 @@
 import { hasForbiddenWord } from "../../shared/ask-forbidden.ts";
 import { ASK_LIMITS, type Answer } from "../../shared/ask-schema.ts";
 import type { HoldCode, ReviseSource } from "../../shared/research-schema.ts";
-import { checkRevised, collectStrings, ILLNESS } from "./checks.ts";
+import { checkRevised, collectStrings, familyWords, ILLNESS, saysUnchecked } from "./checks.ts";
 import type { ClaudeRunner } from "./claude.ts";
 import { sameMethod } from "./family.ts";
 import type { KnowledgeRow } from "./find-plan.ts";
@@ -118,8 +118,9 @@ const rowLine = (r: KnowledgeRow): string =>
     .filter(Boolean)
     .join(" / ");
 
-const material = (s: ReviseMaterial): string[] => [
+const material = (s: ReviseMaterial, confirmed: ReadonlySet<string>): string[] => [
   `[자료 ${s.id}] 등급 ${s.grade}${s.use === "brief" ? "(근거 줄에만)" : ""}`,
+  `확인 여부: 관리자가 ${confirmed.has(s.ref) ? "확인함" : "확인하지 않음"}`,
   `기관: ${sanitize(s.org)}`,
   `제목: ${sanitize(s.title)}`,
   `대상 나이 구절: ${sanitize(s.ageText)}`,
@@ -157,7 +158,7 @@ export function writePrompt(input: ReviseInput, open: ReadonlySet<number>): stri
     ...(input.failed.length > 0 ? input.failed.map((f) => `- ${f}`) : ["(없음)"]),
     "새 자료:",
     WEB_OPEN,
-    ...input.sources.flatMap(material),
+    ...input.sources.flatMap((s) => material(s, input.confirmed)),
     WEB_CLOSE,
   ].join("\n");
 }
@@ -254,13 +255,24 @@ export function preDrop(draft: Draft, input: ReviseInput, open: ReadonlySet<numb
   // 한계 줄은 자료의 대상 나이를 말해도 된다(지시문이 거기에 적게 한다)
   const ages = new Set(numbers(input.sources.map((s) => s.ageText).join(" ")));
   const seen = new Set<string>();
-  return unitsOf(draft, input.base.level).filter((u) => {
+  const all = unitsOf(draft, input.base.level);
+  // 확인한 자료에만 기댄 문장이 「확인하지 않았다」고 하면 거짓말이다. 기댄 데를 모르면 이번 자료 전부로 본다
+  const onlyConfirmed = (u: Unit): boolean => {
+    const ids =
+      u.source === null
+        ? all.flatMap((x) => (x.source !== null && u.uses.includes(x.id) ? [x.source] : []))
+        : [u.source];
+    const rests = ids.length > 0 ? ids.map((id) => byId.get(id)) : input.sources;
+    return rests.every((s) => s !== undefined && input.confirmed.has(s.ref));
+  };
+  return all.filter((u) => {
     if (seen.has(u.id)) return false;
     seen.add(u.id);
     const [name, num] = u.id.split(".");
     if (name === "tryNow" && !open.has(Number(num))) return false;
     if (medHit(u.text) || ILLNESS.test(u.text) || hasForbiddenWord(u.text)) return false;
     if (tooLong(draft, u.id)) return false;
+    if (saysUnchecked(u.text) && onlyConfirmed(u)) return false;
     // 위험 행동은 「해 볼 것」에서만 본다(「피할 것」은 그 행동의 이름을 적는 칸이다)
     if (name === "tryNow" && hazardHit(u.text)) return false;
     if (u.source === null)
@@ -299,7 +311,7 @@ export function reviewPrompt(
     "정식 DB의 같은 주제 줄:",
     ...(input.rows.length > 0 ? input.rows.map(rowLine) : ["(없음)"]),
     WEB_OPEN,
-    ...input.sources.filter((s) => used.has(s.id)).flatMap(material),
+    ...input.sources.filter((s) => used.has(s.id)).flatMap((s) => material(s, input.confirmed)),
     "[문장]",
     ...units.map(
       (u) =>
@@ -371,6 +383,36 @@ export function applyReview(
   return { passed, earlier, holds };
 }
 
+/** 초안의 글을 가족 말로(T-U4). 검토가 화면에 나갈 글을 보도록 검사보다 먼저 한다. 근거의 point 는 코드가 표시를 붙인다. */
+function familyDraft(d: Draft): Draft {
+  const f = familyWords;
+  const L = ASK_LIMITS;
+  const link = (v: Draft["summary"], max: number) => v && { ...v, text: f(v.text, max) };
+  return {
+    ...d,
+    tryNow: d.tryNow.map((t) => ({
+      ...t,
+      action: f(t.action, L.tryAction),
+      say: t.say === null ? null : f(t.say, L.tryNowSay),
+    })),
+    avoid: d.avoid.map((l) => ({ ...l, text: f(l.text, L.avoidItem) })),
+    upIf: d.upIf.map((l) => ({ ...l, text: f(l.text, L.signalItem) })),
+    summary: link(d.summary, L.summary),
+    levelReason: link(d.levelReason, L.levelReason),
+    limits: link(d.limits, L.limits),
+    observe: d.observe && {
+      ...d.observe,
+      what: f(d.observe.what, 100),
+      howLong: f(d.observe.howLong, 40),
+      how: f(d.observe.how, 200),
+    },
+    downIf: d.downIf && {
+      ...d.downIf,
+      items: d.downIf.items.map((s) => f(s, L.signalItem)),
+    },
+  };
+}
+
 /** 사용량 한도·로그인 만료 같은 호출 실패는 그대로 던진다. */
 export async function reviseAnswer(
   input: ReviseInput,
@@ -387,17 +429,18 @@ export async function reviseAnswer(
     },
     signal,
   );
-  const draft = draftSchema.safeParse(draftRun.output);
+  const parsed = draftSchema.safeParse(draftRun.output);
   const draftModel = draftRun.model;
-  if (!draft.success) return { result: "failed", code: "shape", holds: [] };
-  const units = preDrop(draft.data, input, open);
+  if (!parsed.success) return { result: "failed", code: "shape", holds: [] };
+  const draft = familyDraft(parsed.data);
+  const units = preDrop(draft, input, open);
   if (!units.some((u) => u.source !== null))
     return { result: "kept", code: "no_passed", holds: [] };
 
   const checked = await deps.runClaude(
     {
       model: deps.reviewModel,
-      prompt: reviewPrompt(input, units, draft.data.level),
+      prompt: reviewPrompt(input, units, draft.level),
       systemPromptFile: deps.prompts.review,
       schemaJson: REVIEW_JSON_SCHEMA,
     },
@@ -413,7 +456,7 @@ export async function reviseAnswer(
   const refs = new Map(input.sources.map((s) => [s.id, s.ref]));
   const placed = new Set<string>();
   const merge = (linking: boolean, raise: boolean) =>
-    mergeRevision(input.base, draft.data, passed, {
+    mergeRevision(input.base, draft, passed, {
       refOf: (id) => refs.get(id),
       confirmed: input.confirmed,
       earlier,
