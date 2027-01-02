@@ -1,7 +1,7 @@
 // GET /api/ask/:id 의 `revisions`(찾은 자료로 고친 답, T-K5 · docs/05).
 import { parseCard } from "../ask/turns";
 import { discardedAmong } from "./discarded";
-import { urlState } from "./hide-sources";
+import { confirmedNow, urlState } from "./hide-sources";
 import { REVISE_COPY } from "./labels";
 import { hostOf } from "./sanitize";
 import { showUnconfirmed } from "./settings";
@@ -97,17 +97,6 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
   const removed = await discardedAmong(db, urls);
   // 「확인 전 자료 숨기기」를 켜면 확인 전 출처는 꼬리표만 남긴다(hide-sources.ts 와 같은 규칙)
   const hide = !(await showUnconfirmed(db));
-  const shown = (s: Stored) => {
-    if (removed.has(s.url)) return { ref: s.ref, tag: REVISE_COPY.removed, url: null, quote: null };
-    const { allConfirmed, noExcerpt } = state(s.url);
-    if (hide && !allConfirmed) return { ref: s.ref, tag: tag(s), url: null, quote: null };
-    return { ref: s.ref, tag: tag(s), url: s.url, quote: noExcerpt ? null : s.quote };
-  };
-  const tag = (s: Stored) => {
-    const host = hostOf(s.url);
-    const org = host === "nhs.uk" || host.endsWith(".nhs.uk") ? NHS_LICENSE : s.org;
-    return `${state(s.url).allConfirmed ? REVISE_COPY.confirmed : REVISE_COPY.unconfirmed} · ${org}`;
-  };
   // 앞 판에서 넣은 웹 할 일은 뒤 판에 그대로 남는다: 그 판의 답이 아직 쓰는 출처를 이어받는다
   const answers = await db
     .prepare(
@@ -119,18 +108,30 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
     )
     .bind(questionId)
     .all<{ version: number; answer_json: string }>();
+  const cards = new Map(answers.results.map((a) => [a.version, parseCard(a.answer_json)]));
   const usedRefs = new Map(
-    answers.results.map((a) => {
-      const card = parseCard(a.answer_json);
-      return [
-        a.version,
-        new Set([
-          ...(card?.tryNow ?? []).map((t) => t.basis),
-          ...(card?.evidence ?? []).map((e) => e.ref),
-        ]),
-      ];
-    }),
+    [...cards].map(([version, card]) => [
+      version,
+      new Set([
+        ...(card?.tryNow ?? []).map((t) => t.basis),
+        ...(card?.evidence ?? []).map((e) => e.ref),
+      ]),
+    ]),
   );
+  // 확인 표시는 그 판의 카드가 근거에 보이는 것과 같아야 한다(저장한 상태는 그 판의 답에서 읽는다)
+  const shown = (s: Stored, version: number) => {
+    if (removed.has(s.url)) return { ref: s.ref, tag: REVISE_COPY.removed, url: null, quote: null };
+    const now = state(s.url);
+    const saved = cards.get(version)?.sources?.find((o) => o.url === s.url);
+    const confirmed = confirmedNow(saved?.status, now);
+    const host = hostOf(s.url);
+    const org = host === "nhs.uk" || host.endsWith(".nhs.uk") ? NHS_LICENSE : s.org;
+    const tag = `${confirmed ? REVISE_COPY.confirmed : REVISE_COPY.unconfirmed} · ${org}`;
+    if (hide && !confirmed) return { ref: s.ref, tag, url: null, quote: null };
+    // 읽지 않은 행이 섞인 「확인」: 저장한 발췌가 읽은 행의 것인지 알 수 없다
+    const noQuote = now.noExcerpt || (confirmed && !now.allConfirmed);
+    return { ref: s.ref, tag, url: s.url, quote: noQuote ? null : s.quote };
+  };
   const earlier = new Map<string, Stored>();
   let last = 0;
   const sourcesOf = (r: Row): Stored[] => {
@@ -156,6 +157,6 @@ export async function revisionsOf(db: D1Database, questionId: number): Promise<R
       r.change === "action"
         ? list(r.changed).filter((x): x is string => typeof x === "string")
         : [],
-    sources: sourcesOf(r).map(shown),
+    sources: sourcesOf(r).map((s) => shown(s, r.version)),
   }));
 }

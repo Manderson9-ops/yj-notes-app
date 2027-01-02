@@ -951,6 +951,54 @@ describe("답의 출처는 응답을 만들 때 다시 본다(T-K6)", () => {
     },
   );
 
+  it.each(["https://www.who.int/synthetic/both", "https://www.nhs.uk/synthetic/both"])(
+    "확인 표시로 저장한 자료는 새로 찾은 내용의 꼬리표도 근거와 같은 확인이다: %s",
+    async (url) => {
+      twoRows(url);
+      const link = { ...source("unconfirmed"), status: "confirmed" as const, url };
+      const id = await upload([link]);
+      sql(
+        `INSERT INTO ask_answer_history (question_id, version, level, answer_json, created_at)
+         SELECT question_id, 1, level, answer_json, created_at FROM ask_answer`,
+      );
+      sql(
+        `INSERT INTO ask_revise (find_id, question_id, status, version, change, sources, created_at, updated_at)
+         VALUES (?1, ?2, 'done', 2, 'fill', ?3, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`,
+        9000 + id,
+        id,
+        JSON.stringify([{ ref: link.ref, org: link.org, url, quote: "읽지 않은 합성 인용" }]),
+      );
+      hideUnconfirmed();
+      expect((await allShown(id))[0]).toMatchObject({ status: "confirmed", url });
+      const revision = (await detail(id)).revisions[0]?.sources[0];
+      expect(revision?.tag).toContain("읽고 확인한");
+      expect(revision?.url).toBe(url);
+      // 고칠 때 쓴 발췌는 읽지 않은 행의 것일 수 있다
+      expect(revision?.quote).toBeNull();
+    },
+  );
+
+  it.each([
+    ["unconfirmed", "https://www.nhs.uk/synthetic/two-unread"],
+    ["confirmed", "https://www.nhs.uk/synthetic/two-read"],
+  ])(
+    "같은 상태(%s)의 행이 여럿이면 어느 인용인지 알 수 없어 링크 그대로다",
+    async (status, url) => {
+      seedFound(url, { quotes: ["다른 질문의 합성 인용"], status });
+      seedFound(url, { quotes: ["이번 질문의 합성 인용"], gap: GAP_KINDS[2], status });
+      const { shown } = await linkShown(url);
+      expect(shown).not.toHaveProperty("quote");
+      expect(shown).toMatchObject({ mode: "link", status, url });
+    },
+  );
+
+  it("한 행에 인용이 여럿이면 첫 인용을 쓴다", async () => {
+    const url = "https://www.nhs.uk/synthetic/one-row";
+    seedFound(url, { quotes: [QUOTE, "둘째 합성 인용"] });
+    const { shown } = await linkShown(url);
+    expect(shown).toMatchObject({ mode: "full", quote: QUOTE });
+  });
+
   it.each(["https://www.who.int/synthetic/rejected", "https://www.nhs.uk/synthetic/rejected"])(
     "확인 표시가 없던 자료는 같은 주소의 한 행을 버리고 다른 행을 확인해도 확인이 되지 않고 내용을 되살리지 않는다: %s",
     async (url) => {
